@@ -1043,6 +1043,42 @@ and even structure patterns with variable length and nucleotide content spacers 
 Furthermore, if a structure pattern is given, a minimum GC base pair fraction (`--regex-min-gc`), a maximum GU base pair fraction (`--regex-max-gu`),
 and a minimum and maximum spacer length (`--regex-spacer-min`, `--regex-spacer-max`) can be defined to fine-tune the structure pattern search.
 
+Structure pattern search is exhaustive, i.e., all sequence positions and spacer lengths are checked. 
+To report only the best hit, each hit gets a stem free energy (`stem_dg`, kcal/mol), 
+calculated as the sum of Turner 2004 nearest neighbor stacking energies of all base pairs 
+plus terminal A-U/G-U penalties at both ends of each helix.
+Loop energies are not included, so `stem_dg` essentially measures helix stability 
+and is meant to compare hits of the same structure pattern.
+By default, hits that share base-paired positions are resolved by keeping the hit with the lowest `stem_dg` 
+(ties are broken by more base pairs, then shorter spacer, then upstream position).
+Hits that share only unpaired positions (spacer or pattern nucleotides) are both kept. 
+To report all hits instead, use `--regex-allow-overlaps`.
+Note that only bracket positions are treated as base pairs, so specified pattern nucleotides 
+(e.g. `GGC(.)GCC`) do not contribute to `stem_dg`, nor to `--regex-min-gc` and `--regex-max-gu`.
+
+Here is an example for the structure pattern `((((.))))` (`--regex-spacer-min 3 --regex-spacer-max 8`) 
+on the sequence `AAGGCCCTTTTCAGGGCCAA` (containing the histone mRNA stem-loop). With `--regex-allow-overlaps`, 
+5 hits are reported:
+
+| Hit sequence | # base pairs | Spacer length | `stem_dg` |
+|---|---|---|---|
+| `AAGGCCCTTTT` | 4 | 3 | -1.0 |
+| `GGCCCTTTTCAGGGCC` | 4 | 8 | -10.0 |
+| `GCCCTTTTCAGGGC` | 4 | 6 | -10.0 |
+| `CCCTTTTCAGGG` | 4 | 4 | -8.2 |
+| `CCTTTTCAGGG` | 4 | 3 | -5.5 |
+
+As all of them share base-paired positions, by default only the most stable hit (`GCCCTTTTCAGGGC`, 
+`stem_dg` -10.0, shorter spacer than the tied `GGCCCTTTTCAGGGCC` hit) is reported.
+To further extend stems as long a bases pair, `--regex-maximal-stems` can be enabled.
+This works for stems that do not have specified pattern nucleotides next to them (e.g. `((((.))))` works inwards and outwards, 
+while `((((A.R))))` only works outwards etc.). Inward extension respects set `--regex-spacer-min`, so extension is stopped 
+once `--regex-spacer-min` is reached. In the above example, `--regex-maximal-stems` 
+will thus report the full 6 bp histone stem-loop hit (`GGCCCTTTTCAGGGCC`, spacer length 4, `stem_dg` -14.9).
+For structure pattern hits, the output BED file of motif hits (`motif_hits.rbpbench_search.bed`) 
+contains the negative `stem_dg` in column 7 (i.e., the higher, the more stable the stem), 
+followed by -1.0 (column 8), and the GC and GU base pair fractions (columns 9 and 10).
+
 #### Genomic regions
 
 Genomic input regions have to be provided in BED format. The first 6 columns 
@@ -1467,12 +1503,12 @@ Foreground low-order composition: 1-/2-mer composition of input regions.
 
 
 **Table:** Interpretation of different fold change value combinations for a specific k-mer (typically k>=5 for higher-order enrichment check). 
-Label *high* means that the k-mer has a positive value and ranks among the top k-mers in the respective background statistics table (tables shown in HTML report).
+Label *high* means that the k-mer has a positive value and ranks among the top k-mers in the respective background statistics table (tables shown in HTML report). Label *low* means low positive value, possibly close to zero.
 
 | FG/BG log2FC | FG/MM log2FC | MM/BG log2FC | Interpretation |
 |-------------:|-------------:|-------------:|----------------|
-| high | ~0 | high | mainly compositional enrichment |
-| high | high | ~0 | mainly higher-order/motif-like enrichment |
+| high | low | high | mainly compositional enrichment |
+| high | high | low | mainly higher-order/motif-like enrichment |
 | very high | high | high | both compositional and higher-order preference |
 | high | very high | negative | strong higher-order enrichment despite unfavorable low-order composition |
 
@@ -1569,6 +1605,25 @@ Combining this expected count (MM) with the [above](#k-mer-fold-change-value-cal
 
 
 
+#### Hairpin loop scanner
+
+The k-mer enrichment region plots in the `rbpbench search` HTML report also include a hairpins track, 
+showing small, stable stem-loops (e.g. histone stem-loop bound by SLBP) found in the plotted input regions.
+Small hairpin loops are found by checking every sequence position as hairpin loop start (loop lengths 3 to 8 nt, any loop sequence), 
+with the restriction that the closing bases can pair. Outward extension from the closing base pair continues 
+(Watson-Crick and G-U pairs), up to 10 base pairs, and stems with at least 7 base pairs can contain one 
+mismatch or 1 nt bulge (with at least 2 base pairs on both sides). 
+For each candidate loop (i.e., each closing pair), the stem variant with the lowest free energy is kept, 
+considering stems with 5 to 10 base pairs, with or without defect (on equal energy, the longer stem is kept).
+Overlapping hairpins (sharing at least one position between their outermost base pairs, loop included) 
+are resolved by keeping the most stable ones.
+Hairpin free energies (kcal/mol, 37°C) are computed with a simplified nearest neighbor model using 
+Turner 2004 parameters (as in ViennaRNA): stacking energies, terminal A-U/G-U penalties, bulge and 1x1 mismatch energies, 
+hairpin loop initiation and terminal mismatch energies, plus special hairpin loop energies (e.g., for stable tetraloops). 
+Dangling ends and the structural context outside the hairpin are not considered. 
+Hairpins with a free energy <= -5.0 kcal/mol are reported. 
+
+
 #### Input region motif enrichment statistics
 
 Not to be confused with the region score statistic [above](#input-region-score-motif-enrichment-statistics), 
@@ -1600,6 +1655,9 @@ can be further defined via `--prom-ext` (by default using regions 1000 nt upstre
 `--prom-min-tr-len` (minimum transcript length for promoter region extraction, by default all lengths), and `--prom-mrna-only` (using only mRNA transcript regions, by default all selected transcripts, details [here](#most-prominent-transcript-selection)). 
 These statistics are useful to check whether the input regions are located in the expected genomic regions.
 For example, high percentages of input regions located outside gene regions or inside promoter regions can point at dataset issues (assuming RBPs bind primarily to gene/transcript regions) or distinct protein functions (e.g., binding to nascent transcripts).
+
+
+
 
 
 ### Additional information
@@ -1763,6 +1821,7 @@ Various helper scripts are available via the command line. Use the `-h` option t
 | `bed_shift_regions.py` | Shifts genomic regions in a BED file by a specified number of nucleotides up- or downstream. |
 | `create_custom_meme_motif_db.py` | Generates a custom MEME motif database for use in all search modes with `--custom-db` option |
 | `get_genomic_conservation_scores.py` | Extracts genomic conservation scores for regions provided in a BED file |
+| `gtf_extract_all_annot_kmer_freqs.py` | Calculates k-mer frequencies (k = 1 .. 6) for annotation classes (transcript biotypes, mRNA regions, intron groups, genes) and border classes (UTR/CDS, exon-intron, transcript borders) given a GTF file and corresponding genome FASTA. The output table (`region_kmer_frequencies.tsv`) can be used as k-mer enrichment background via `--kmer-enr-bg-file` |
 | `gtf_extract_exon_intron_border_bed.py` | Extracts exon-intron border positions from a GTF file and stores them in BED file |
 | `gtf_extract_exon_intron_region_bed.py` | Extracts exon or intron regions from a GTF file and stores them in BED file |
 | `gtf_extract_gene_region_bed.py` | Extracts gene regions from a GTF file and stores them in BED file |

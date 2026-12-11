@@ -7,8 +7,8 @@ from setuptools import setup
 
 setup(
     name='rbpbench',
-    version='1.1.3',
-    description='Evaluate CLIP-seq and other genomic region data using a comprehensive collection of known RBP binding motifs',
+    version='1.2.0',
+    description='Evaluate CLIP-seq and other related genomic region data using a comprehensive collection of known RBP binding motifs with informative sequence- and annotation-based statistics',
     long_description=open('README.md').read(),
     url='https://github.com/michauhl/RBPBench',
     license='MIT',
@@ -36,6 +36,7 @@ setup(
              'bin/bed_gen_context_add_avg_con_scores.py',
              'bin/bed_tr_context_add_gene_infos.py',
              'bin/bed_guess_assembly.py',
+             'bin/gtf_extract_all_annot_kmer_freqs.py',
              ],
     packages=['rbpbench'],
     package_data={'rbpbench': ['content/*', 'content/motif_plots/*', 'content/gene_regions/*']},

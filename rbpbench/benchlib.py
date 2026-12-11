@@ -1,5 +1,6 @@
 from dataclasses import dataclass
-from distutils.spawn import find_executable
+import urllib.request
+import urllib.error
 from typing import List, Dict, Tuple, Iterable, Optional
 import os
 import re
@@ -7,16 +8,17 @@ import subprocess
 import gzip
 import shutil
 import statistics
-from itertools import combinations, product
+from itertools import combinations, product, groupby
 from collections import Counter, defaultdict
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle, Arc
 from matplotlib_venn import venn2, venn3
 from venn import venn
 from logomaker import Logo
 from markdown import markdown
 import pandas as pd
 import plotly.express as px
-from math import floor, log10, ceil, log
+from math import floor, log10, ceil, log, isfinite, fsum, log2, inf
 import textdistance
 import numpy as np
 from upsetplot import UpSet
@@ -24,7 +26,6 @@ from packaging import version
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import MinMaxScaler
 # from sklearn.decomposition import SparsePCA
-from itertools import product
 from scipy.stats import fisher_exact
 from scipy.stats import false_discovery_control  # Benjamini-Hochberg correction.
 from scipy.stats import mannwhitneyu
@@ -32,7 +33,12 @@ from goatools.obo_parser import GODag
 from goatools.goea.go_enrichment_ns import GOEnrichmentStudy
 from decimal import Decimal, getcontext
 from dataclasses import dataclass
+from functools import reduce
 from pathlib import Path
+import csv
+from html import escape
+from bisect import bisect_right
+import random
 
 
 """
@@ -133,6 +139,1658 @@ ensembl2gencode_chr_ids_dic = {
     "3R" : "chr3R"
 }
 
+# Inclusive whole-intron length ranges for intron k-mer frequency groups.
+INTRON_LENGTH_GROUPS = (
+    ("intron_1-200", 1, 200),
+    ("intron_201-1000", 201, 1000),
+    ("intron_1001-5000", 1001, 5000),
+    ("intron_5001-10000", 5001, 10000),
+    ("intron_10001-plus", 10001, None),
+)
+
+# For k-mer frequency fold change statistics.
+ALIASES = {'cds': 'CDS', 'utr5': 'UTR5', "5'UTR": 'UTR5',
+           'utr3': 'UTR3', "3'UTR": 'UTR3'}
+INTRON_LABELS = {
+    'intron_10001-plus', 'intron_1001-5000', 'intron_1-200',
+    'intron_201-1000', 'intron_3SS_100', 'intron_5001-10000', 'intron_5SS_100',
+}
+ENRICHMENT_COLUMNS = [
+    'kmer', 'observed_c', 'expected_c', 'bg_fc', 'bg_log2_fc',
+    'markov_expected_c', 'markov_fc', 'markov_log2_fc', 'markov_bg_log2_fc',
+    'markov_bg_fc', 'total_fg_pos',
+    'n_regions_with_kmer', 'perc_regions_with_kmer', 'max_region_count_fraction',
+    'observed_class_c', 'observed_class_totals', 'observed_classes',
+]
+COMPACT_COLUMNS = [
+    'kmer', 'observed_c', 'bg_log2_fc', 'markov_log2_fc',
+    'markov_bg_fc', 'n_regions_with_kmer', 'perc_regions_with_kmer',
+]
+
+
+ALIASES = {'cds': 'CDS', 'utr5': 'UTR5', "5'UTR": 'UTR5',
+           'utr3': 'UTR3', "3'UTR": 'UTR3'}
+
+
+# Annotation ID to one-letter code.
+annot2olc_dic = {
+    "intron_1-200": "I",
+    "intron_5SS_100": "I",
+    "intron_3SS_100": "I",
+    "intron_201-1000": "I",
+    "intron_1001-5000": "I",
+    "intron_5001-10000": "I",
+    "intron_10001-plus": "I",
+    "cds": "C",
+    "CDS": "C",
+    "ORF": "C",
+    "UTR5": "F", 
+    "5'UTR": "F",
+    "utr5": "F", 
+    "UTR3": "T", 
+    "3'UTR": "T",
+    "utr3": "T", 
+    "gene": "G",
+    "intergenic": "X",
+    "exon": "E",
+}
+
+
+# Ranking intron classes by preference if two annotations overlap (choose one with lower number).
+intron_ranks_dic = {
+    'intron_1-200': 1,
+    'intron_5SS_100': 2,
+    'intron_3SS_100': 3,
+    'intron_201-1000': 4,
+    'intron_1001-5000': 5,
+    'intron_5001-10000': 6,
+    'intron_10001-plus': 7,
+}
+
+# Minimum merging of annotation classes (works with gencode human and mouse annotations).
+min_merge_kmer_annot_dic = {
+    "processed_pseudogene" : "pseudogene",
+    "unprocessed_pseudogene" : "pseudogene",
+    "transcribed_unprocessed_pseudogene" : "pseudogene",
+    "transcribed_processed_pseudogene" : "pseudogene",
+    "rRNA_pseudogene" : "pseudogene",
+    "IG_V_pseudogene" : "pseudogene",
+    "transcribed_unitary_pseudogene" : "pseudogene",
+    "unitary_pseudogene" : "pseudogene",
+    "polymorphic_pseudogene" : "pseudogene",
+    "TR_V_pseudogene" : "pseudogene",
+    "pseudogene" : "pseudogene",
+    "IG_C_pseudogene" : "pseudogene",
+    "TR_J_pseudogene" : "pseudogene",
+    "translated_processed_pseudogene" : "pseudogene",
+    "translated_unprocessed_pseudogene" : "pseudogene",
+    "IG_pseudogene" : "pseudogene",
+    "IG_J_pseudogene": "pseudogene",
+    "IG_D_pseudogene" : "pseudogene",
+    "IG_C_gene" : "IG gene",
+    "IG_D_gene" : "IG gene",
+    "IG_J_gene" : "IG gene",
+    "IG_V_gene" : "IG gene",
+    "TR_C_gene" : "TR gene",
+    "TR_D_gene" : "TR gene",
+    "TR_J_gene" : "TR gene",
+    "TR_V_gene" : "TR gene",
+}
+
+"""
+valid_kmer_annot_dic:
+Non-coding RNA class mappings, i.e., mRNA classes missing.
+
+Could also be used if k-mer frequencies of some classes are too sparse.
+
+
+"""
+
+valid_kmer_annot_dic = {
+    # Major long-RNA classes.
+    "lncRNA": "lncRNA",
+    "retained_intron": "other_long_RNA",
+    "TEC": "other_long_RNA",
+    "processed_transcript": "other_long_RNA",
+
+    # Small / structured ncRNAs.
+    "snRNA": "snRNA",
+    "miRNA": "miRNA",
+    "snoRNA": "snoRNA_scaRNA",
+    "scaRNA": "snoRNA_scaRNA",
+
+    # rRNA.
+    "rRNA": "rRNA",
+    "Mt_rRNA": "rRNA",
+
+    # tRNA.
+    "tRNA": "tRNA",
+    "Mt_tRNA": "tRNA",
+
+    # Other small ncRNAs.
+    "misc_RNA": "other_ncRNA",
+    "ribozyme": "other_ncRNA",
+    "sRNA": "other_ncRNA",
+    "vault_RNA": "other_ncRNA",
+    "scRNA": "other_ncRNA",
+
+    # Pseudogenes.
+    "processed_pseudogene": "pseudogene",
+    "unprocessed_pseudogene": "pseudogene",
+    "transcribed_unprocessed_pseudogene": "pseudogene",
+    "transcribed_processed_pseudogene": "pseudogene",
+    "transcribed_unitary_pseudogene": "pseudogene",
+    "unitary_pseudogene": "pseudogene",
+    "polymorphic_pseudogene": "pseudogene",
+    "translated_processed_pseudogene": "pseudogene",
+    "translated_unprocessed_pseudogene": "pseudogene",
+    "pseudogene": "pseudogene",
+    "rRNA_pseudogene": "pseudogene",
+    "IG_V_pseudogene": "pseudogene",
+    "IG_C_pseudogene": "pseudogene",
+    "IG_J_pseudogene": "pseudogene",
+    "IG_pseudogene": "pseudogene",
+    "TR_V_pseudogene": "pseudogene",
+    "TR_J_pseudogene": "pseudogene",
+    "IG_D_pseudogene": "pseudogene",
+    "artifact": "pseudogene",  # wild guess.
+
+    # Immunoglobulin genes.
+    "IG_C_gene": "IG_gene",
+    "IG_D_gene": "IG_gene",
+    "IG_J_gene": "IG_gene",
+    "IG_V_gene": "IG_gene",
+
+    # T-cell receptor genes.
+    "TR_C_gene": "TR_gene",
+    "TR_D_gene": "TR_gene",
+    "TR_J_gene": "TR_gene",
+    "TR_V_gene": "TR_gene",
+}
+
+
+# Mapping of k-mer frequency annotation classes (for up to k=6 runs).
+annot_map_k6_dic = {
+	"artifact": "gene",
+	"gene": "gene",
+	"CDS": "CDS",
+	"CDS_UTR3": "CDS_UTR3_50",
+	"EIB_3SS": "EIB_3SS_50",
+	"EIB_5SS": "EIB_5SS_50",
+	"CDS_UTR3_50": "CDS_UTR3_50",
+	"EIB_3SS_50": "EIB_3SS_50",
+	"EIB_5SS_50": "EIB_5SS_50",
+	"G_T": "G_T",
+	"IG gene": "mRNA",
+	"intron_10001-plus": "intron_10001-plus",
+	"intron_1001-5000": "intron_1001-5000",
+	"intron_1-200": "intron_1-200",
+	"intron_201-1000": "intron_201-1000",
+	"intron_3SS_100": "intron_3SS_100",
+	"intron_5001-10000": "intron_5001-10000",
+	"intron_5SS_100": "intron_5SS_100",
+	"lncRNA": "lncRNA",
+	"miRNA": "small_ncRNA",
+	"misc_RNA": "lncRNA",
+	"mRNA": "mRNA",
+	"Mt_rRNA": "small_ncRNA",
+	"Mt_tRNA": "small_ncRNA",
+	"nonsense_mediated_decay": "mRNA",
+	"non_stop_decay": "mRNA",
+	"processed_transcript": "lncRNA",
+	"protein_coding_CDS_not_defined": "mRNA",
+	"protein_coding_LoF": "mRNA",
+    "processed_pseudogene": "pseudogene",
+    "unprocessed_pseudogene": "pseudogene",
+    "transcribed_unprocessed_pseudogene": "pseudogene",
+    "transcribed_processed_pseudogene": "pseudogene",
+    "transcribed_unitary_pseudogene": "pseudogene",
+    "unitary_pseudogene": "pseudogene",
+    "polymorphic_pseudogene": "pseudogene",
+    "translated_processed_pseudogene": "pseudogene",
+    "translated_unprocessed_pseudogene": "pseudogene",
+    "pseudogene": "pseudogene",
+    "rRNA_pseudogene": "pseudogene",
+    "IG_V_pseudogene": "pseudogene",
+    "IG_C_pseudogene": "pseudogene",
+    "IG_J_pseudogene": "pseudogene",
+    "IG_pseudogene": "pseudogene",
+    "TR_V_pseudogene": "pseudogene",
+    "TR_J_pseudogene": "pseudogene",
+    "IG_D_pseudogene" : "pseudogene",
+	"retained_intron": "lncRNA",
+	"ribozyme": "small_ncRNA",
+	"rRNA": "small_ncRNA",
+	"scaRNA": "small_ncRNA",
+	"snoRNA": "small_ncRNA",
+	"snRNA": "small_ncRNA",
+	"sRNA": "small_ncRNA",
+	"TEC": "lncRNA",
+	"T_G": "T_G",
+	"TR gene": "mRNA",
+	"UTR3": "UTR3",
+	"UTR5": "UTR5",
+	"UTR5_CDS": "UTR5_CDS_50",
+	"UTR5_CDS_50": "UTR5_CDS_50",
+	"vault_RNA": "small_ncRNA",
+	"protein_coding": "mRNA",
+	"IG_V_gene": "mRNA",
+	"IG_D_gene": "mRNA",
+	"IG_C_gene": "mRNA",
+	"IG_J_gene": "mRNA",
+    "IG_LV_gene": "mRNA",
+	"TR_C_gene": "mRNA",
+	"TR_D_gene": "mRNA",
+	"TR_V_gene": "mRNA",
+	"TR_J_gene": "mRNA",
+	"G_T_50": "G_T",
+	"T_G_50": "T_G",
+    "scRNA": "small_ncRNA",
+}
+
+# Mapping of k-mer frequency annotation classes (for up to k=5 runs):
+# Keep miRNA, snoRNA, snRNA separate classes.
+annot_map_k5_dic = {
+	"artifact": "gene",
+	"gene": "gene",
+	"CDS": "CDS",
+	"CDS_UTR3": "CDS_UTR3_50",
+	"EIB_3SS": "EIB_3SS_50",
+	"EIB_5SS": "EIB_5SS_50",
+	"CDS_UTR3_50": "CDS_UTR3_50",
+	"EIB_3SS_50": "EIB_3SS_50",
+	"EIB_5SS_50": "EIB_5SS_50",
+	"G_T": "G_T",
+	"IG gene": "mRNA",
+	"intron_10001-plus": "intron_10001-plus",
+	"intron_1001-5000": "intron_1001-5000",
+	"intron_1-200": "intron_1-200",
+	"intron_201-1000": "intron_201-1000",
+	"intron_3SS_100": "intron_3SS_100",
+	"intron_5001-10000": "intron_5001-10000",
+	"intron_5SS_100": "intron_5SS_100",
+	"lncRNA": "lncRNA",
+	"miRNA": "miRNA",
+	"misc_RNA": "lncRNA",
+	"mRNA": "mRNA",
+	"Mt_rRNA": "small_ncRNA",
+	"Mt_tRNA": "small_ncRNA",
+	"nonsense_mediated_decay": "mRNA",
+	"non_stop_decay": "mRNA",
+	"processed_transcript": "lncRNA",
+	"protein_coding_CDS_not_defined": "mRNA",
+	"protein_coding_LoF": "mRNA",
+    "processed_pseudogene": "pseudogene",
+    "unprocessed_pseudogene": "pseudogene",
+    "transcribed_unprocessed_pseudogene": "pseudogene",
+    "transcribed_processed_pseudogene": "pseudogene",
+    "transcribed_unitary_pseudogene": "pseudogene",
+    "unitary_pseudogene": "pseudogene",
+    "polymorphic_pseudogene": "pseudogene",
+    "translated_processed_pseudogene": "pseudogene",
+    "translated_unprocessed_pseudogene": "pseudogene",
+    "pseudogene": "pseudogene",
+    "rRNA_pseudogene": "pseudogene",
+    "IG_V_pseudogene": "pseudogene",
+    "IG_C_pseudogene": "pseudogene",
+    "IG_J_pseudogene": "pseudogene",
+    "IG_pseudogene": "pseudogene",
+    "TR_V_pseudogene": "pseudogene",
+    "TR_J_pseudogene": "pseudogene",
+    "IG_D_pseudogene" : "pseudogene",
+	"retained_intron": "lncRNA",
+	"ribozyme": "small_ncRNA",
+	"rRNA": "small_ncRNA",
+	"scaRNA": "small_ncRNA",
+	"snoRNA": "snoRNA",
+	"snRNA": "snRNA",
+	"sRNA": "small_ncRNA",
+	"TEC": "lncRNA",
+	"T_G": "T_G",
+	"TR gene": "mRNA",
+	"UTR3": "UTR3",
+	"UTR5": "UTR5",
+	"UTR5_CDS": "UTR5_CDS_50",
+	"UTR5_CDS_50": "UTR5_CDS_50",
+	"vault_RNA": "small_ncRNA",
+	"protein_coding": "mRNA",
+	"IG_V_gene": "mRNA",
+	"TR_V_gene": "mRNA",
+	"TR_J_gene": "mRNA",
+	"IG_D_gene": "mRNA",
+	"IG_C_gene": "mRNA",
+	"IG_J_gene": "mRNA",
+	"TR_C_gene": "mRNA",
+	"TR_D_gene": "mRNA",
+	"TR_D_gene": "mRNA",
+	"TR_D_gene": "mRNA",
+	"G_T_50": "G_T",
+	"T_G_50": "T_G",
+    "IG_LV_gene": "mRNA",
+    "scRNA": "small_ncRNA",
+}
+
+
+################################################################################
+
+def output_tr_region_class_bed(tid2tio_dic, tid2regl_dic, out_bed,
+                               tr_ids_dic=False,
+                               use_ncrna_class_map=False,
+                               utr5_label="5'UTR",
+                               cds_label="CDS",
+                               utr3_label="3'UTR"):
+    """
+    Write BED6 of transcript regions (tr_id as chr_id, CDS, UTR, ncRNA labels ...)
+
+    """
+
+    assert tid2tio_dic, "tid2tio_dic empty"
+    assert tid2regl_dic, "tid2regl_dic empty"
+
+    OUTBED = open(out_bed, "w")
+
+    for tid, tio in tid2tio_dic.items():
+
+        if tr_ids_dic and tid not in tr_ids_dic:
+            continue
+
+        if tid in tid2regl_dic:  # if transcript is mRNA.
+
+            trl = tid2regl_dic[tid]
+            utr5_s = 0
+            utr5_e = trl[0]
+            cds_s = utr5_e
+            cds_e = cds_s + trl[1]
+            utr3_s = cds_e
+            utr3_e = utr3_s + trl[2]
+
+            utr5l = utr5_e - utr5_s
+            cds_l = cds_e - cds_s
+            utr3_l = utr3_e - utr3_s
+
+            if utr5l > 0:
+                OUTBED.write("%s\t%i\t%i\t%s\t0\t+\n" % (tid, utr5_s, utr5_e, utr5_label))
+            if cds_l > 0:
+                OUTBED.write("%s\t%i\t%i\t%s\t0\t+\n" % (tid, cds_s, cds_e, cds_label))
+            if utr3_l > 0:
+                OUTBED.write("%s\t%i\t%i\t%s\t0\t+\n" % (tid, utr3_s, utr3_e, utr3_label))
+
+        else:  # non-coding transcripts.
+
+            tr_biotype = tio.tr_biotype
+            tr_length = tio.tr_length
+
+            if use_ncrna_class_map:
+                tr_biotype = valid_kmer_annot_dic[tio.tr_biotype]
+
+            OUTBED.write("%s\t0\t%i\t%s\t0\t+\n" %(tid, tr_length, tr_biotype))
+
+    OUTBED.close()
+
+################################################################################
+
+def map_tr_biotype_to_parent_class(tr_biotype):
+    """
+    Map transcript biotype to parent class defined in 
+    valid_kmer_annot_dic.
+
+    """
+
+    if tr_biotype in valid_kmer_annot_dic:
+        return valid_kmer_annot_dic[tr_biotype]
+    else:
+        return tr_biotype
+
+
+################################################################################
+
+def output_intron_exon_class_bed(tid2tio_dic, out_bed, 
+                                 tr_ids_dic=False,
+                                 skip_biotypes_dic=None,
+                                 ss_len=100,
+                                 use_ncrna_class_map=False,
+                                 tr_gene_reg_out=False,
+                                 gene_label="gene",
+                                 gid2gio_dic=False,
+                                 gid2gio_n_out=2000,
+                                 random_seed=None,
+                                 cds_label="CDS",
+                                 utr5_label="5'UTR", utr3_label="3'UTR"):
+    """
+    Write BED6, first intron then exon annotations for each selected transcript.
+
+    Input exon/CDS coordinates are 1-based. Exons must be in transcript 
+    order: increasing on +, decreasing on -.
+
+    Whole-intron length selects the class. Introns <=200 nt are written whole,
+    longer ones are split into ss_len-base splice-site flanks and an interior.
+    Control with ss_len.
+
+    use_ncrna_class_map:
+        Use exon labels from valid_kmer_annot_dic instead of trio.tr_biotype
+
+    """
+    if not isinstance(ss_len, int) or isinstance(ss_len, bool) or ss_len < 1:
+        raise ValueError('ss_len must be a positive integer')
+    selected = {}
+    # Check inputs before opening/truncating the output file.
+    for tr_id, tio in tid2tio_dic.items():
+        if tr_ids_dic and tr_id not in tr_ids_dic:
+            continue
+        if tio.tr_pol not in ('+', '-'):
+            raise ValueError(f'Invalid strand {tio.tr_pol} for transcript {tr_id}')
+        exons = tio.exon_coords
+        if not exons or tio.exon_c != len(exons):
+            raise ValueError(f'Exon count does not match coordinates for transcript {tr_id}')
+        for start, end in exons:
+            if start < 1 or end < start:
+                raise ValueError(f'Invalid inclusive exon coordinates for transcript {tr_id}')
+        intron_coords = []
+        for first, second in zip(exons, exons[1:]):
+            if tio.tr_pol == '+':
+                start, end = first[1] + 1, second[0] - 1
+            else:
+                start, end = second[1] + 1, first[0] - 1
+            if start > end:
+                raise ValueError(f'Exons overlap, touch, or are out of order for transcript {tr_id}')
+            intron_coords.append((start, end))
+        if tio.exon_c != len(intron_coords) + 1:
+            raise ValueError(f'Exon count != intron count + 1 for transcript {tr_id}')
+        selected[tr_id] = intron_coords
+
+    tid_gid_out_dic = {}
+
+    with open(out_bed, 'w') as out:
+        for tr_id, intron_coords in selected.items():
+            tio = tid2tio_dic[tr_id]
+
+            # Skip certain biotypes if defined.
+            if skip_biotypes_dic:
+                if tio.tr_biotype in skip_biotypes_dic:
+                    continue
+
+            chr_id, strand = tio.chr_id, tio.tr_pol
+
+            for start, end in intron_coords:
+                start -= 1  # Convert inclusive input to zero-based, end-exclusive BED.
+                length = end - start
+                label = next(name for name, low, high in INTRON_LENGTH_GROUPS
+                             if length >= low and (high is None or length <= high))
+                if length <= 200 or length <= 2 * ss_len:
+                    regions = [(start, end, label)]
+                else:
+                    left_ss, right_ss = ('5SS', '3SS') if strand == '+' else ('3SS', '5SS')
+                    regions = [
+                        (start, start + ss_len, f'intron_{left_ss}_{ss_len}'),
+                        (start + ss_len, end - ss_len, label),
+                        (end - ss_len, end, f'intron_{right_ss}_{ss_len}'),
+                    ]
+                for region_start, region_end, region_id in regions:
+                    out.write(f'{chr_id}\t{region_start}\t{region_end}\t{region_id}\t0\t{strand}\n')
+
+            for exon_start, exon_end in tio.exon_coords:
+                if tio.cds_s is not None:  # for mRNA regions.
+                    cds_se, utr5_se, utr3_se, cds, utr5, utr3 = (
+                        get_cds_exon_overlap(
+                            tio.cds_s, tio.cds_e, exon_start, exon_end,
+                            strand=tio.tr_pol,
+                        )
+                    )
+                    regions = [
+                        (cds_se, cds_label, cds),
+                        (utr5_se, utr5_label, utr5),
+                        (utr3_se, utr3_label, utr3),
+                    ]
+                else:  # If no CDS present -> ncRNA exon.
+
+                    exon_biotype = tio.tr_biotype
+                    if use_ncrna_class_map:
+                        exon_biotype = valid_kmer_annot_dic[tio.tr_biotype]
+
+                    regions = [((exon_start, exon_end), exon_biotype, True)]
+
+                for coordinates, label, present in regions:
+                    if present:
+                        start, end = coordinates
+                        out.write(f'{tio.chr_id}\t{start - 1}\t{end}\t{label}\t0\t{tio.tr_pol}\n')
+
+            # If gene regions corresponding to tid2tio_dic transcripts should also be written.
+            if tr_gene_reg_out:  
+                if tio.gene_s is not None and tio.gene_e is not None:
+                    tid_gid_out_dic[tio.gene_id] = 1
+                    out.write(f'{tio.chr_id}\t{tio.gene_s - 1}\t{tio.gene_e}\t{gene_label}\t0\t{tio.tr_pol}\n')
+
+        # If gene regions from gid2gio_dic should be written as well.
+        if gid2gio_dic:  
+
+            # Randomly select at most gid2gio_n_out genes to output (not output before through tr_gene_reg_out).
+            rng = random.Random(random_seed)
+            excluded_gids = set(tid_gid_out_dic)
+            eligible_gids = [key for key in gid2gio_dic if key not in excluded_gids]
+
+            for gid in rng.sample(eligible_gids, min(gid2gio_n_out, len(eligible_gids))):
+                gio = gid2gio_dic[gid]
+                out.write(f'{gio.chr_id}\t{gio.gene_s - 1}\t{gio.gene_e}\t{gene_label}\t0\t{gio.gene_pol}\n')
+
+
+################################################################################
+
+def read_regions(path,
+                 check_dupl=True):
+    """
+    Read BED6 into dictionary with mapping:
+    region ID (col4) -> (chrom, start, end, strand)
+    Requires unique col4 IDs
+    
+    """
+    reg_dic = {}
+    with open(path) as source:
+        for n, line in enumerate(source, 1):
+            if not line.strip() or line.startswith(('#', 'track ', 'browser ')):
+                continue
+            fields = line.split()
+            if len(fields) != 6:
+                raise ValueError(f'{path}:{n}: expected BED6')
+            chrom, start, end, rid, _, strand = fields
+            start, end = int(start), int(end)
+            if start < 0 or end <= start or strand not in ('+', '-'):
+                raise ValueError(f'{path}:{n}: invalid coordinates or strand')
+            if check_dupl:
+                if rid in reg_dic:
+                    raise ValueError(f'Duplicate region ID: {rid}')
+            reg_dic[rid] = (chrom, start, end, strand)
+    return reg_dic
+
+
+################################################################################
+
+def overlap_offsets(region_start, region_end, strand, annot_start, annot_end):
+    """
+    Return overlap offsets in the strand-oriented region sequence.
+
+    >>> overlap_offsets(100, 140, '+', 90, 110)
+    (0, 10)
+    >>> overlap_offsets(100, 140, '-', 90, 110)
+    (30, 40)
+    >>> overlap_offsets(100, 140, '+', 140, 150) is None
+    True
+
+    """
+    start, end = max(region_start, annot_start), min(region_end, annot_end)
+    if start >= end:
+        return None
+    if strand == '+':
+        return start - region_start, end - region_start
+    if strand == '-':
+        return region_end - end, region_end - start
+    raise ValueError('Strand must be + or -')
+
+
+################################################################################
+
+def read_overlaps(path, regions):
+    """
+    Map region IDs to (start offset, end offset, annotation label set).
+    
+    path:
+        Path to bedtools intersect output file, overlapping (merged) input 
+        regions BED with intron exon partitioned annotations BED
+        using params: -a regions.bed -b annot.bed -s -wa -wb
+    regions:
+        Dictionary of (merged) input regions with mapping:
+        region ID (col4) -> (chrom, start, end, strand)
+        region ID format: chr20:62139082-62139128(-)
+
+    """
+    overlaps = {rid: [] for rid in regions}
+    with open(path) as source:
+        for line in source:
+            fields = line.split()
+            if len(fields) != 12:
+                raise ValueError('Expected BED6 + BED6 intersection rows')
+            rid = fields[3]
+            chrom, start, end, strand = regions[rid]
+            if fields[6] != chrom or fields[11] != strand:
+                raise ValueError('Intersection chromosome/strand mismatch')
+            bounds = overlap_offsets(start, end, strand, int(fields[7]), int(fields[8]))
+            labels = {ALIASES.get(label, label) for label in fields[9].split(';')}
+            if not labels or '' in labels or labels & {'ALL', 'MIXED', 'G'}:
+                raise ValueError('Empty or reserved annotation label (ALL, MIXED, G)')
+            if len(labels) != 1:
+                raise ValueError('Expected single-label partitioned annotations')
+            if bounds is not None:
+                overlaps[rid].append((*bounds, labels))
+    return overlaps
+
+
+################################################################################
+
+def read_fasta(path):
+    """
+    Read plain/gzip FASTA, using the first whitespace-delimited header word.
+
+    """
+    opener = gzip.open if str(path).endswith('.gz') else open
+    seqs, rid, chunks = {}, None, []
+    with opener(path, 'rt') as source:
+        for line in source:
+            if line.startswith('>'):
+                if rid is not None:
+                    seqs[rid] = ''.join(chunks)
+                fields = line[1:].split()
+                if not fields:
+                    raise ValueError('Empty FASTA header')
+                rid, chunks = fields[0], []
+                if rid in seqs:
+                    raise ValueError(f'Duplicate FASTA ID: {rid}')
+            elif line.strip():
+                if rid is None:
+                    raise ValueError('Sequence before FASTA header')
+                chunks.append(line.strip())
+    if rid is not None:
+        seqs[rid] = ''.join(chunks)
+    return seqs
+
+
+################################################################################
+
+def classify_window(labels):
+    """
+    Classify ordered single-label positions in sequence orientation.
+
+    >>> classify_window(['CDS'])
+    'CDS'
+    >>> classify_window(['UTR5', 'UTR5', 'CDS'])
+    'UTR5_CDS'
+    >>> classify_window(['CDS', 'UTR3'])
+    'CDS_UTR3'
+    >>> classify_window(['lncRNA', 'intron_1-200'])
+    'EIB_5SS'
+    >>> classify_window(['intron_3SS_100', 'CDS'])
+    'EIB_3SS'
+    >>> classify_window(['gene', 'intron_1-200'])
+    'G_T'
+    >>> classify_window(['UTR3', 'gene', 'gene'])
+    'T_G'
+    >>> classify_window(['intron_5SS_100', 'intron_1001-5000'])
+    'intron_5SS_100'
+    >>> classify_window(['CDS', 'intron_1-200', 'CDS'])
+    'EIB_5SS'
+    >>> classify_window(['intron_1001-5000', 'intron_3SS_100'])
+    'intron_3SS_100'
+    >>> classify_window(['intron_1001-5000', 'intron_3SS_100', 'CDS'])
+    'EIB_3SS'
+    >>> classify_window(['UTR5', 'CDS', 'UTR3'])
+    'UTR5_CDS'
+    >>> classify_window(['CDS', "3'UTR", 'gene'])
+    'CDS_UTR3'
+    >>> classify_window(['gene', 'CDS', 'intron_5SS_100'])
+    'EIB_5SS'
+    >>> classify_window(['intron_3SS_100', 'CDS', 'UTR3'])
+    'EIB_3SS'
+
+    """
+    runs = []
+    for label in labels:
+        # Map different UTR names to UTR3 UTR5.
+        label = ALIASES.get(label, label)
+        if not runs or runs[-1] != label:
+            runs.append(label)
+    if not runs:
+        raise ValueError('Cannot classify an empty window')
+    if len(runs) == 1:
+        return runs[0]
+    """
+    Cases where several labels overlap.
+
+    Prefer the first biological border, not an artificial intron-class edge.
+    """
+    for left, right in zip(runs, runs[1:]):  # loop over consecutive pairs in runs.
+        if (left, right) == ('UTR5', 'CDS'):
+            return 'UTR5_CDS'
+        if (left, right) == ('CDS', 'UTR3'):
+            return 'CDS_UTR3'
+        if 'gene' in (left, right):
+            continue  # The gene fallback is not an exon annotation.
+        if left in INTRON_LABELS and right not in INTRON_LABELS:
+            return 'EIB_3SS'
+        if left not in INTRON_LABELS and right in INTRON_LABELS:
+            return 'EIB_5SS'
+    if all(label in INTRON_LABELS for label in runs):
+        for label in runs:
+            if label in {'intron_5SS_100', 'intron_3SS_100'}:
+                return label
+    # At transcript borders.
+    for left, right in zip(runs, runs[1:]):
+        if left == 'gene':
+            return 'G_T'
+        if right == 'gene':
+            return 'T_G'
+    # At transcript borders PART2 (e.g. if other transcript overlaps).
+    for left, right in zip(runs, runs[1:]):
+        new_label = classify_more_run_pairs(left, right)
+        if new_label:
+            return new_label
+
+    # Anything returned with MULTI or TRANSITION will crash the run for now.
+    prefix = 'MULTI' if len(runs) > 2 else 'TRANSITION'
+    return prefix + '[' + '>'.join(runs) + ']'
+
+
+################################################################################
+
+def classify_more_run_pairs(left, right):
+    """
+    Classify more exotic run pairs. 
+
+    In the end these border cases do not contribute a lot to background 
+    frequency estimations, so reduced accuracy here is fine.
+    
+    """
+
+    # Prioritize mRNAs.
+    if left == "CDS" and right == "CDS":
+        return "CDS"
+    if left == "UTR3" and right == "UTR3":
+        return "UTR3"
+    if left == "UTR5" and right == "UTR5":
+        return "UTR5"
+    if left == "UTR3":
+        return "T_G"
+    if right == "UTR5":
+        return "G_T"
+    # mRNAs without UTRs.
+    if left == "CDS":
+        return "T_G"
+    if right == "CDS":
+        return "G_T"
+    if left == "lncRNA":
+        return "T_G"
+    if right == "lncRNA":
+        return "G_T"
+    # More ncRNA border capture.
+    if left in valid_kmer_annot_dic:
+        return "T_G"
+    if right in valid_kmer_annot_dic:
+        return "G_T"
+    return False
+    
+
+################################################################################
+
+def get_kmer_counts(regions, reg_seqs_dic, overlaps, k_values=(1, 2), *,
+                    return_region_stats=False):
+    """
+    Aggregate counts and optionally return k -> kmer -> region statistics.
+
+    Statistics contain n_regions_with_kmer, perc_regions_with_kmer (0..100),
+    and max_region_count_fraction (0..1). Percentage uses ALL input regions,
+    including those shorter than k or without valid windows. Region counts
+    use ALL once, not the sum of ALL and annotation-class counts.
+
+    >>> regions = {r: ('chr1', 0, 4, '+') for r in ('a', 'b', 'c')}
+    >>> counts, stats = get_kmer_counts(regions,
+    ...     {'a': 'AAAA', 'b': 'AACC', 'c': 'NNNN'}, {}, [2], return_region_stats=True)
+    >>> stats[2]['AA']['n_regions_with_kmer']
+    2
+    >>> round(stats[2]['AA']['perc_regions_with_kmer'], 6)
+    66.666667
+    >>> stats[2]['AA']['max_region_count_fraction']
+    0.75
+
+    """
+    ks = tuple(k_values)
+    combined = {}
+    region_stats = {}
+    for rid, (_, start, end, _) in regions.items():
+        if rid not in reg_seqs_dic:
+            raise ValueError(f'Missing sequence for region {rid}')
+        if len(reg_seqs_dic[rid]) != end-start:
+            raise ValueError(f'{rid}: sequence length {len(reg_seqs_dic[rid])} != BED length {end-start}')
+        labels = position_annotations(end-start, overlaps.get(rid, []))
+        counts = count_annotated_kmers(reg_seqs_dic[rid], labels, ks)
+        if return_region_stats:
+            for k, values in counts['ALL'].items():
+                for kmer, count in values.items():
+                    stats = region_stats.setdefault(k, {}).setdefault(
+                        kmer, {'n_regions_with_kmer': 0, 'max_region_count': 0})
+                    stats['n_regions_with_kmer'] += 1
+                    stats['max_region_count'] = max(stats['max_region_count'], count)
+        for label, by_k in counts.items():
+            target = combined.setdefault(label, {})
+            for k, values in by_k.items():
+                target.setdefault(k, Counter()).update(values)
+    if return_region_stats:
+        for k, by_kmer in region_stats.items():
+            for kmer, stats in by_kmer.items():
+                stats['perc_regions_with_kmer'] = 100 * stats['n_regions_with_kmer'] / len(regions)
+                stats['max_region_count_fraction'] = stats.pop('max_region_count') / combined['ALL'][k][kmer]
+        return combined, region_stats
+    return combined
+
+
+################################################################################
+
+def position_annotations(length, overlaps):
+    """
+    Return per-base annotation sets, filling uncovered positions with gene.
+
+    >>> position_annotations(4, [(1, 3, {'CDS'}), (2, 4, {'CDS'})])
+    [frozenset({'gene'}), frozenset({'CDS'}), frozenset({'CDS'}), frozenset({'CDS'})]
+
+    """
+    positions = [set() for _ in range(length)]
+    for start, end, labels in overlaps:
+        if not 0 <= start < end <= length:
+            raise ValueError('Annotation offsets outside sequence')
+        for pos in range(start, end):
+            positions[pos].update(labels)
+    if any(len(labels) > 1 for labels in positions):
+        raise ValueError('Overlapping distinct annotations; use --select-one-label partitioning first')
+    return [frozenset(labels or {'gene'}) for labels in positions]
+
+
+################################################################################
+
+def annotation_runs(annotations):
+    """
+    Yield maximal (start, end, sorted labels) runs in sequence coordinates.
+
+    >>> list(annotation_runs(position_annotations(4, [(1, 3, {'CDS'})])))
+    [(0, 1, ('gene',)), (1, 3, ('CDS',)), (3, 4, ('gene',))]
+    >>> list(annotation_runs([]))
+    []
+
+    """
+    start = 0
+    for end in range(1, len(annotations) + 1):
+        if end == len(annotations) or annotations[end] != annotations[start]:
+            yield start, end, tuple(sorted(annotations[start]))
+            start = end
+
+
+################################################################################
+
+def count_annotated_kmers(sequence, annotations, k_values=(1, 2)):
+    """
+    Return class -> k -> Counter; sum each Counter for its denominator.
+
+    Non-ACGT windows are excluded from both counts and valid opportunities.
+    ALL overlaps the class-specific counts and must not be added to them.
+
+    >>> labels = position_annotations(4, [(0, 2, {'CDS'})])
+    >>> counts = count_annotated_kmers('AATN', labels)
+    >>> dict(counts['ALL'][2])
+    {'AA': 1, 'AT': 1}
+    >>> dict(counts['CDS'][2])
+    {'AA': 1}
+    >>> dict(counts['T_G'][2])
+    {'AT': 1}
+    >>> sum(counts['gene'][1].values())
+    1
+    >>> counts = count_annotated_kmers('AAAA', [frozenset({'CDS'})]*4, [2])
+    >>> counts['CDS'][2]['AA']
+    3
+
+    """
+    sequence = sequence.upper().replace('U', 'T')
+    if len(sequence) != len(annotations):
+        raise ValueError('Sequence and annotation lengths differ')
+    ks = sorted(set(k_values))
+    if not ks or any(not isinstance(k, int) or k < 1 for k in ks):
+        raise ValueError('k values must be positive integers')
+    if any(len(labels) != 1 for labels in annotations):
+        raise ValueError('Expected exactly one annotation per position')
+    track = [ALIASES.get(next(iter(labels)), next(iter(labels))) for labels in annotations]
+    labels = {'ALL', 'gene'} | set(track)
+    counts = {label: {k: Counter() for k in ks} for label in labels}
+    for k in ks:
+        for start in range(len(sequence)-k+1):
+            kmer = sequence[start:start+k]
+            label = classify_window(track[start:start+k])
+            counts.setdefault(label, {}).setdefault(k, Counter())
+            if not set(kmer) <= set('ACGT'):
+                continue
+            counts['ALL'][k][kmer] += 1
+            counts[label][k][kmer] += 1
+    return counts
+
+
+################################################################################
+
+def read_background_frequencies(source):
+    r"""
+    Read region -> k -> DNA k-mer -> frequency from count / total_positions.
+
+    Reject duplicates and invalid values. Zero frequencies are allowed here;
+    calculate_enrichment rejects them when their class/k is actually needed.
+    An optional freq column is ignored; no rounding is applied to the ratio.
+
+    >>> from io import StringIO
+    >>> table = 'region_id\tk\tkmer\tcount\ttotal_positions\nCDS\t1\tA\t1\t3\n'
+    >>> read_background_frequencies(StringIO(table))['CDS'][1]['A'] == 1 / 3
+    True
+
+    """
+    reader = csv.DictReader(source, delimiter='\t')
+    required = {'region_id', 'k', 'kmer', 'count', 'total_positions'}
+    if not required <= set(reader.fieldnames or []):
+        raise ValueError('Background requires columns: ' + ', '.join(sorted(required)))
+    background = {}
+    for row in reader:
+        try:
+            label, kmer = row['region_id'], row['kmer']
+            k = int(row['k'])
+            count, total = int(row['count']), int(row['total_positions'])
+            if not label or k < 1 or len(kmer) != k or not set(kmer) <= set('ACGT'):
+                raise ValueError('invalid region_id/k/kmer')
+            if not 0 <= count <= total:
+                raise ValueError('require 0 <= count <= total_positions')
+            freq = count / total if total else 0.0
+            values = background.setdefault(label, {}).setdefault(k, {})
+            if kmer in values:
+                raise ValueError(f'duplicate background row: {label}, k={k}, {kmer}')
+            values[kmer] = freq
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f'Background line {reader.line_num}: {exc}') from exc
+    return background
+
+
+################################################################################
+
+def calculate_enrichment(counts, background, k_values, mapping=None):
+    """
+    Return enrichment rows with aligned class counts, totals, and labels.
+
+    Each row contains (kmer, observed, expected, fold, log2_fold,
+    observed_class_c, observed_class_totals, observed_classes). The final
+    three fields are comma-separated, ordered alphabetically by foreground
+    class. Only classes with positive observed counts for this k-mer are
+    listed. Labels are foreground, not mapped labels. Expected counts still
+    include all classes with valid opportunities at k.
+
+    Expected = sum(class valid positions * mapped background frequency).
+    ALL is excluded; each foreground window must belong to one class only.
+    Any used unmapped class, missing k-mer, or zero background raises an error.
+    K-mers with zero foreground count are omitted. Their background frequencies
+    are not required. No valid foreground positions at a k means no rows.
+
+    >>> counts = {'UTR5': {1: Counter(A=3, C=1)}, 'CDS': {1: Counter(A=2)},
+    ...           'ALL': {1: Counter(A=5, C=1)}}
+    >>> bg = {'UTR5': {1: dict(A=0.25, C=0.25, G=0.25, T=0.25)},
+    ...       'CDS': {1: dict(A=0.5, C=0.2, G=0.2, T=0.1)}}
+    >>> calculate_enrichment(counts, bg, [1])[0][:4]
+    ('A', 5, 2.0, 2.5)
+    >>> [row[0] for row in calculate_enrichment(counts, bg, [1])]
+    ['A', 'C']
+    >>> calculate_enrichment(counts, bg, [1])[0][5:]
+    ('2,3', '2,4', 'CDS,UTR5')
+    >>> calculate_enrichment(counts, bg, [1])[1][5:]
+    ('1', '4', 'UTR5')
+    >>> calculate_enrichment(counts, bg, [1])[1][2]
+    1.4
+
+    """
+    assert k_values, "no k values given!"
+    # Set fitting annotation map dictionary (depending on max k=5 or 6).
+    max_k = max(k_values)
+    annot_map_dic = annot_map_k5_dic
+    if max_k == 6:
+        annot_map_dic = annot_map_k6_dic
+
+    mapping = annot_map_dic if mapping is None else mapping
+    rows = []
+    for k in sorted(set(k_values)):
+        if not isinstance(k, int) or k < 1:
+            raise ValueError('k values must be positive integers')
+        active = []
+        observed = Counter()
+        for label, by_k in counts.items():
+            if label == 'ALL':
+                continue
+            values = by_k.get(k, Counter())
+            total = sum(values.values())
+            if not total:
+                continue
+            if label not in mapping:
+                raise ValueError(f'No background mapping for foreground class {label!r}, k={k} ({total} valid positions)')
+            target = mapping[label]
+            if target not in background or k not in background[target]:
+                raise ValueError(f'Missing background class/k: {label} -> {target}, k={k}')
+            active.append((label, target, total, background[target][k]))
+            observed.update(values)
+        if 'ALL' in counts and observed != counts['ALL'].get(k, Counter()):
+            raise ValueError(f'Foreground class counts do not equal ALL counts for k={k}')
+        active.sort(key=lambda entry: entry[0])
+        for kmer in sorted(kmer for kmer, count in observed.items() if count > 0):
+            contributions = []
+            for label, target, total, frequencies in active:
+                if kmer not in frequencies:
+                    raise ValueError(f'Missing background k-mer: {label} -> {target}, k={k}, {kmer}')
+                freq = frequencies[kmer]
+                if not isfinite(freq) or not 0 < freq <= 1:
+                    raise ValueError(f'Zero or invalid background frequency: {label} -> {target}, k={k}, {kmer}')
+                contributions.append(total * freq)
+            expected = fsum(contributions)
+            count = observed[kmer]
+            fold = count / expected if expected > 0 else None
+            log2_fc = (log2(fold) if fold > 0 else -inf) if fold is not None else None
+            reported = [entry for entry in active if counts[entry[0]][k].get(kmer, 0) > 0]
+            class_counts = ','.join(str(counts[label][k][kmer])
+                                    for label, _, _, _ in reported)
+            class_totals = ','.join(str(entry[2]) for entry in reported)
+            class_labels = ','.join(entry[0] for entry in reported)
+            rows.append((kmer, count, expected, fold, log2_fc,
+                         class_counts, class_totals, class_labels))
+    return rows
+
+
+################################################################################
+
+def foreground_markov_model(all_counts):
+    """
+    Return initial base frequencies and first-order transition probabilities.
+
+    Use valid ALL windows only. P(Y|X) = count(XY) / sum_Z count(XZ),
+    so region ends and ambiguous bases are not treated as outgoing transitions.
+    No pseudocounts are added; unsupported transitions have probability zero.
+
+    >>> initial, transitions = foreground_markov_model({
+    ...     1: Counter(A=3, C=1), 2: Counter(AA=1, AC=1)})
+    >>> initial['A'], transitions['AA'], transitions['AC'], transitions['CA']
+    (0.75, 0.5, 0.5, 0.0)
+
+    """
+    mono, di = all_counts.get(1, Counter()), all_counts.get(2, Counter())
+    total = sum(mono.values())
+    initial = {base: mono.get(base, 0) / total if total else 0.0 for base in 'ACGT'}
+    transitions = {}
+    for first in 'ACGT':
+        outgoing = sum(di.get(first + second, 0) for second in 'ACGT')
+        for second in 'ACGT':
+            pair = first + second
+            transitions[pair] = di.get(pair, 0) / outgoing if outgoing else 0.0
+    return initial, transitions
+
+
+################################################################################
+
+def markov_enrichment(kmer, all_counts, model):
+    """
+    Return (Markov expected count, Markov expected frequency (probability), 
+    observed count / expected count).
+
+    Expected count is the Markov probability times valid ALL opportunities
+    at this k, making it comparable to annotation-based expected counts.
+
+    >>> counts = {1: Counter(A=3, C=1), 2: Counter(AA=1, AC=1),
+    ...           3: Counter(AAC=1)}
+    >>> model = foreground_markov_model(counts)
+    >>> markov_enrichment('AAC', counts, model)
+    (0.1875, 0.1875, 1, 5.333333333333333)
+    >>> markov_enrichment('A', counts, model)
+    (3.0, 0.75, 4, 1.0)
+    >>> markov_enrichment('CA', counts, model)
+    (0.0, 0.0, 2, None)
+
+    """
+    initial, transitions = model
+    probability = initial[kmer[0]]
+    for first, second in zip(kmer, kmer[1:]):
+        probability *= transitions[first + second]
+    values = all_counts.get(len(kmer), Counter())
+    total = sum(values.values())
+    expected_count = probability * total
+    # Markov fold = observed count / expected count based on MM1 (first-order Markov model).
+    fold = values.get(kmer, 0) / expected_count if expected_count else None
+    return expected_count, probability, total, fold
+
+
+################################################################################
+
+def enrichment_dataframe(enrichment, counts, region_stats):
+    """
+    Build the full enrichment table with numeric columns at full precision.
+
+    Class lists remain comma-separated strings. Undefined numbers are NaN.
+
+    Dinucleotide composition of foreground is used in 1-order Markov model to calculate
+    expected frequencies, which can be compare to background derived expected frequencies
+    to learn more about whether enriched k-mers come more from specific composition or 
+    from distinct sequence motifs in the foreground.
+
+    k-mer composition shift value meaning:
+        Based purely on foreground dinucleotide composition, the k-mer would be expected 
+        value times more/less frequently than in the matched genomic background.
+    markov_bg_log2_fc meaning:
+        Describes how much the foreground mono-/dinucleotide composition changes the expected 
+        frequency of the k-mer relative to the annotation-matched genomic background, 
+        expressed in log2 units.
+
+    |  markov_bg_fc       |  markov_bg_log2_fc       | Interpretation                           |
+    | ------------------: | -----------------------: | ---------------------------------------- |
+    |                 4.0 |                       +2 | composition makes k-mer 4× more expected |
+    |                 2.0 |                       +1 | 2× more expected                         |
+    |                 1.0 |                        0 | no shift                                 |
+    |                 0.5 |                       −1 | 2× less expected                         |
+    |                0.25 |                       −2 | 4× less expected                         |
+
+    """
+    model = foreground_markov_model(counts.get('ALL', {}))
+    rows = []
+    for kmer, observed, expected, fold, log2_fc, class_c, class_totals, classes in enrichment:
+        stats = region_stats[len(kmer)][kmer]
+        # total_fg_pos: total foreground positions / opportunities for this kmer.
+        markov_expected_c, markov_expected_freq, total_fg_pos, markov_fold = markov_enrichment(kmer, counts['ALL'], model)
+        markov_log2_fc = log2(markov_fold) if markov_fold is not None and markov_fold > 0 else None
+        # Background expected frequency of kmer.
+        bg_expected_freq = expected / total_fg_pos
+        # Composition shifts.
+        markov_bg_fc = float("nan")
+        markov_bg_log2_fc = float("nan")
+        if bg_expected_freq > 0 and markov_expected_freq > 0:
+            markov_bg_fc = markov_expected_freq / bg_expected_freq
+            markov_bg_log2_fc = log2(markov_bg_fc)
+        # markov_bg_log2_fc = (log2_fc - markov_log2_fc
+        #                                  if log2_fc is not None and markov_log2_fc is not None else None)
+        rows.append([kmer, observed, expected, fold, log2_fc,
+                     markov_expected_c, markov_fold, markov_log2_fc,
+                     markov_bg_log2_fc, markov_bg_fc, total_fg_pos, stats['n_regions_with_kmer'],
+                     stats['perc_regions_with_kmer'], stats['max_region_count_fraction'],
+                     class_c, class_totals, classes])
+    frame = pd.DataFrame(rows, columns=ENRICHMENT_COLUMNS)
+    for column in ENRICHMENT_COLUMNS[1:14]:
+        frame[column] = pd.to_numeric(frame[column])
+    return frame
+
+
+################################################################################
+
+def add_kmer_density_columns(frame, total_seq_len):
+    """
+    Add k-mer occurrence density columns to k-mer enrichment dataframe
+    frame (in place), as last columns:
+
+    observed_c_per_1000nt:
+        observed_c / total_seq_len * 1000, i.e., k-mer occurrences per 1000 nt
+        of input region sequence (total_seq_len = summed region lengths).
+    observed_c_per_100k:
+        observed_c / total_fg_pos * 100, i.e., k-mer occurrences per 100
+        k-mer positions (opportunities = valid ACGT windows of length k). 
+        Unlike observed_c_per_1000nt, this accounts for the k-1 end positions 
+        of each region where a k-mer cannot start, so values are comparable 
+        across k. NaN if total_fg_pos is 0.
+
+    >>> df = pd.DataFrame({'kmer': ['A', 'AC'], 'observed_c': [5, 2], 'total_fg_pos': [10, 8]})
+    >>> add_kmer_density_columns(df, 10)
+    >>> df.columns.tolist()
+    ['kmer', 'observed_c', 'total_fg_pos', 'observed_c_per_1000nt', 'observed_c_per_100k']
+    >>> df['observed_c_per_1000nt'].tolist(), df['observed_c_per_100k'].tolist()
+    ([500.0, 200.0], [50.0, 25.0])
+
+    """
+    per_1000nt = frame['observed_c'] / total_seq_len * 1000 if total_seq_len else float('nan')
+    per_100k = frame['observed_c'] / frame['total_fg_pos'].where(frame['total_fg_pos'] > 0) * 100
+    frame['observed_c_per_1000nt'] = per_1000nt
+    frame['observed_c_per_100k'] = per_100k
+
+
+################################################################################
+
+def filter_enrichment_dataframes(frame, k_values, n_regions):
+    """
+    Return k -> compact DataFrame, ready for to_html(index=False).
+
+    Apply the same support/enrichment thresholds as the filtered TSV files.
+    Include empty DataFrames with headers for k values without passing rows.
+
+    """
+    passing = (frame['bg_log2_fc'] >= 1) & (frame['observed_c'] >= 6)
+    if n_regions >= 3:
+        passing &= frame['n_regions_with_kmer'] >= 3
+    return {
+        k: frame.loc[passing & (frame['kmer'].astype(str).str.len() == k), COMPACT_COLUMNS]
+                .sort_values(['bg_log2_fc', 'observed_c', 'kmer'], ascending=[False, False, True])
+                .reset_index(drop=True).copy()
+        for k in sorted(set(k_values))
+    }
+
+
+################################################################################
+
+def write_enrichment_dataframe(frame, path):
+    """
+    Write TSV with existing precision, retaining numeric data in the input.
+    
+    """
+    output = frame.copy()
+    for column in ('perc_regions_with_kmer', 'max_region_count_fraction'):
+        if column in output:
+            output[column] = output[column].map(lambda x: 'NA' if pd.isna(x) else format(x, '.6g'))
+    output.to_csv(path, sep='\t', index=False, na_rep='NA', float_format='%.10g')
+
+
+################################################################################
+
+def select_single_region_id(reg2annot_dic, merged2single_reg_ids_dic, tid2tio_dic):
+    """
+    Select representative region ID from list of merged IDs.
+    Select based on transcript ID frequency and if > 1 transcript ID with frequency
+    based on most prominent transcript ID 
+    Return merged ID -> selected region ID dictionary.
+    
+    >>> reg2annot_dic = {"r1": ["lol", "tr1"], "r2": ["lol", "tr1"], "r3": ["lol", "tr2"]}
+    >>> merged2single_reg_ids_dic = {"m1" : ["r1", "r2", "r3"], "m2" : ["r2", "r3"]}
+    >>> tid2tio_dic = {"tr1":TranscriptInfo("tr1", "lncRNA", "chr1", 1000, 2000, "+", "gene1", mane_select=0, basic_tag=1, ensembl_canonical=1, tsl_id="1"),
+    ...                "tr2":TranscriptInfo("tr2", "miRNA", "chr1", 1100, 1200, "+", "gene2", mane_select=1, basic_tag=1, ensembl_canonical=1, tsl_id="1"),
+    ...                "tr3":TranscriptInfo("tr3", "snRNA", "chr1", 1400, 1500, "+", "gene3", mane_select=1, basic_tag=1, ensembl_canonical=1, tsl_id="2")}
+    >>> select_single_region_id(reg2annot_dic, merged2single_reg_ids_dic, tid2tio_dic)
+    {'m1': 'r1', 'm2': 'r3'}
+    
+    """
+
+    merged2single_reg_id_dic = {}
+
+    for merged_id in merged2single_reg_ids_dic:
+        if len(merged2single_reg_ids_dic[merged_id]) == 1:
+            merged2single_reg_id_dic[merged_id] = merged2single_reg_ids_dic[merged_id][0]
+        else:
+            tids = []
+            for single_id in merged2single_reg_ids_dic[merged_id]:
+                tid = reg2annot_dic[single_id][1]
+                tids.append(tid)
+            selected_tid = select_most_frequent_tid(tids, tid2tio_dic)
+            for single_id in merged2single_reg_ids_dic[merged_id]:
+                tid = reg2annot_dic[single_id][1]
+                if tid == selected_tid:
+                    merged2single_reg_id_dic[merged_id] = single_id
+                    break
+
+    return merged2single_reg_id_dic
+
+
+################################################################################
+
+def select_most_frequent_tid(ids, tid2tio_dic):
+    """
+    Select most frequenct transcript ID from a transcript IDs list.
+    If several have same frequency, select the most prominent ID.
+    
+    >>> tid2tio_dic = {"tr1":TranscriptInfo("tr1", "lncRNA", "chr1", 1000, 2000, "+", "gene1", mane_select=0, basic_tag=1, ensembl_canonical=1, tsl_id="1"),
+    ...                "tr2":TranscriptInfo("tr2", "miRNA", "chr1", 1100, 1200, "+", "gene2", mane_select=1, basic_tag=1, ensembl_canonical=1, tsl_id="1"),
+    ...                "tr3":TranscriptInfo("tr3", "snRNA", "chr1", 1400, 1500, "+", "gene3", mane_select=1, basic_tag=1, ensembl_canonical=1, tsl_id="2")}
+    >>> select_most_frequent_tid(["tr1", "tr2", "tr3"], tid2tio_dic)
+    'tr2'
+    >>> select_most_frequent_tid(["tr1", "tr2", "tr3", "tr3"], tid2tio_dic)
+    'tr3'
+
+    """
+
+    if not ids:
+        return None
+
+    counts = Counter(ids)
+    max_count = max(counts.values())
+
+    # Get all IDs occurring with the highest frequency.
+    top_ids = [id_ for id_, count in counts.items() if count == max_count]
+
+    if len(top_ids) == 1:
+        return top_ids[0]
+
+    # Resolve ties, selecting most prominent transcript ID.
+    return reduce(
+        lambda id1, id2: select_more_prominent_tid(id1, id2, tid2tio_dic),
+        top_ids
+    )
+
+
+################################################################################
+
+def output_annotation_runs_tsv(regions, overlaps, annotation_runs_tsv_path, 
+                               merged2single_reg_id_dic=None,
+                               reg2annot_dic=False,
+                               label2len_dic=None):
+    """
+    Output region annotation runs TSV.
+    Format:
+    region_id	start_offset	end_offset	annotations	tr_id	tr_biotype	gene_id	gene_name
+    chr6:26124653-26124708(+)	0	37	UTR3	ENST00000377791	protein_coding	ENSG00000180573	H2AC6
+    chr6:26124653-26124708(+)	37	55	gene	ENST00000377791	protein_coding	ENSG00000180573	H2AC6
+    ...
+    
+    """
+
+    with open(annotation_runs_tsv_path, 'w') as out:
+        out.write('region_id\tstart_offset\tend_offset\tannotations\ttr_id\ttr_biotype\tgene_id\tgene_name\n')
+        for rid, (_, start, end, _) in regions.items():
+            labels = position_annotations(end-start, overlaps[rid])
+            # Get one tr_id and corresonding data for rid (input region ID).
+            tr_id = "-"
+            tr_biotype = "-"
+            gene_id = "-"
+            gene_name = "-"
+
+            annot_rid = rid
+            # In case rid are merged region IDs.
+            if merged2single_reg_id_dic is not None:
+                assert rid in merged2single_reg_id_dic, "merged region ID not in merged2single_reg_id_dic!"
+                annot_rid = merged2single_reg_id_dic[rid]
+
+            if reg2annot_dic:
+                tr_id = reg2annot_dic[annot_rid][1]
+                tr_biotype = reg2annot_dic[annot_rid][8]
+                gene_id = reg2annot_dic[annot_rid][6]
+                gene_name = reg2annot_dic[annot_rid][7]
+
+            for run_start, run_end, run_labels in annotation_runs(labels):
+                run_labels_str = ";".join(run_labels)
+
+                # Record lengths for each label.
+                if label2len_dic is not None:
+                    run_len = run_end - run_start
+                    if run_labels_str in label2len_dic:
+                        label2len_dic[run_labels_str] += run_len
+                    else:
+                        label2len_dic[run_labels_str] = run_len
+                
+                out.write(f'{rid}\t{run_start}\t{run_end}\t{run_labels_str}\t{tr_id}\t{tr_biotype}\t{gene_id}\t{gene_name}\n')
+
+
+################################################################################
+
+def get_kmer_enr_regions_overlaps(in_regions_bed, part_annot_bed, out_folder,
+                                  skip_overlap=False):
+    
+    # Overlap input regions with annotations for k-mer fold change statistics.
+    kmer_enr_overlap_annotations_bed = os.path.join(out_folder, "kmer_enr_overlap_region_annotations.tmp.bed")
+    params = "-s -wa -wb"  # Region annotation bedtools intersect overlap parameters.
+
+    if not skip_overlap:
+        bed_intersect_files(in_regions_bed, part_annot_bed, 
+                            kmer_enr_overlap_annotations_bed,
+                            params=params)
+
+    # Get (merged) input region mapping: region ID (col4) -> (chrom, start, end, strand)
+    # region ID format: chr20:62139082-62139128(-)
+    regions = read_regions(in_regions_bed)
+
+    overlaps = {rid: [] for rid in regions}
+    if not skip_overlap:
+        overlaps = read_overlaps(kmer_enr_overlap_annotations_bed, regions)
+
+    return regions, overlaps
+
+
+################################################################################
+
+def read_in_background_freqs(background_file):
+    """
+    Read in k-mer background frequencies in dictionary, format:
+    Region/Annotation ID -> k -> DNA k-mer -> frequency from count / total_positions.
+
+    """
+
+    background_dic = {}
+    opener = gzip.open if str(background_file).endswith('.gz') else open
+    with opener(background_file, 'rt') as source:
+        background_dic = read_background_frequencies(source)
+    assert background_dic, "no background frequencies read in!"
+
+    return background_dic
+
+
+################################################################################
+
+def get_kmer_enr_stats(in_regions_bed, part_annot_bed, reg_seqs_dic, 
+                       background_file, out_folder,
+                       reg2annot_dic=False,
+                       merged2single_reg_id_dic=None,
+                       skip_overlap=False,
+                       kmer_enr_k=[1,2,3,4,5,6]):
+    """
+    Get k-mer frequency fold change statistics.
+
+    in_regions_bed:
+        (Merged) input regions BED6.
+    part_annot_bed:
+        Partitioned annotations to overlap with in_regions_bed.
+    reg_seqs_dic:
+        Input region sequences dictionary.
+    background_file:
+        Background k-mer frequencies file (typically use built-in ones), 
+        or generate own with gtf_extract_all_annot_kmer_freqs.py
+    skip_overlap:
+        Skip overlapping input regions with partitioned annotations, normally
+        if no input regions overlap with any transcript regions.
+    merged2single_reg_id_dic:
+        To map merged region IDs back to representative single region IDs, for which we then can look 
+        up e.g. transcript ID in reg2annot_dic (reg2annot_dic has only single region IDs as keys).
+        
+    Besides ENRICHMENT_COLUMNS, the returned dataframe (and kmer_enrichment_stats.tsv)
+    contains two k-mer density columns at the end (see add_kmer_density_columns()):
+    observed_c_per_1000nt, observed_c_per_100k.
+
+    ISSUE:
+    What happens if part_annot_bed (i.e., no input regions overlapping transcripts,
+    thus no annotations BED built)
+
+    """
+
+    regions, overlaps = get_kmer_enr_regions_overlaps(in_regions_bed, part_annot_bed, out_folder,
+                                                      skip_overlap=skip_overlap)
+
+    # Make sure 1,2 is included.
+    # counting_k = sorted(set(kmer_enr_k) | {1, 2})
+
+    counts, region_stats = get_kmer_counts(regions, reg_seqs_dic, overlaps, kmer_enr_k, 
+                                           return_region_stats=True)
+
+    region_annotation_runs_tsv = os.path.join(out_folder, 'region_annotation_runs.tsv')
+    region_kmer_counts_tsv = os.path.join(out_folder, 'region_kmer_counts.tsv')
+    # Total lengths for each occurring annotation.
+    region_annot_len_tsv = os.path.join(out_folder, 'region_annotation_lengths.tsv')
+
+    """
+    We could have several labels per partition (stored in annotations column, labels separated by ;),
+    but based on how part_annot_bed is constructed, this does not happen here, so we can assign 
+    one transcript ID / gene ID to each region ID (based on reg2annot_dic selection, which works 
+    a bit different from the k-mer frequency FC stats annotation overlap calculation). But this is 
+    fine here as a proxy (typically should be the same, especially with MPT selection as default).
+
+    """
+
+    label2len_dic = {}
+
+    output_annotation_runs_tsv(regions, overlaps, region_annotation_runs_tsv, 
+                               merged2single_reg_id_dic=merged2single_reg_id_dic,
+                               reg2annot_dic=reg2annot_dic,
+                               label2len_dic=label2len_dic)
+
+    with open(region_kmer_counts_tsv, 'w') as out:
+        out.write('annot_id\tk\tkmer\tcount\ttotal_positions\n')
+        for label in sorted(counts):
+            for k in sorted(set(kmer_enr_k)):
+                if k not in counts[label]:
+                    continue
+                total = sum(counts[label][k].values())
+                for chars in product('ACGT', repeat=k):
+                    kmer = ''.join(chars)
+                    out.write(f'{label}\t{k}\t{kmer}\t{counts[label][k][kmer]}\t{total}\n')
+
+    with open(region_annot_len_tsv, 'w') as out:
+        out.write('annotation\tlength\n')
+        for key, value in sorted(label2len_dic.items(), key=lambda x: x[1], reverse=True):
+            out.write(f'{key}\t{value}\n')
+
+    background = read_in_background_freqs(background_file)
+
+    enrichment = calculate_enrichment(counts, background, kmer_enr_k)
+
+    # Resulting full k-mer frequency fold change (fold enrichment) data frame and output file.
+    enrichment_df = enrichment_dataframe(enrichment, counts, region_stats)
+
+    # Add k-mer occurrence densities (as last columns).
+    total_seq_len = sum(len(seq) for seq in reg_seqs_dic.values())
+    add_kmer_density_columns(enrichment_df, total_seq_len)
+
+    folder = Path(out_folder)
+    enrichment_file = folder / 'kmer_enrichment_stats.tsv'
+    write_enrichment_dataframe(enrichment_df, enrichment_file)
+
+    # filtered_dfs = filter_enrichment_dataframes(enrichment_df, kmer_enr_k, len(regions))
+    return enrichment_df
+
+
+################################################################################
+
+def add_kmer_rows(df1, df2, dataset_id, top_n=5, top_k=6,
+                  min_bg_log2_fc=1.0, min_observed_c=10, min_perc_regions=10.0):
+    """
+    Add selected k-mer rows from df1 to df2:
+    - All k-mers of length 2.
+    - Top N k-mers of length top_k, ranked by bg_log2_fc,
+      requiring observed_c >= min_observed_c and
+      perc_regions_with_kmer >= min_perc_regions.
+
+    Only columns present in df2 are retained.
+
+    """
+
+    kmer_lengths = df1["kmer"].str.len()
+
+    # Select all length-2 k-mers (no filtering).
+    df_len2 = df1[kmer_lengths == 2]
+
+    # Select top N length top_k k-mers passing the thresholds.
+    mask = (
+        (kmer_lengths == top_k)
+        & (df1["bg_log2_fc"] >= min_bg_log2_fc)
+        & (df1["observed_c"] >= min_observed_c)
+        & (df1["perc_regions_with_kmer"] >= min_perc_regions)
+    )
+    df_lenx = df1[mask].nlargest(top_n, "bg_log2_fc")
+
+    # Combine selected rows.
+    df_add = pd.concat([df_len2, df_lenx], ignore_index=True).copy()
+
+    # Add dataset ID and k-mer length.
+    df_add["dataset_id"] = dataset_id
+    df_add["k"] = df_add["kmer"].str.len()
+
+    # Keep only columns present in df2, in the same order.
+    df_add = df_add.reindex(columns=df2.columns)
+
+    # Append to df2.
+    return pd.concat([df2, df_add], ignore_index=True)
+
+
+################################################################################
+
+def annotation_priority_key():
+    """
+    Load annotation rankings.
+
+    Preserve input labels. 
+    Equal-priority aliases/exon labels are ordered alphabetically. 
+    Unknown labels rank last, also alphabetically.
+
+    Returns callable function object.
+    E.g.
+    priority('CDS')  # returns (0, 0, 'CDS')
+    
+    """
+
+    exon_labels = set(valid_kmer_annot_dic)
+
+    def priority(label):
+        if label == 'CDS':
+            return (0, 0, label)
+        if label in ("3'UTR", 'UTR3', 'utr3'):
+            return (1, 0, label)
+        if label in ("5'UTR", 'UTR5', 'utr5'):
+            return (2, 0, label)
+        if label in exon_labels:  # ncRNA exon labels.
+            return (3, 0, label)
+        if label in intron_ranks_dic:
+            return (4, intron_ranks_dic[label], label)
+        return (5, 0, label)
+
+    return priority
+
+
+################################################################################
+
+def read_events(lines):
+    """
+    Validate BED6 input and collect start/end events per chromosome/strand.
+    Used for partitioning BED annotations.
+
+    """
+    events = defaultdict(list)
+    for line_number, line in enumerate(lines, 1):
+        fields = line.split()
+        if not fields or fields[0].startswith('#') or fields[0] in {'track', 'browser'}:
+            continue
+        if len(fields) < 6:
+            raise ValueError(f'line {line_number}: expected at least six BED columns')
+        chrom, raw_start, raw_end, label, _, strand = fields[:6]
+        try:
+            start, end = int(raw_start), int(raw_end)
+        except ValueError:
+            raise ValueError(f'line {line_number}: coordinates must be integers') from None
+        if start < 0 or end <= start:
+            raise ValueError(f'line {line_number}: require 0 <= start < end')
+        if strand not in {'+', '-', '.'}:
+            raise ValueError(f'line {line_number}: strand must be +, -, or .')
+        if ';' in label:
+            raise ValueError(f'line {line_number}: annotation contains output delimiter ;')
+        events[chrom, strand].extend([(start, label, 1), (end, label, -1)])
+    return events
+
+
+################################################################################
+
+def partition_events(events, label_priority=None):
+    """
+    Yield (start, end, labels) using active counts to handle duplicates.
+    Used for partitioning BED annotations.
+
+    """
+    active = Counter()
+    previous = None
+    pending = None
+    for position, changes in groupby(sorted(events), key=lambda event: event[0]):
+        if previous is not None and previous < position and active:
+            labels = ((min(active, key=label_priority),) if label_priority is not None
+                      else tuple(sorted(active)))
+            if pending and pending[1] == previous and pending[2] == labels:
+                pending = (pending[0], position, labels)
+            else:
+                if pending:
+                    yield pending
+                pending = (previous, position, labels)
+        for _, label, delta in changes:
+            active[label] += delta
+            if active[label] == 0:
+                del active[label]
+        previous = position
+    if pending:
+        yield pending
+
+
+################################################################################
+
+def write_partitions(events, out, label_priority=None):
+    for chrom in sorted({chrom for chrom, strand in events}):
+        rows = []
+        for strand in ('+', '-', '.'):
+            for start, end, labels in partition_events(
+                    events.get((chrom, strand), []), label_priority=label_priority):
+                rows.append((start, end, strand, ';'.join(labels)))
+        for start, end, strand, labels in sorted(rows):
+            out.write(f'{chrom}\t{start}\t{end}\t{labels}\t0\t{strand}\n')
+
 
 ################################################################################
 
@@ -232,6 +1890,380 @@ def check_convert_chr_id(chr_id,
                 return False
     else:
         assert False, "invalid id_style set"
+
+
+################################################################################
+
+"""
+Simplified nearest-neighbour (Turner 2004) energy parameters for small hairpin 
+scanning (find_small_hairpins()), taken from ViennaRNA rna_turner2004.par 
+(37 degC, values in dcal/mol, i.e. 1/100 kcal/mol). Pair types are named by 
+the 5' base and 3' base of a base pair (i, j), with T used instead of U.
+
+Simplifications (relative ranking of hairpins, not exact free energies):
+dangling ends and coaxial stacking are not considered, and 1x1 internal loop 
+(mismatch) energies are approximated (see hp_int11_energy()). Special hairpin 
+loops (tetraloop / triloop / hexaloop table values) are considered by default.
+
+"""
+
+HP_PAIR_TYPES = {
+    ("C", "G"): "CG", ("G", "C"): "GC", ("G", "T"): "GU",
+    ("T", "G"): "UG", ("A", "T"): "AU", ("T", "A"): "UA",
+}
+HP_GC_TYPES = {"CG", "GC"}
+HP_GU_TYPES = {"GU", "UG"}
+HP_BASE_IDX = {"A": 0, "C": 1, "G": 2, "T": 3}
+
+# Stacking energies HP_STACK[t_out][t_in]: t_out = type of outer pair (i, j), 
+# t_in = type of inner pair (k, l) (k = i+1, l = j-1), read reversed, i.e. (l, k) 
+# (same convention as ViennaRNA). E.g. 5'-GC-3' / 3'-CG-5': HP_STACK["GC"]["GC"].
+HP_STACK = {
+    "CG": {"CG": -240, "GC": -330, "GU": -210, "UG": -140, "AU": -210, "UA": -210},
+    "GC": {"CG": -330, "GC": -340, "GU": -250, "UG": -150, "AU": -220, "UA": -240},
+    "GU": {"CG": -210, "GC": -250, "GU": 130, "UG": -50, "AU": -140, "UA": -130},
+    "UG": {"CG": -140, "GC": -150, "GU": -50, "UG": 30, "AU": -60, "UA": -100},
+    "AU": {"CG": -210, "GC": -220, "GU": -140, "UG": -60, "AU": -110, "UA": -90},
+    "UA": {"CG": -210, "GC": -240, "GU": -130, "UG": -100, "AU": -90, "UA": -130},
+}
+
+# Hairpin loop initiation energies by loop length (index = loop length, 3..30).
+HP_HAIRPIN_INIT = [
+    None, None, None, 540, 560, 570, 540, 600, 550, 640,
+    650, 660, 670, 680, 690, 690, 700, 710, 710, 720,
+    720, 730, 730, 740, 740, 750, 750, 750, 760, 760,
+    770,
+]
+
+# Terminal mismatch energies for hairpin loops > 3 nt: 
+# HP_MISMATCH_HAIRPIN[t_close][idx(i+1)][idx(j-1)], (i, j) = loop closing pair, 
+# base index order: A, C, G, T.
+HP_MISMATCH_HAIRPIN = {
+    "CG": [[-150, -150, -140, -150], [-100, -110, -100, -80], [-230, -150, -240, -150], [-100, -140, -100, -210]],
+    "GC": [[-110, -150, -130, -150], [-110, -70, -110, -50], [-250, -150, -220, -150], [-110, -100, -110, -160]],
+    "GU": [[20, -50, -30, -50], [-10, -20, -10, -20], [-100, -50, -110, -50], [-10, -30, -10, -100]],
+    "UG": [[-50, -30, -60, -30], [-20, -10, -20, 0], [-90, -30, -110, -30], [-20, -10, -20, -90]],
+    "AU": [[-30, -50, -30, -50], [-10, -20, -10, -20], [-120, -50, -110, -50], [-10, -30, -10, -120]],
+    "UA": [[-50, -30, -50, -30], [-20, -10, -20, 0], [-150, -30, -150, -30], [-20, -10, -20, -90]],
+}
+
+HP_BULGE1 = 380  # 1 nt bulge (stacking across the bulge is added).
+HP_TERMINAL_AU = 50  # Penalty for A-U / G-U helix ends (exterior loop, triloops).
+
+# 1x1 internal loop G-G mismatch energies with two G-C closing pairs.
+HP_INT11_GG_GC = {("CG", "CG"): -140, ("CG", "GC"): -220, ("GC", "CG"): -220, ("GC", "GC"): -230}
+
+# Special hairpin loops (ViennaRNA rna_turner2004.par Triloops, Tetraloops, Hexaloops). 
+# Key: closing pair 5' base + loop + closing pair 3' base (T instead of U). Value 
+# replaces the complete hairpin loop energy (initiation + terminal mismatch / 
+# terminal A-U penalty), as in ViennaRNA.
+HP_SPECIAL_LOOPS = {
+    # Triloops.
+    "CAACG": 680, "GTTAC": 690,
+    # Tetraloops.
+    "CAACGG": 550, "CCAAGG": 330, "CCACGG": 370, "CCCAGG": 340,
+    "CCGAGG": 350, "CCGCGG": 360, "CCTAGG": 370, "CCTCGG": 250,
+    "CTAAGG": 360, "CTACGG": 280, "CTCAGG": 370, "CTCCGG": 270,
+    "CTGCGG": 280, "CTTAGG": 350, "CTTCGG": 370, "CTTTGG": 370,
+    # Hexaloops.
+    "ACAGTACT": 280, "ACAGTGAT": 360, "ACAGTGCT": 290, "ACAGTGTT": 180,
+}
+
+
+################################################################################
+
+def hp_int11_energy(t_out, t_in, si, sj):
+    """
+    Approximate 1x1 internal loop (single mismatch) energy in dcal/mol 
+    (ViennaRNA int11 table median values by closing pair classes, 
+    with G-G mismatch exception).
+
+    t_out, t_in:
+        Pair types of outer pair and (reversed) inner pair (as in HP_STACK).
+    si, sj:
+        Mismatched (unpaired) bases on 5' and 3' side.
+
+    >>> hp_int11_energy("CG", "GC", "A", "C")
+    50
+    >>> hp_int11_energy("CG", "AU", "A", "C")
+    120
+    >>> hp_int11_energy("UA", "AU", "A", "C")
+    190
+    >>> hp_int11_energy("GC", "GC", "G", "G")
+    -230
+    >>> hp_int11_energy("AU", "GC", "G", "G")
+    -140
+
+    """
+    n_weak = (t_out not in HP_GC_TYPES) + (t_in not in HP_GC_TYPES)
+    if si == "G" and sj == "G":
+        if n_weak == 0:
+            return HP_INT11_GG_GC[(t_out, t_in)]
+        return -140 if n_weak == 1 else -70
+    return (50, 120, 190)[n_weak]
+
+
+################################################################################
+
+def hairpin_energy(seq, pairs,
+                   special_loops=True):
+    """
+    Simplified nearest-neighbour free energy (kcal/mol, 37 degC) of a single 
+    hairpin (no dangles, approximate 1x1 loops).
+
+    seq:
+        DNA sequence (uppercase, T instead of U).
+    pairs:
+        Base pairs (i, j), 0-based, ordered from outermost pair to pair 
+        closing the hairpin loop. Consecutive pairs must be stacked, or 
+        separated by one 1x1 mismatch or one 1 nt bulge.
+    special_loops:
+        If True, use special hairpin loop energies (HP_SPECIAL_LOOPS) 
+        instead of regular hairpin loop energy, if closing pair + loop 
+        sequence is listed (as ViennaRNA does by default).
+
+    Energy = terminal A-U/G-U penalty of outermost pair + stacking energies
+    (+ bulge / 1x1 mismatch energies) + hairpin loop energy (initiation + 
+    terminal mismatch, or terminal A-U/G-U penalty for triloops).
+
+    Histone mRNA stem-loop (6 bp stem, 4 nt loop):
+
+    >>> seq = "GGCCCTTTTCAGGGCC"
+    >>> hairpin_energy(seq, [(0, 15), (1, 14), (2, 13), (3, 12), (4, 11), (5, 10)])
+    -9.9
+
+    Same stem without A-U pair (stem 5 bp, loop 6 nt):
+
+    >>> hairpin_energy(seq, [(0, 15), (1, 14), (2, 13), (3, 12), (4, 11)])
+    -8.9
+
+    Weak A-U stem (unstable, positive energy):
+
+    >>> hairpin_energy("AATTAGAAAAATAATT", [(0, 15), (1, 14), (2, 13), (3, 12), (4, 11)])
+    0.5
+
+    Special tetraloop (C-G closing pair + UUCG loop), with and without 
+    special loop energy:
+
+    >>> seq = "GGACTTCGGTCC"
+    >>> pairs = [(0, 11), (1, 10), (2, 9), (3, 8)]
+    >>> hairpin_energy(seq, pairs), hairpin_energy(seq, pairs, special_loops=False)
+    (-4.2, -3.3)
+
+    Values above are identical to ViennaRNA 2.7 RNAeval -d0 (Turner 2004 
+    parameters; special_loops=False: without special hairpin loops). The same 
+    holds for stems with 1 nt bulges, while 1x1 mismatch energies are 
+    approximated (within 0.4 kcal/mol in tests).
+
+    """
+    def ptype(a, b):
+        t = HP_PAIR_TYPES.get((seq[a], seq[b]))
+        if t is None:
+            raise ValueError(f"positions {a} and {b} ({seq[a]}, {seq[b]}) do not form a valid base pair")
+        return t
+
+    e = 0
+    i0, j0 = pairs[0]
+    if ptype(i0, j0) not in HP_GC_TYPES:
+        e += HP_TERMINAL_AU
+
+    for (p, q), (r, s) in zip(pairs, pairs[1:]):
+        t_out = ptype(p, q)
+        t_in = ptype(s, r)  # Inner pair reversed.
+        gap5 = r - p - 1
+        gap3 = q - s - 1
+        if gap5 == 0 and gap3 == 0:
+            e += HP_STACK[t_out][t_in]
+        elif gap5 == 1 and gap3 == 1:
+            e += hp_int11_energy(t_out, t_in, seq[p + 1], seq[q - 1])
+        elif (gap5, gap3) in ((1, 0), (0, 1)):
+            e += HP_BULGE1 + HP_STACK[t_out][t_in]
+        else:
+            raise ValueError(f"unsupported pair spacing between {(p, q)} and {(r, s)}")
+
+    i, j = pairs[-1]
+    size = j - i - 1
+    if size < 3 or size >= len(HP_HAIRPIN_INIT):
+        raise ValueError(f"hairpin loop length {size} not supported (3..{len(HP_HAIRPIN_INIT) - 1})")
+    t_close = ptype(i, j)
+    special_key = seq[i:j + 1]
+    if special_loops and special_key in HP_SPECIAL_LOOPS:
+        e += HP_SPECIAL_LOOPS[special_key]
+        return round(e / 100, 2)
+    e += HP_HAIRPIN_INIT[size]
+    if size == 3:
+        if t_close not in HP_GC_TYPES:
+            e += HP_TERMINAL_AU
+    else:
+        bi = HP_BASE_IDX.get(seq[i + 1])
+        bj = HP_BASE_IDX.get(seq[j - 1])
+        if bi is not None and bj is not None:
+            e += HP_MISMATCH_HAIRPIN[t_close][bi][bj]
+
+    return round(e / 100, 2)
+
+
+################################################################################
+
+def find_small_hairpins(seq,
+                        stem_min=5,
+                        stem_max=10,
+                        loop_min=3,
+                        loop_max=8,
+                        allow_gu=True,
+                        max_defects=1,
+                        defect_min_stem=7,
+                        defect_min_flank=2,
+                        max_energy=-3.0,
+                        non_overlapping=True,
+                        special_loops=True):
+    """
+    Find small hairpins (stem-loops) in sequence seq, scored by simplified 
+    nearest-neighbour free energy (hairpin_energy(), kcal/mol).
+
+    For each possible hairpin loop (length loop_min..loop_max) closed by a 
+    base pair, the stem is extended outwards pair by pair (Watson-Crick, plus
+    G-U if allow_gu). If the next two bases cannot pair, one defect can be 
+    introduced (max_defects=1): a 1x1 mismatch, or a 1 nt bulge on the 5' or
+    3' side. A defect needs >= defect_min_flank base pairs on both sides, and 
+    a total stem length >= defect_min_stem. Of all stems with stem_min..stem_max
+    base pairs for a loop, the one with lowest energy is kept, and reported if 
+    energy <= max_energy. If non_overlapping, overlapping hairpins are resolved 
+    by keeping the most stable ones (lowest energy first).
+
+    seq:
+        DNA or RNA sequence (case-insensitive; U is treated as T). Positions 
+        are kept, so e.g. lowercase flanks can be included. Non-ACGT bases
+        do not pair.
+    special_loops:
+        Use special hairpin loop energies (see hairpin_energy()).
+
+    Return list of hairpin dictionaries, sorted by start, with keys:
+        start, end: 0-based start and end (exclusive) of hairpin (outermost pair).
+        loop_start, loop_end: 0-based start and end (exclusive) of hairpin loop.
+        n_bp, n_gc, n_gu: number of base pairs, G-C pairs, G-U pairs.
+        defect: None, "mismatch", "bulge5", or "bulge3".
+        energy: simplified free energy (kcal/mol).
+        pairs: base pairs (i, j), 0-based, from outermost to loop-closing pair.
+        dot_bracket: structure of hairpin span (start..end).
+
+    Histone mRNA stem-loop (6 bp stem, 4 nt loop) with flanks:
+
+    >>> hps = find_small_hairpins("AAGGCCCTTTTCAGGGCCAA")
+    >>> [(h["start"], h["end"], h["loop_start"], h["loop_end"], h["n_bp"], h["energy"]) for h in hps]
+    [(2, 18, 8, 12, 6, -9.9)]
+    >>> hps[0]["dot_bracket"]
+    '((((((....))))))'
+
+    No hairpins in A-rich sequence, or with too short stems:
+
+    >>> find_small_hairpins("AAAAAAAAAAAAAAAAAAAA")
+    []
+    >>> find_small_hairpins("AAGGCCCTTTTCAGGGCCAA", stem_min=7)
+    []
+
+    Weak A-U hairpin is found only with relaxed energy cutoff:
+
+    >>> find_small_hairpins("CCAATTAGAAAAATAATTCC")
+    []
+    >>> [(h["n_bp"], h["energy"]) for h in find_small_hairpins("CCAATTAGAAAAATAATTCC", max_energy=5.0)]
+    [(5, 0.5)]
+
+    Stem with 1 nt bulge (5' side), found only if defects allowed (without 
+    defect, the remaining 4 bp stem is shorter than stem_min):
+
+    >>> seq = "AAGACGACAGCTTCGGCTGCGTCAA"
+    >>> hps = find_small_hairpins(seq)
+    >>> [(h["start"], h["end"], h["n_bp"], h["defect"], h["energy"]) for h in hps]
+    [(2, 23, 8, 'bulge5', -10.5)]
+    >>> [h["energy"] for h in find_small_hairpins(seq, special_loops=False)]  # Without UUCG tetraloop bonus.
+    [-9.6]
+    >>> hps[0]["dot_bracket"]
+    '((((.((((....))))))))'
+    >>> find_small_hairpins(seq, max_defects=0)
+    []
+
+    Stem with two G-U pairs, excluded with allow_gu=False:
+
+    >>> seq = "AAGGACGTTTCAGCGTCTAA"
+    >>> [(h["n_bp"], h["n_gu"], h["energy"]) for h in find_small_hairpins(seq)]
+    [(6, 2, -5.7)]
+    >>> find_small_hairpins(seq, allow_gu=False)
+    []
+
+    """
+    assert 3 <= loop_min <= loop_max < len(HP_HAIRPIN_INIT), "loop_min / loop_max need to be in 3..%i, with loop_min <= loop_max" %(len(HP_HAIRPIN_INIT) - 1)
+    assert 1 <= stem_min <= stem_max, "stem_min / stem_max need to be >= 1, with stem_min <= stem_max"
+    assert max_defects in (0, 1), "max_defects needs to be 0 or 1"
+    assert defect_min_flank >= 1, "defect_min_flank needs to be >= 1"
+
+    s = seq.upper().replace("U", "T")
+    n = len(s)
+
+    def can_pair(a, b):
+        t = HP_PAIR_TYPES.get((s[a], s[b]))
+        return t is not None and (allow_gu or t not in HP_GU_TYPES)
+
+    candidates = []
+
+    for i in range(n):
+        for loop_len in range(loop_min, loop_max + 1):
+            j = i + loop_len + 1
+            if j >= n:
+                break
+            if not can_pair(i, j):
+                continue
+
+            best = None  # (energy, -n_bp, pairs outer->inner, defect)
+            # Depth-first stem extension. State: pairs (inner->outer), defect, pairs after defect.
+            stack = [([(i, j)], None, 0)]
+            while stack:
+                pairs, defect, n_after = stack.pop()
+                n_bp = len(pairs)
+                if n_bp >= stem_min and (defect is None or (n_after >= defect_min_flank and n_bp >= defect_min_stem)):
+                    outer_to_inner = pairs[::-1]
+                    energy = hairpin_energy(s, outer_to_inner, special_loops=special_loops)
+                    if best is None or (energy, -n_bp) < best[:2]:
+                        best = (energy, -n_bp, outer_to_inner, defect)
+                if n_bp >= stem_max:
+                    continue
+                p, q = pairs[-1]
+                if p - 1 >= 0 and q + 1 < n and can_pair(p - 1, q + 1):
+                    stack.append((pairs + [(p - 1, q + 1)], defect, n_after + 1 if defect else 0))
+                elif defect is None and max_defects > 0 and n_bp >= defect_min_flank:
+                    for dtype, a, b in (("mismatch", p - 2, q + 2), ("bulge5", p - 2, q + 1), ("bulge3", p - 1, q + 2)):
+                        if a >= 0 and b < n and can_pair(a, b):
+                            stack.append((pairs + [(a, b)], dtype, 1))
+
+            if best is None or best[0] > max_energy:
+                continue
+
+            energy, _, pairs, defect = best
+            start, end = pairs[0][0], pairs[0][1] + 1
+            db = ["."] * (end - start)
+            n_gc = n_gu = 0
+            for a, b in pairs:
+                db[a - start] = "("
+                db[b - start] = ")"
+                t = HP_PAIR_TYPES[(s[a], s[b])]
+                n_gc += t in HP_GC_TYPES
+                n_gu += t in HP_GU_TYPES
+            candidates.append({
+                "start": start, "end": end,
+                "loop_start": pairs[-1][0] + 1, "loop_end": pairs[-1][1],
+                "n_bp": len(pairs), "n_gc": n_gc, "n_gu": n_gu,
+                "defect": defect, "energy": energy,
+                "pairs": pairs, "dot_bracket": "".join(db),
+            })
+
+    if non_overlapping:
+        selected = []
+        for h in sorted(candidates, key=lambda h: (h["energy"], -h["n_bp"], h["start"])):
+            if all(h["end"] <= o["start"] or o["end"] <= h["start"] for o in selected):
+                selected.append(h)
+        candidates = selected
+
+    return sorted(candidates, key=lambda h: (h["start"], h["end"]))
 
 
 ################################################################################
@@ -388,15 +2420,333 @@ def check_single_internal_dot_run(pattern: str) -> bool:
 
 ################################################################################
 
+def str_pat_stem_dg(seq, pairs):
+    """
+    Stem free energy (kcal/mol, 37 degC) of structure pattern hit base pairs, 
+    i.e., sum of Turner 2004 stacking energies of all helices plus terminal 
+    A-U/G-U penalties at both ends of each helix. Loop energies (spacer, 
+    unpaired pattern positions) are not included, so stem_dg is a measure of 
+    helix stability, to compare hits of the same structure pattern.
+
+    seq:
+        DNA sequence (uppercase, T instead of U).
+    pairs:
+        Base pairs (i, j), 0-based, i < j, in any order. A helix consists of 
+        directly stacked pairs (i, j), (i+1, j-1), ...
+
+    Histone mRNA stem-loop stem (6 bp):
+
+    >>> seq = "GGCCCTTTTCAGGGCC"
+    >>> str_pat_stem_dg(seq, [(0, 15), (1, 14), (2, 13), (3, 12), (4, 11), (5, 10)])
+    -14.9
+
+    Single G-C pair (no stacking, no terminal penalties), single A-U pair 
+    (terminal penalty at both helix ends), two separate helices:
+
+    >>> str_pat_stem_dg("GNNNC", [(0, 4)])
+    0.0
+    >>> str_pat_stem_dg("ANNNT", [(0, 4)])
+    1.0
+    >>> str_pat_stem_dg("GGNNNCCAGGNNNCC", [(0, 6), (1, 5), (8, 14), (9, 13)])
+    -6.6
+    >>> str_pat_stem_dg("ACGT", [])
+    0.0
+
+    """
+    def ptype(a, b):
+        t = HP_PAIR_TYPES.get((seq[a], seq[b]))
+        if t is None:
+            raise ValueError(f"positions {a} and {b} ({seq[a]}, {seq[b]}) do not form a valid base pair")
+        return t
+
+    pair_set = set(pairs)
+    e = 0
+    for i, j in pairs:
+        if (i - 1, j + 1) in pair_set:
+            continue  # not the outermost pair of a helix.
+        # Walk helix inwards.
+        t_out = ptype(i, j)
+        if t_out not in HP_GC_TYPES:
+            e += HP_TERMINAL_AU
+        while (i + 1, j - 1) in pair_set:
+            t_in = ptype(j - 1, i + 1)  # Inner pair reversed (ViennaRNA convention).
+            e += HP_STACK[t_out][t_in]
+            i += 1
+            j -= 1
+            t_out = ptype(i, j)
+        if t_out not in HP_GC_TYPES:
+            e += HP_TERMINAL_AU
+    return round(e / 100, 2)
+
+
+################################################################################
+
+def finalize_str_pat_hit(seq, start, end, pairs, spacer_len, pair_set,
+                         extend_outer=False,
+                         extend_inner=None,
+                         spacer_min=0,
+                         max_gu=1.0,
+                         min_gc=0.0,
+                         digits_round=4):
+    """
+    Finalize structure pattern hit: optionally extend stems (maximal stems), 
+    calculate base pair statistics + stem_dg, apply max_gu / min_gc filters.
+
+    seq:
+        Scanned sequence.
+    start, end:
+        0-based start, 1-based end of pattern match.
+    pairs:
+        Matched pattern base pairs (absolute 0-based positions).
+    spacer_len:
+        Length of variable spacer (0 if pattern has no spacer).
+    pair_set:
+        Set of allowed base pairs (e.g. PAIR_SET_WOBBLE).
+    extend_outer:
+        If True, extend stem outwards (from pair (start, end-1)) as long as 
+        neighbouring bases pair.
+    extend_inner:
+        If pair (i, j) (absolute positions, directly enclosing the spacer) 
+        given, extend stem inwards into the spacer as long as bases pair and 
+        resulting spacer length >= spacer_min.
+    max_gu, min_gc:
+        Filter hits by G-U and G-C base pair fractions (of final pairs).
+
+    Return hit list (None if filtered out), format:
+    [start0, end1, matched_seq, n_pairs, n_gc, n_gu, gc_frac, gu_frac, spacer_len, stem_dg, pairs]
+
+    >>> seq = "AAGGCCCTTTTCAGGGCCAA"
+    >>> finalize_str_pat_hit(seq, 3, 17, [(3, 16), (4, 15)], 10, PAIR_SET_WOBBLE)[:10]
+    [3, 17, 'GCCCTTTTCAGGGC', 2, 2, 0, 1.0, 0.0, 10, -3.4]
+    >>> hit = finalize_str_pat_hit(seq, 3, 17, [(3, 16), (4, 15)], 10, PAIR_SET_WOBBLE, extend_outer=True, extend_inner=(4, 15), spacer_min=3)
+    >>> hit[:10]
+    [2, 18, 'GGCCCTTTTCAGGGCC', 6, 5, 0, 0.8333, 0.0, 4, -14.9]
+    >>> sorted(hit[10])
+    [(2, 17), (3, 16), (4, 15), (5, 14), (6, 13), (7, 12)]
+
+    Spacer length must stay >= spacer_min:
+
+    >>> finalize_str_pat_hit(seq, 3, 17, [(3, 16), (4, 15)], 10, PAIR_SET_WOBBLE, extend_inner=(4, 15), spacer_min=8)[:10]
+    [3, 17, 'GCCCTTTTCAGGGC', 3, 3, 0, 1.0, 0.0, 8, -6.7]
+
+    Filters:
+
+    >>> finalize_str_pat_hit(seq, 3, 17, [(3, 16), (4, 15)], 10, PAIR_SET_WOBBLE, min_gc=1.0) is None
+    False
+    >>> finalize_str_pat_hit(seq, 3, 17, [(3, 16), (4, 15)], 10, PAIR_SET_WOBBLE, extend_inner=(4, 15), spacer_min=3, min_gc=1.0) is None
+    True
+
+    """
+    pairs = list(pairs)
+    n = len(seq)
+
+    if extend_outer:
+        i, j = start, end - 1
+        while i > 0 and j < n - 1 and (seq[i - 1], seq[j + 1]) in pair_set:
+            i -= 1
+            j += 1
+            pairs.append((i, j))
+        start, end = i, j + 1
+
+    if extend_inner is not None:
+        i, j = extend_inner
+        while spacer_len - 2 >= spacer_min and (seq[i + 1], seq[j - 1]) in pair_set:
+            i += 1
+            j -= 1
+            spacer_len -= 2
+            pairs.append((i, j))
+
+    n_pairs = len(pairs)
+    n_gu = 0
+    n_gc = 0
+    for i, j in pairs:
+        bp = (seq[i], seq[j])
+        if bp in WOBBLE_PAIRS:
+            n_gu += 1
+        elif bp in GC_PAIRS:
+            n_gc += 1
+
+    gu_frac = (n_gu / n_pairs) if n_pairs else 0.0
+    gc_frac = (n_gc / n_pairs) if n_pairs else 0.0
+
+    if digits_round:
+        if gu_frac:
+            gu_frac = round_to_n_significant_digits_v2(gu_frac, digits_round)
+        if gc_frac:
+            gc_frac = round_to_n_significant_digits_v2(gc_frac, digits_round)
+
+    if n_pairs > 0:
+        if gu_frac > max_gu:
+            return None
+        if gc_frac < min_gc:
+            return None
+    else:
+        if min_gc > 0.0:
+            return None
+
+    stem_dg = str_pat_stem_dg(seq, pairs)
+
+    return [start, end, seq[start:end], n_pairs, n_gc, n_gu, gc_frac, gu_frac, spacer_len, stem_dg, pairs]
+
+
+################################################################################
+
+def resolve_str_pat_hits(hits, allow_overlaps=False):
+    """
+    Remove duplicate structure pattern hits (same coordinates + base pairs, 
+    can occur with maximal stems), and (unless allow_overlaps) resolve 
+    overlapping hits: greedy selection of hits by lowest stem_dg (ties: 
+    more base pairs, shorter spacer, upstream start), skipping hits that 
+    share a base-paired position with an already selected hit. Hits sharing 
+    only unpaired positions (e.g. a hit inside the spacer of another hit) 
+    are compatible and both kept.
+
+    hits:
+        List of hit lists as returned by finalize_str_pat_hit() (incl. pairs).
+
+    Return list of hit lists (without pairs), ordered by start, end.
+
+    >>> h1 = [0, 10, "s", 2, 1, 0, 0.5, 0.0, 6, -3.0, [(0, 9), (1, 8)]]
+    >>> h2 = [1, 11, "s", 2, 2, 0, 1.0, 0.0, 6, -5.0, [(1, 10), (2, 9)]]
+    >>> h3 = [2, 8, "s", 2, 2, 0, 1.0, 0.0, 2, -4.0, [(2, 7), (3, 6)]]
+    >>> h4 = [3, 5, "s", 1, 1, 0, 1.0, 0.0, 1, 0.0, [(3, 5)]]
+    >>> [h[0] for h in resolve_str_pat_hits([h1, h2, h3, h4])]
+    [1, 3]
+    >>> [h[0] for h in resolve_str_pat_hits([h1, h2, h3, h4], allow_overlaps=True)]
+    [0, 1, 2, 3]
+    >>> resolve_str_pat_hits([h1, list(h1)], allow_overlaps=True)
+    [[0, 10, 's', 2, 1, 0, 0.5, 0.0, 6, -3.0]]
+
+    """
+    # Remove duplicates (keep first).
+    seen = set()
+    uniq_hits = []
+    for hit in hits:
+        key = (hit[0], hit[1], frozenset(hit[10]))
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq_hits.append(hit)
+
+    if not allow_overlaps:
+        occupied = set()
+        selected = []
+        for hit in sorted(uniq_hits, key=lambda h: (h[9], -h[3], h[8], h[0], h[1])):
+            pos = [p for pair in hit[10] for p in pair]
+            if any(p in occupied for p in pos):
+                continue
+            occupied.update(pos)
+            selected.append(hit)
+        uniq_hits = sorted(selected, key=lambda h: (h[0], h[1]))
+
+    return [hit[:10] for hit in uniq_hits]
+
+
+################################################################################
+
 def search_str_pat_in_seqs_dic(regex, seqs_dic,
                                step_size_one=True,
                                regex_spacer_min=5,
                                regex_spacer_max=200,
                                regex_max_gu=1.0,
                                regex_min_gc=0.0,
+                               allow_overlaps=False,
+                               maximal_stems=False,
                                digits_round=4):
     """
     Run structure pattern (== regex) search on all sequences in seqs_dic.
+
+    Structure pattern syntax (see check_format_str_pattern()):
+    ( ) and [ ]: positions that must base pair (Watson-Crick, plus G-U 
+        wobble unless regex_max_gu=0). IUPAC codes: positions with given 
+        nucleotide(s), N = any nucleotide. Unpaired positions are not checked 
+        for being unpaired (i.e., N only means "any nucleotide").
+    . (single run of dots, not at ends): variable length spacer with 
+        regex_spacer_min to regex_spacer_max nucleotides of any content.
+
+    Matching is exhaustive (not greedy): every start position (step 1) and 
+    every spacer length is tested, and all combinations that fulfil the 
+    pattern (and regex_min_gc / regex_max_gu) are candidate hits. For each 
+    hit, stem_dg (stem free energy in kcal/mol, see str_pat_stem_dg()) is 
+    calculated.
+
+    allow_overlaps:
+        If False (default), overlapping hits (sharing a base-paired position, 
+        e.g. nested hits of a shorter stem pattern inside a longer stem, or 
+        shifted G-U registers) are resolved by keeping the hit with the 
+        lowest stem_dg (see resolve_str_pat_hits()). If True, all hits are 
+        reported.
+    maximal_stems:
+        If True, extend stems to maximal length: the outermost pattern pair 
+        is extended outwards if it spans the whole pattern (e.g. ((((.))))), 
+        and the innermost pair is extended inwards if it directly encloses 
+        the spacer (e.g. ((((.)))), but not ((((A.R))))), as long as bases 
+        pair (and spacer length >= regex_spacer_min). Positions given as 
+        nucleotides in the pattern are never added to stems.
+
+    Return hits_dic, format: seq_id -> list of hit lists, with hit list format:
+    [start0, end1, matched_seq, n_pairs, n_gc, n_gu, gc_frac, gu_frac, spacer_len, stem_dg]
+
+    Histone mRNA stem-loop (6 bp stem, 4 nt loop), with flanks:
+
+    >>> seqs_dic = {"s1": "AAGGCCCTTTTCAGGGCCAA"}
+    >>> search_str_pat_in_seqs_dic("((((((.))))))", seqs_dic, regex_spacer_min=3, regex_spacer_max=8)
+    {'s1': [[2, 18, 'GGCCCTTTTCAGGGCC', 6, 5, 0, 0.8333, 0.0, 4, -14.9]]}
+
+    Same with fixed loop length (no spacer, loop defined by N):
+
+    >>> search_str_pat_in_seqs_dic("((((((NNNN))))))", seqs_dic)
+    {'s1': [[2, 18, 'GGCCCTTTTCAGGGCC', 6, 5, 0, 0.8333, 0.0, 0, -14.9]]}
+
+    Shorter stem pattern, allowing overlaps: nested hits inside the 6 bp 
+    stem (spacer 8, 6, 4), plus hits with G-U pairs at shifted registers:
+
+    >>> hits_dic = search_str_pat_in_seqs_dic("((((.))))", seqs_dic, regex_spacer_min=3, regex_spacer_max=8, allow_overlaps=True)
+    >>> [(h[0], h[1], h[5], h[8], h[9]) for h in hits_dic["s1"]]
+    [(0, 11, 2, 3, -1.0), (2, 18, 0, 8, -10.0), (3, 17, 0, 6, -10.0), (4, 16, 0, 4, -8.2), (5, 16, 1, 3, -5.5)]
+
+    By default, overlapping hits are resolved by lowest stem_dg (tie: 
+    more pairs, then shorter spacer):
+
+    >>> hits_dic = search_str_pat_in_seqs_dic("((((.))))", seqs_dic, regex_spacer_min=3, regex_spacer_max=8)
+    >>> [(h[0], h[1], h[8], h[9]) for h in hits_dic["s1"]]
+    [(3, 17, 6, -10.0)]
+
+    Maximal stems: the full 6 bp stem is reported once (also with 
+    allow_overlaps=True, as all nested hits extend to the same stem):
+
+    >>> search_str_pat_in_seqs_dic("((((.))))", seqs_dic, regex_spacer_min=3, regex_spacer_max=8, maximal_stems=True)
+    {'s1': [[2, 18, 'GGCCCTTTTCAGGGCC', 6, 5, 0, 0.8333, 0.0, 4, -14.9]]}
+    >>> hits_dic = search_str_pat_in_seqs_dic("((((.))))", seqs_dic, regex_spacer_min=3, regex_spacer_max=8, maximal_stems=True, allow_overlaps=True)
+    >>> [(h[0], h[1], h[3], h[8], h[9]) for h in hits_dic["s1"]]
+    [(0, 11, 4, 3, -1.0), (2, 18, 6, 4, -14.9), (5, 16, 4, 3, -5.5)]
+
+    Inward extension respects regex_spacer_min (spacer cannot shrink below 5):
+
+    >>> search_str_pat_in_seqs_dic("((((.))))", seqs_dic, regex_spacer_min=5, regex_spacer_max=8, maximal_stems=True)
+    {'s1': [[2, 18, 'GGCCCTTTTCAGGGCC', 5, 5, 0, 1.0, 0.0, 6, -13.3]]}
+
+    Pattern nucleotides are never added to stems: here, flanking G/C and 
+    spacer-enclosing T/A would pair, but the stem stays at 4 pairs:
+
+    >>> search_str_pat_in_seqs_dic("G((((T.A))))C", seqs_dic, regex_spacer_min=1, regex_spacer_max=8, maximal_stems=True)
+    {'s1': [[2, 18, 'GGCCCTTTTCAGGGCC', 4, 4, 0, 1.0, 0.0, 4, -10.0]]}
+
+    Excluding G-U pairs and requiring GC-rich stems removes shifted-register hits:
+
+    >>> hits_dic = search_str_pat_in_seqs_dic("((((.))))", seqs_dic, regex_spacer_min=3, regex_spacer_max=8, regex_max_gu=0.0, regex_min_gc=0.75, allow_overlaps=True)
+    >>> [(h[0], h[1], h[8]) for h in hits_dic["s1"]]
+    [(2, 18, 8), (3, 17, 6), (4, 16, 4)]
+
+    Hits sharing base-paired positions are resolved (unless allow_overlaps), 
+    no hits gives empty dictionary:
+
+    >>> search_str_pat_in_seqs_dic("((N))", {"s2": "GCAGCAGC"}, allow_overlaps=True)
+    {'s2': [[0, 5, 'GCAGC', 2, 2, 0, 1.0, 0.0, 0, -3.4], [3, 8, 'GCAGC', 2, 2, 0, 1.0, 0.0, 0, -3.4]]}
+    >>> search_str_pat_in_seqs_dic("((N))", {"s2": "GCAGCAGC"})
+    {'s2': [[0, 5, 'GCAGC', 2, 2, 0, 1.0, 0.0, 0, -3.4]]}
+    >>> search_str_pat_in_seqs_dic("((((.))))", {"s3": "AAAAAAAAAAAA"}, regex_spacer_min=3, regex_spacer_max=3)
+    {}
 
     """
 
@@ -432,7 +2782,8 @@ def search_str_pat_in_seqs_dic(regex, seqs_dic,
                 max_gu=regex_max_gu,
                 min_gc=regex_min_gc,
                 step=1,
-                digits_round=digits_round
+                digits_round=digits_round,
+                maximal_stems=maximal_stems
             )
 
     else:  # If structure pattern contains NO spacer.
@@ -454,7 +2805,13 @@ def search_str_pat_in_seqs_dic(regex, seqs_dic,
                 min_gc=regex_min_gc,
                 step=1,
                 digits_round=digits_round,
+                maximal_stems=maximal_stems
             )
+
+    # Remove duplicates + resolve overlapping hits (by stem_dg), remove pairs info.
+    for seq_name in hits_dic:
+        hits_dic[seq_name] = resolve_str_pat_hits(hits_dic[seq_name],
+                                                  allow_overlaps=allow_overlaps)
 
     return hits_dic
 
@@ -500,24 +2857,34 @@ def scan_no_spacer(seq_name: str,
                    max_gu: float = 1.0,
                    min_gc: float = 0.0,
                    step: int = 1,
-                   digits_round: int = 4) -> List[Dict[str, object]]:
+                   digits_round: int = 4,
+                   maximal_stems: bool = False) -> List[Dict[str, object]]:
     """
     Scan sequence for matches to a dotless compiled pattern (structure pattern 
-    with no variable length/nucleotide composition spacer).
+    with no variable length/nucleotide composition spacer). Hits are added to 
+    hits_dic (seq_name -> list of hit lists), hit list format see 
+    finalize_str_pat_hit() (incl. base pairs as last element).
 
     >>> cp = compile_dotless("(NN)")
     >>> hits_dic = {}
     >>> scan_no_spacer("s1", "ATAT", cp, hits_dic=hits_dic)
     >>> hits_dic["s1"][0]
-    [0, 4, 'ATAT', 1, 0, 0, 0.0, 0.0, 0]
+    [0, 4, 'ATAT', 1, 0, 0, 0.0, 0.0, 0, 1.0, [(0, 3)]]
     >>> cp = compile_dotless("(N)")
     >>> scan_no_spacer("s2", "CTGC", cp, hits_dic=hits_dic)
     >>> hits_dic["s2"][0]
-    [0, 3, 'CTG', 1, 1, 0, 1.0, 0.0, 0]
+    [0, 3, 'CTG', 1, 1, 0, 1.0, 0.0, 0, 0.0, [(0, 2)]]
     >>> cp = compile_dotless("((AC))")
     >>> scan_no_spacer("s3", "AACATACGT", cp, hits_dic=hits_dic)
     >>> hits_dic["s3"][0]
-    [3, 9, 'ATACGT', 2, 0, 1, 0.0, 0.5, 0]
+    [3, 9, 'ATACGT', 2, 0, 1, 0.0, 0.5, 0, -0.4, [(3, 8), (4, 7)]]
+
+    Maximal stems (outermost pattern pair spans whole pattern):
+
+    >>> cp = compile_dotless("((NNNN))")
+    >>> scan_no_spacer("s4", "AAGGCCCTTTTCAGGGCCAA", cp, hits_dic=hits_dic, maximal_stems=True)
+    >>> hits_dic["s4"][2][:10]
+    [2, 18, 'GGCCCTTTTCAGGGCC', 6, 5, 0, 0.8333, 0.0, 0, -14.9]
 
     """
     if not (0.0 <= max_gu <= 1.0):
@@ -539,7 +2906,10 @@ def scan_no_spacer(seq_name: str,
     pair_set = PAIR_SET_STRICT if max_gu == 0.0 else PAIR_SET_WOBBLE
     bracket_positions = [i for i, t in enumerate(compiled.tokens) if t in {"(", ")", "[", "]"}]
 
-    if L > 0 or L <= n:  # if L is valid or not too long.
+    # Outward stem extension only if outermost pattern pair spans whole pattern.
+    extend_outer = maximal_stems and (0, L - 1) in compiled.pairs
+
+    if 0 < L <= n:  # if L is valid and not too long.
 
         for start in range(0, n - L + 1, step):
             ok = True
@@ -572,41 +2942,22 @@ def scan_no_spacer(seq_name: str,
             if not ok:
                 continue
 
-            # pairs + stats
-            n_pairs = len(compiled.pairs)
-            n_gu = 0
-            n_gc = 0
+            # Pattern base pairs (absolute positions) must pair.
+            abs_pairs = []
             for i, j in compiled.pairs:
-                bp = (seq[start + i], seq[start + j])
-                if bp not in pair_set:
+                if (seq[start + i], seq[start + j]) not in pair_set:
                     ok = False
                     break
-                if bp in WOBBLE_PAIRS:
-                    n_gu += 1
-                if bp in GC_PAIRS:
-                    n_gc += 1
+                abs_pairs.append((start + i, start + j))
             if not ok:
                 continue
 
-            gu_frac = (n_gu / n_pairs) if n_pairs else 0.0
-            gc_frac = (n_gc / n_pairs) if n_pairs else 0.0
-
-            if digits_round:
-                if gu_frac:
-                    gu_frac = round_to_n_significant_digits_v2(gu_frac, digits_round)
-                if gc_frac:
-                    gc_frac = round_to_n_significant_digits_v2(gc_frac, digits_round)
-
-            if n_pairs > 0:
-                if gu_frac > max_gu:
-                    continue
-                if gc_frac < min_gc:
-                    continue
-            else:
-                if min_gc > 0.0:
-                    continue
-
-            hits_dic.setdefault(seq_name, []).append([start, start + L, seq[start:start + L], n_pairs, n_gc, n_gu, gc_frac, gu_frac, 0])
+            hit = finalize_str_pat_hit(seq, start, start + L, abs_pairs, 0, pair_set,
+                                       extend_outer=extend_outer,
+                                       max_gu=max_gu, min_gc=min_gc,
+                                       digits_round=digits_round)
+            if hit is not None:
+                hits_dic.setdefault(seq_name, []).append(hit)
 
 
 ################################################################################
@@ -621,7 +2972,8 @@ def scan_one_spacer(seq_name: str,
                     max_gu: float = 1.0,
                     min_gc: float = 0.0,
                     step: int = 1,
-                    digits_round: int = 4) -> List[Dict[str, object]]:
+                    digits_round: int = 4,
+                    maximal_stems: bool = False) -> List[Dict[str, object]]:
     """
     Scan sequence for a structure pattern containing a single spacer inserted at dot_index.
 
@@ -671,6 +3023,11 @@ def scan_one_spacer(seq_name: str,
     for i, j in compiled.pairs:
         pair_info.append((i, j, i >= dot_index, j >= dot_index))
 
+    # Maximal stems: extend outermost pair outwards only if it spans the whole 
+    # pattern, extend innermost pair inwards only if it directly encloses the spacer.
+    extend_outer = maximal_stems and (0, compiled.L0 - 1) in compiled.pairs
+    inner_pair_touches_spacer = maximal_stems and (dot_index - 1, dot_index) in compiled.pairs
+
     for start in range(0, n, step):
         min_total_len = compiled.L0 + spacer_min
         if start + min_total_len > n:
@@ -715,42 +3072,31 @@ def scan_one_spacer(seq_name: str,
             if not ok2:
                 continue
 
-            n_pairs = len(pair_info)
-            n_gu = 0
-            n_gc = 0
+            # Pattern base pairs (absolute positions) must pair.
+            abs_pairs = []
             for i, j, ish, jsh in pair_info:
                 ii = shift_index(i, dot_index, spacer_len) if ish else i
                 jj = shift_index(j, dot_index, spacer_len) if jsh else j
-                bp = (seq[start + ii], seq[start + jj])
-                if bp not in pair_set:
+                if (seq[start + ii], seq[start + jj]) not in pair_set:
                     ok2 = False
                     break
-                if bp in WOBBLE_PAIRS:
-                    n_gu += 1
-                if bp in GC_PAIRS:
-                    n_gc += 1
+                abs_pairs.append((start + ii, start + jj))
             if not ok2:
                 continue
 
-            gu_frac = (n_gu / n_pairs) if n_pairs else 0.0
-            gc_frac = (n_gc / n_pairs) if n_pairs else 0.0
+            # Innermost pair next to spacer (absolute positions), for inward extension.
+            extend_inner = None
+            if inner_pair_touches_spacer:
+                extend_inner = (start + dot_index - 1, start + dot_index + spacer_len)
 
-            if digits_round:
-                if gu_frac:
-                    gu_frac = round_to_n_significant_digits_v2(gu_frac, digits_round)
-                if gc_frac:
-                    gc_frac = round_to_n_significant_digits_v2(gc_frac, digits_round)
-
-            if n_pairs > 0:
-                if gu_frac > max_gu:
-                    continue
-                if gc_frac < min_gc:
-                    continue
-            else:
-                if min_gc > 0.0:
-                    continue
-
-            hits_dic.setdefault(seq_name, []).append([start, start + L, seq[start:start + L], n_pairs, n_gc, n_gu, gc_frac, gu_frac, spacer_len])
+            hit = finalize_str_pat_hit(seq, start, start + L, abs_pairs, spacer_len, pair_set,
+                                       extend_outer=extend_outer,
+                                       extend_inner=extend_inner,
+                                       spacer_min=spacer_min,
+                                       max_gu=max_gu, min_gc=min_gc,
+                                       digits_round=digits_round)
+            if hit is not None:
+                hits_dic.setdefault(seq_name, []).append(hit)
             
 
 ################################################################################
@@ -1455,7 +3801,7 @@ def con_generate_html_report(args, stats_dic, benchlib_path,
     Setup sorttable.js to make tables in HTML sortable.
 
     """
-    sorttable_js_path = benchlib_path + "/content/sorttable.js"
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
     assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
     sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     if args.sort_js_mode == 2:
@@ -1468,7 +3814,7 @@ def con_generate_html_report(args, stats_dic, benchlib_path,
     # Logo path.
     logo_path_html = os.path.join(out_folder, "logo.png")
     if not os.path.exists(logo_path_html):
-        logo_path = benchlib_path + "/content/logo.png"
+        logo_path = os.path.join(benchlib_path, "content", "logo.png")
         assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
         shutil.copy(logo_path, out_folder)
 
@@ -1479,6 +3825,9 @@ def con_generate_html_report(args, stats_dic, benchlib_path,
 <title>RBPBench - Conservation Scores Comparison Report</title>
 
 <style>
+    body {
+        font-family: sans-serif;
+    }
     th, td {
         border: 1px solid black;
         padding: 8px;
@@ -1495,8 +3844,9 @@ def con_generate_html_report(args, stats_dic, benchlib_path,
         align-items: center;
     }
     .title-container img {
-        margin-right: 10px; /* Adjust the spacing as needed */
+        margin-right: 10px;
     }
+<!-- toc-style -->
 </style>
 
 </head>
@@ -1507,6 +3857,7 @@ def con_generate_html_report(args, stats_dic, benchlib_path,
 </div>
 
 <body>
+<!-- toc-panel -->
 """
 
     # HTML tail section.
@@ -1576,7 +3927,7 @@ by RBPBench (%s, rbpbench con):
     mdtext += "</tbody>\n"
     mdtext += "</table>\n"
 
-    mdtext += "\n&nbsp;\n&nbsp;\n"
+    # mdtext += "\n&nbsp;\n&nbsp;\n"
     mdtext += "\nColumn IDs have the following meanings: "
     mdtext += "**Dataset ID** &rarr; dataset ID (input or control), sites provided via --in (input) and --ctrl-in (control), "
     mdtext += '**# sites** &rarr; number of genomic sites in dataset, '
@@ -1743,6 +4094,9 @@ Note that NaN scoring genomic positions are excluded from calculating average sc
     # OUTMD = open(md_out,"w")
     # OUTMD.write("%s\n" %(mdtext))
     # OUTMD.close()
+
+    # Add report link style.
+    html_head = html_head.replace("<!-- toc-style -->", REPORT_LINK_CSS).replace("<!-- toc-panel -->", "")
 
     html_content = html_head + md2html + html_tail
     OUTHTML = open(html_out,"w")
@@ -2732,7 +5086,7 @@ def run_go_analysis(target_genes_dic, background_genes_dic,
     assert target_genes_dic, "No target genes provided"
     assert background_genes_dic, "No background genes provided"
 
-    godag_obo_file = out_folder + "/go-basic.obo"
+    godag_obo_file = os.path.join(out_folder, "go-basic.obo")
     if stats_dic is None:
         stats_dic = {}
 
@@ -3198,10 +5552,10 @@ def calc_tomtom_sim(seq_motifs_db_file, out_folder,
                 print_output=False,
                 error_check=False)
 
-    tomtom_tsv = out_folder + "/tomtom.tsv"
+    tomtom_tsv = os.path.join(out_folder, "tomtom.tsv")
     pair2sim_dic, motif_ids_dic = read_in_tomtom_tsv(tomtom_tsv)
 
-    tomtom_sim_out = out_folder + "/tomtom_sim.tsv"
+    tomtom_sim_out = os.path.join(out_folder, "tomtom_sim.tsv")
 
     output_tomtom_sim_results(motif_ids_dic, pair2sim_dic, tomtom_sim_out, header=True)
 
@@ -4288,7 +6642,7 @@ def bed_extract_sequences_from_fasta(in_bed, in_fa, out_fa,
         Instead of raising an error when output is encountered,
         print output (i.e. bedtools getfasta warnings)
 
-    Q: what happens if BED file contains regions not fully included in FASTA?
+    Q: What happens if BED file contains regions not fully included in FASTA?
     This should in region sequence not being extracted at all (even if partially overlapping 
     with FASTA), plus throwing error:
     Feature (t1:19-25) beyond the length of t1 size (20 bp).  Skipping.
@@ -4838,6 +7192,7 @@ def isocomp_search_regex_hits(seqs_dic, regex, gid2iso_dic,
                               regex_spacer_max=200,
                               regex_max_gu=1.0,
                               regex_min_gc=0.0,
+                              regex_maximal_stems=False,
                               digits_round=4):
     """
     Compare regex hit counts between transcript isoforms of each gene.
@@ -4865,6 +7220,8 @@ def isocomp_search_regex_hits(seqs_dic, regex, gid2iso_dic,
                                     regex_spacer_max=regex_spacer_max,
                                     regex_max_gu=regex_max_gu,
                                     regex_min_gc=regex_min_gc,
+                                    allow_overlaps=step_size_one,
+                                    maximal_stems=regex_maximal_stems,
                                     digits_round=digits_round)
 
     # Output regex hits to BED file if specified.
@@ -4989,6 +7346,7 @@ def sponge_search_regex_hits(seqs_dic, regex,
                              regex_spacer_max=200,
                              regex_max_gu=1.0,
                              regex_min_gc=0.0,
+                             regex_maximal_stems=False,
                              digits_round=4):
     """
     Search for regex hits in sequences dictionary seqs_dic.
@@ -5024,6 +7382,8 @@ def sponge_search_regex_hits(seqs_dic, regex,
                                     regex_spacer_max=regex_spacer_max,
                                     regex_max_gu=regex_max_gu,
                                     regex_min_gc=regex_min_gc,
+                                    allow_overlaps=step_size_one,
+                                    maximal_stems=regex_maximal_stems,
                                     digits_round=digits_round)
 
     # Output regex hits to BED file if specified.
@@ -5657,7 +8017,7 @@ def gtf_read_in_gene_infos(in_gtf,
     gid2gio_dic = {}
 
     if skip_gene_biotype_dic is None:
-        skip_gene_biotype_dic = {"TEC" : 1}
+        skip_gene_biotype_dic = {"artifact" : 1}
 
     if re.search(r".+\.gz$", in_gtf):
         f = gzip.open(in_gtf, 'rt')
@@ -6104,13 +8464,38 @@ def gtf_read_in_transcript_infos(in_gtf,
             if remove_version_numbers:
                 tr_id = remove_id_version(tr_id)
 
-            assert tr_id in tr_ids_seen_dic, "transcript ID %s in exon feature not (yet) encountered. Transcript feature expected to come before CDS features in GTF file \"%s\"" %(tr_id, in_gtf)
+            assert tr_id in tr_ids_seen_dic, "transcript ID %s in CDS feature not (yet) encountered. Transcript feature expected to come before CDS features in GTF file \"%s\"" %(tr_id, in_gtf)
         
             if tr_ids_dic is not None:
                 if tr_id not in tr_ids_dic:
                     continue
 
             # Store/update CDS genomic start and end coordinates.
+            if tid2tio_dic[tr_id].cds_s is None:
+                tid2tio_dic[tr_id].cds_s = feat_s
+                tid2tio_dic[tr_id].cds_e = feat_e
+            else:
+                if tid2tio_dic[tr_id].cds_s > feat_s:
+                    tid2tio_dic[tr_id].cds_s = feat_s
+                if tid2tio_dic[tr_id].cds_e < feat_e:
+                    tid2tio_dic[tr_id].cds_e = feat_e
+
+        elif feature == "stop_codon":  # needed to include stop codon in CDS.
+            
+            infos_dic = parse_gtf_info_str(infos)
+
+            tr_id = infos_dic.get("transcript_id")
+            assert tr_id, f'transcript_id entry missing in GTF file "{in_gtf}", line "{line}"'
+            if remove_version_numbers:
+                tr_id = remove_id_version(tr_id)
+
+            assert tr_id in tr_ids_seen_dic, "transcript ID %s in stop_codon feature not (yet) encountered. Transcript feature expected to come before stop_codon features in GTF file \"%s\"" %(tr_id, in_gtf)
+        
+            if tr_ids_dic is not None:
+                if tr_id not in tr_ids_dic:
+                    continue
+
+            # Store/update CDS genomic start and end coordinates to include stop codon as well!
             if tid2tio_dic[tr_id].cds_s is None:
                 tid2tio_dic[tr_id].cds_s = feat_s
                 tid2tio_dic[tr_id].cds_e = feat_e
@@ -7254,7 +9639,9 @@ class TranscriptInfo:
                  primary_tag: Optional[int] = None,
                  tsl_id: Optional[str] = None,
                  cds_s: Optional[int] = None,  # Genomic CDS start position (1-based).
-                 cds_e: Optional[int] = None,  # Genomic CDS end position (1-based).
+                 cds_e: Optional[int] = None,  # Genomic CDS end position (1-based), includes stop codon.
+                 gene_s: Optional[int] = None,  # gene_id genomic gene start 1-based.
+                 gene_e: Optional[int] = None,  # gene_id genomic gene start 1-based.
                  intron_coords=None,  # intron_coords + exon_coords with 1-based starts and ends.
                  exon_coords=None) -> None:
 
@@ -7269,6 +9656,8 @@ class TranscriptInfo:
         self.exon_c = exon_c
         self.cds_s = cds_s
         self.cds_e = cds_e
+        self.gene_s = gene_s
+        self.gene_e = gene_e
         self.total_intron_len = total_intron_len
         self.basic_tag = basic_tag
         self.ensembl_canonical = ensembl_canonical
@@ -7521,7 +9910,7 @@ def get_cds_exon_overlap(cds_s, cds_e, exon_s, exon_e,
 def get_transcript_sequences_from_gtf(tid2tio_dic, in_genome_fasta,
                                       tr_ids_dic=False,
                                       dna=True,
-                                      all_uc=True,
+                                      # all_uc=True,
                                       tmp_out_folder=False):
     """
     Given tid2tio_dic, extract transcript sequences from genome FASTA file.
@@ -7549,8 +9938,8 @@ def get_transcript_sequences_from_gtf(tid2tio_dic, in_genome_fasta,
     tmp_bed = "exon_regions.tmp.bed"
     tmp_fa = "exon_regions.tmp.fa"
     if tmp_out_folder:
-        tmp_bed = tmp_out_folder + "/" + tmp_bed
-        tmp_fa = tmp_out_folder + "/" + tmp_fa
+        tmp_bed = os.path.join(tmp_out_folder, tmp_bed)
+        tmp_fa = os.path.join(tmp_out_folder, tmp_fa)
 
 
     """
@@ -7705,18 +10094,54 @@ def output_mrna_regions_to_bed(tid2regl_dic, mrna_regions_bed,
 
 ################################################################################
 
-def get_mrna_region_lengths(tid2tio_dic):
+def get_mrna_region_lengths(tid2tio_dic,
+                            strict_protein_coding=False):
     """
     Given a dictionary of TranscriptInfo objects (tid2tio_dic), calculate
     5'UTR, CDS, and 3'UTR lengths for each transcript.
     Return dictionary with transcript ID as key and list of 5'UTR, CDS, 3'UTR
     lengths as value.
 
+    strict_protein_coding:
+        If True, only record mRNA region lengths for transcript with transcript
+        biotype "protein_coding".
+
+    NOTE that GENCODE GTF annotations conventionally record the stop codon 
+    (stop_codon) separately from the CDS, and the UTR includes the stop_codon!
+    So first 3 nt of 3'UTR constitute the stop codon.
+    For Ensembl GTF, however, the 3'UTR does NOT include the stop codon, and 
+    the CDS also does not.
+    Therefore, in RBPBench, include stop_codon in CDS.
+    Conventiently, tio.cds_s, tio.cds_e already include it.
+    
+    NOTE if tio.cds_s is not None check also includes transcript types not 
+    labeled "protein_coding", in gencode v50 e.g. there are:
+    transcript_type	transcript_count
+    protein_coding	278455
+    nonsense_mediated_decay	91818
+    IG_V_gene	146
+    TR_V_gene	107
+    non_stop_decay	106
+    protein_coding_LoF	86
+    TR_J_gene	79
+    IG_D_gene	37
+    IG_C_gene	23
+    IG_J_gene	18
+    TR_C_gene	6
+    TR_D_gene	5
+    (looking at all transcripts, MPT selection probably changes this towards 
+    protein_coding)
+
     """
     tid2regl_dic = {}
 
     for tid in tid2tio_dic:
         tio = tid2tio_dic[tid]
+        tr_type = tio.tr_biotype
+
+        if strict_protein_coding:
+            if tr_type != "protein_coding":
+                continue
 
         if tio.cds_s is not None:
             
@@ -7740,6 +10165,7 @@ def get_mrna_region_lengths(tid2tio_dic):
 ################################################################################
 
 def bed_filter_by_seqs_dic(seqs_dic, in_bed, out_bed,
+                           seq_len_dic=None,
                            use_col4_id=False):
     """
     Keep only in_bed entries with column 4 ID present in seqs_dic.
@@ -7770,6 +10196,9 @@ def bed_filter_by_seqs_dic(seqs_dic, in_bed, out_bed,
                 OUTBED.write("%s\t%s\t%s\t%s\t0\t%s\n" % (chr_id, reg_s, reg_e, exp_reg_id, strand))
                 c_out += 1
 
+                if seq_len_dic is not None:
+                    seq_len_dic[exp_reg_id] = len(seqs_dic[exp_reg_id])
+
     f.closed
     OUTBED.close()
     assert c_out, "no entries written to out_bed"
@@ -7780,6 +10209,8 @@ def bed_filter_by_seqs_dic(seqs_dic, in_bed, out_bed,
 def output_exon_annotations(tid2tio_dic, out_bed,
                             custom_annot_dic=None,
                             add_numbers=False,
+                            add_other_annot=False,
+                            other_annot_label="other (nc)RNA",
                             append=False):
     """
     Output detailed exon annotations to BED file (out_bed.
@@ -7793,9 +10224,16 @@ def output_exon_annotations(tid2tio_dic, out_bed,
         Custom annotation dictionary, overwrites valid_annot_dic. Keys are
         expected to be valid transcript biotype strings found in GTF file. 
         
+    add_other_annot:
+        Instead of assigning other_annot_label to annotation IDs (transcript biotypes)
+        not in valid_annot_dic, keep the stored transcript biotype (tio.tr_biotype).
+    other_annot_label:
+        Label used for "all other transcript biotypes" class (i.e., the ones 
+        not present in valid_annot_dic).
+
     """
 
-    # Valid RNA annotations.
+    # Valid RNA annotations (to assign annotations to input regions + for plotting labels).
     valid_annot_dic = {
         "lncRNA" : "lncRNA",
         "snRNA" : "snRNA",
@@ -7804,22 +10242,28 @@ def output_exon_annotations(tid2tio_dic, out_bed,
         "rRNA" : "rRNA",
         "Mt_rRNA" : "rRNA",
         "scaRNA" : "scaRNA",
+        "tRNA": "tRNA",
+        "Mt_tRNA": "tRNA",
+        "sRNA": "sRNA",
+        "ribozyme": "ribozyme",
         "processed_pseudogene" : "pseudogene",
         "unprocessed_pseudogene" : "pseudogene",
         "transcribed_unprocessed_pseudogene" : "pseudogene",
         "transcribed_processed_pseudogene" : "pseudogene",
         "rRNA_pseudogene" : "pseudogene",
-        "IG_V_pseudogene" : "pseudogene",
         "transcribed_unitary_pseudogene" : "pseudogene",
         "unitary_pseudogene" : "pseudogene",
         "polymorphic_pseudogene" : "pseudogene",
-        "TR_V_pseudogene" : "pseudogene",
         "pseudogene" : "pseudogene",
-        "IG_C_pseudogene" : "pseudogene",
-        "TR_J_pseudogene" : "pseudogene",
         "translated_processed_pseudogene" : "pseudogene",
         "translated_unprocessed_pseudogene" : "pseudogene",
         "IG_pseudogene" : "pseudogene",
+        "IG_D_pseudogene" : "pseudogene",
+        "IG_C_pseudogene" : "pseudogene",
+        "IG_J_pseudogene": "pseudogene",
+        "IG_V_pseudogene" : "pseudogene",
+        "TR_J_pseudogene" : "pseudogene",
+        "TR_V_pseudogene" : "pseudogene",
         "IG_C_gene" : "IG gene",
         "IG_D_gene" : "IG gene",
         "IG_J_gene" : "IG gene",
@@ -7844,9 +10288,6 @@ def output_exon_annotations(tid2tio_dic, out_bed,
 
     if custom_annot_dic is not None:
         valid_annot_dic = custom_annot_dic
-
-    # If transcript biotype is not in valid_annot_dic, use this annotation/ label:
-    other_annot = "other (nc)RNA"
 
     write_op = "w"
     if append:
@@ -7878,9 +10319,13 @@ def output_exon_annotations(tid2tio_dic, out_bed,
                     OUTEXAN.write("%s\t%i\t%i\t%s%s\t0\t%s\n" %(tio.chr_id, utr3_se[0]-1, utr3_se[1], utr3_label, exon_nr_label, tio.tr_pol))
         else:
 
-            label = other_annot
+            label = other_annot_label
             if tio.tr_biotype in valid_annot_dic:
                 label = valid_annot_dic[tio.tr_biotype]
+            else:
+                if add_other_annot:
+                    label = tio.tr_biotype
+
             label += ";%s" %(tr_id)
 
             for idx, exon in enumerate(tio.exon_coords):
@@ -7895,110 +10340,9 @@ def output_exon_annotations(tid2tio_dic, out_bed,
     OUTEXAN.close()
 
 
-"""
-
-$ gtf_extract_transcript_biotypes.py Homo_sapiens.GRCh38.106.gtf.gz 
-
-protein_coding	87777
-lncRNA	51298
-retained_intron	32801
-processed_transcript	30341
-nonsense_mediated_decay	20247
-processed_pseudogene	10151
-unprocessed_pseudogene	2609
-misc_RNA	2220
-snRNA	1910
-miRNA	1877
-TEC	1147
-transcribed_unprocessed_pseudogene	953
-snoRNA	943
-transcribed_processed_pseudogene	505
-rRNA_pseudogene	496
-IG_V_pseudogene	187
-transcribed_unitary_pseudogene	151
-IG_V_gene	145
-TR_V_gene	106
-non_stop_decay	99
-unitary_pseudogene	96
-TR_J_gene	79
-polymorphic_pseudogene	71
-rRNA	53
-scaRNA	49
-IG_D_gene	37
-TR_V_pseudogene	33
-IG_C_gene	23
-Mt_tRNA	22
-pseudogene	19
-IG_J_gene	18
-IG_C_pseudogene	9
-ribozyme	8
-TR_C_gene	6
-sRNA	5
-TR_D_gene	4
-TR_J_pseudogene	4
-IG_J_pseudogene	3
-translated_processed_pseudogene	2
-translated_unprocessed_pseudogene	2
-Mt_rRNA	2
-scRNA	1
-vault_RNA	1
-IG_pseudogene	1
-
-
-$ gtf_extract_transcript_biotypes.py gencode.v44.annotation.gtf.gz 
-protein_coding	89067
-lncRNA	56357
-retained_intron	34128
-protein_coding_CDS_not_defined	26483
-nonsense_mediated_decay	21384
-processed_pseudogene	10147
-unprocessed_pseudogene	2610
-misc_RNA	2212
-snRNA	1901
-miRNA	1879
-processed_transcript	1352
-TEC	1145
-transcribed_unprocessed_pseudogene	961
-snoRNA	942
-transcribed_processed_pseudogene	512
-rRNA_pseudogene	497
-IG_V_pseudogene	187
-transcribed_unitary_pseudogene	155
-IG_V_gene	145
-TR_V_gene	107
-non_stop_decay	103
-unitary_pseudogene	99
-TR_J_gene	79
-protein_coding_LoF	73
-scaRNA	49
-rRNA	47
-IG_D_gene	37
-TR_V_pseudogene	33
-IG_C_gene	23
-Mt_tRNA	22
-artifact	19
-IG_J_gene	18
-pseudogene	15
-IG_C_pseudogene	9
-ribozyme	8
-TR_C_gene	6
-sRNA	5
-TR_D_gene	5
-TR_J_pseudogene	4
-IG_J_pseudogene	3
-translated_processed_pseudogene	2
-Mt_rRNA	2
-scRNA	1
-vault_RNA	1
-IG_pseudogene	1
-
-"""
-
-
 ################################################################################
 
-def get_regex_hit_region_annotations(overlap_annotations_bed,
-                                     tid2tio_dic=None):
+def get_regex_hit_region_annotations(overlap_annotations_bed, tid2tio_dic):
     """
     Given a BED file (overlap_annotations_bed) with format:
     chr12	57586611	57586617	AATAAA	0	+	chr12	57584217	57586633	3'UTR;ENST00000455537	0	+	6
@@ -8010,10 +10354,6 @@ def get_regex_hit_region_annotations(overlap_annotations_bed,
     
     Format reg2annot_dic:
     chr1:101-120(+) -> ["exon", "ENST00000455537"]
-
-    tid2tio_dic:
-        If provided, if two features have same overlap amount with region,
-        choose the more prominent transcript ID (i.e., better annotation).
 
     """
 
@@ -8056,21 +10396,37 @@ def get_regex_hit_region_annotations(overlap_annotations_bed,
             if reg_id not in reg2maxol_dic:
                 reg2maxol_dic[reg_id] = c_overlap_nts
                 reg2annot_dic[reg_id] = [annot_id, tr_id]
+
             else:
+
+                best_tid = reg2annot_dic[reg_id][1]
                 stored_c_overlap_nts = reg2maxol_dic[reg_id]
-                if c_overlap_nts > stored_c_overlap_nts:
+                update_reg_annot = check_tid_annot_update(tr_id, best_tid, c_overlap_nts, stored_c_overlap_nts, tid2tio_dic)
+
+                if update_reg_annot:
                     reg2maxol_dic[reg_id] = c_overlap_nts
                     reg2annot_dic[reg_id][0] = annot_id
                     reg2annot_dic[reg_id][1] = tr_id
-                elif c_overlap_nts == stored_c_overlap_nts:  # if region overlaps with > 1 feature by same amount.
-                    if tid2tio_dic is not None:
-                        best_tid = reg2annot_dic[reg_id][1]
-                        new_best_tid = select_more_prominent_tid(tr_id, best_tid, tid2tio_dic)
-                        # If current tr_id has better annotation, update region annotation.
-                        if new_best_tid == tr_id:
-                            reg2maxol_dic[reg_id] = c_overlap_nts
-                            reg2annot_dic[reg_id][0] = annot_id
-                            reg2annot_dic[reg_id][1] = new_best_tid
+
+            # if reg_id not in reg2maxol_dic:
+            #     reg2maxol_dic[reg_id] = c_overlap_nts
+            #     reg2annot_dic[reg_id] = [annot_id, tr_id]
+            # else:
+
+            #     stored_c_overlap_nts = reg2maxol_dic[reg_id]
+            #     if c_overlap_nts > stored_c_overlap_nts:
+            #         reg2maxol_dic[reg_id] = c_overlap_nts
+            #         reg2annot_dic[reg_id][0] = annot_id
+            #         reg2annot_dic[reg_id][1] = tr_id
+            #     elif c_overlap_nts == stored_c_overlap_nts:  # if region overlaps with > 1 feature by same amount.
+            #         if tid2tio_dic is not None:
+            #             best_tid = reg2annot_dic[reg_id][1]
+            #             new_best_tid = select_more_prominent_tid(tr_id, best_tid, tid2tio_dic)
+            #             # If current tr_id has better annotation, update region annotation.
+            #             if new_best_tid == tr_id:
+            #                 reg2maxol_dic[reg_id] = c_overlap_nts
+            #                 reg2annot_dic[reg_id][0] = annot_id
+            #                 reg2annot_dic[reg_id][1] = new_best_tid
 
     f.closed
 
@@ -8127,7 +10483,7 @@ def get_normalized_annot_counts(filtered_sites_bed, intron_exon_out_bed,
     
     rbp2motif2annot2normc_dic = {}
 
-    in_bed = out_folder + "/in_sites.filtered.eff_regs.tmp.bed"
+    in_bed = os.path.join(out_folder, "in_sites.filtered.eff_regs.tmp.bed")
     reg_len_dic = {}
     bed_get_effective_reg_bed(filtered_sites_bed, in_bed, reg2pol_dic,
                               reg_len_dic=reg_len_dic)
@@ -8141,7 +10497,7 @@ def get_normalized_annot_counts(filtered_sites_bed, intron_exon_out_bed,
     # # Get effective total input regions length.
     # eff_reg_size = get_uniq_gen_size(filtered_sites_bed)
 
-    out_bed = out_folder + "/in_sites.filtered.annot_overlap.tmp.bed"
+    out_bed = os.path.join(out_folder, "in_sites.filtered.annot_overlap.tmp.bed")
 
     # Overlap effective input regions (unique parts of it) with unique annotation regions.
     bed_intersect_files(in_bed, intron_exon_out_bed, out_bed, params="-s -wb")
@@ -8429,6 +10785,8 @@ def _select_best_active_annotation(active_intervals, tid2tio_dic):
 def bed_get_effective_reg_bed(in_bed, out_bed, reg2pol_dic,
                               reg2sc_dic=False,
                               delimiter=";",
+                              merged2single_reg_ids_dic=None,
+                              fasta_header=False,
                               reg_len_dic=None):
     """
     Convert regions BED file into effective regions BED file.
@@ -8436,6 +10794,9 @@ def bed_get_effective_reg_bed(in_bed, out_bed, reg2pol_dic,
     New column 4 IDs will contain all merged region column 4 IDs, e.g.
     chr1	1000	2000	s1;s2	0	+
     Delimiter can be set with delimiter argument (default ";").
+
+    merged2single_reg_ids_dic:
+        If not None, create mapping of new (merged) region ID -> single region ID(s) list
 
     reg2pol_dic:
         region ID -> region polarity / strand. Needed since merge operation does not 
@@ -8469,6 +10830,14 @@ def bed_get_effective_reg_bed(in_bed, out_bed, reg2pol_dic,
         assert reg_id_0 in reg2pol_dic, "region ID \"%s\" not in reg2pol_dic" %(reg_id_0)
         reg_strand = reg2pol_dic[reg_id_0]
         reg_len = reg_e - reg_s
+
+        # Convert col4 ID to format: chr1:42176864-42176948(-)
+        if fasta_header:
+            reg_ids_str = f"{chr_id}:{reg_s}-{reg_e}({reg_strand})"
+        
+        if merged2single_reg_ids_dic is not None:
+            merged2single_reg_ids_dic[reg_ids_str] = reg_ids_list
+
         if reg_len_dic is not None:
             reg_len_dic[reg_ids_str] = reg_len
         c_out += 1
@@ -8622,18 +10991,13 @@ def bed_sort_file(in_bed, out_bed,
 
 ################################################################################
 
-def get_motif_hit_region_annotations(overlap_annotations_bed,
-                                     tid2tio_dic=None):
+def get_motif_hit_region_annotations(overlap_annotations_bed, tid2tio_dic):
     """
     Get motif hit region annotations from overlap_annotations_bed. This file 
     was produced using intersectBed -wao, so also motif hit regions that do not
     overlap with genomic regions are present in the file.
     motif hit region id format: HNRNPL:HNRNPL_1;1;method_id:data_id
     genomic annotation region id format: intron;ENST00000434296
-
-    tid2tio_dic:
-        If provided, if two features have same overlap amount with region,
-        choose the more prominent transcript ID (i.e., better annotation).
 
     """
 
@@ -8668,7 +11032,7 @@ def get_motif_hit_region_annotations(overlap_annotations_bed,
             # motif_id = reg_id.split(":")[1].split(";")[0]
             reg_id = chr_id + ":" + reg_s + "-" + reg_e + "(" + reg_strand + ")" + motif_id
 
-            annot_id = "intergenic"  # AALAMO
+            annot_id = "intergenic"
             tr_id = False
 
             if cols[annot_col] != ".":
@@ -8689,22 +11053,37 @@ def get_motif_hit_region_annotations(overlap_annotations_bed,
             if reg_id not in reg2maxol_dic:
                 reg2maxol_dic[reg_id] = c_overlap_nts
                 reg2annot_dic[reg_id] = [annot_id, tr_id]
+
             else:
+
+                best_tid = reg2annot_dic[reg_id][1]
                 stored_c_overlap_nts = reg2maxol_dic[reg_id]
-                if c_overlap_nts > stored_c_overlap_nts:
+                update_reg_annot = check_tid_annot_update(tr_id, best_tid, c_overlap_nts, stored_c_overlap_nts, tid2tio_dic)
+
+                if update_reg_annot:
                     reg2maxol_dic[reg_id] = c_overlap_nts
                     reg2annot_dic[reg_id][0] = annot_id
                     reg2annot_dic[reg_id][1] = tr_id
 
-                elif c_overlap_nts == stored_c_overlap_nts:  # if region overlaps with > 1 feature by same amount.
-                    if tid2tio_dic is not None:
-                        best_tid = reg2annot_dic[reg_id][1]
-                        new_best_tid = select_more_prominent_tid(tr_id, best_tid, tid2tio_dic)
-                        # If current tr_id has better annotation, update region annotation.
-                        if new_best_tid == tr_id:
-                            reg2maxol_dic[reg_id] = c_overlap_nts
-                            reg2annot_dic[reg_id][0] = annot_id
-                            reg2annot_dic[reg_id][1] = new_best_tid
+            # if reg_id not in reg2maxol_dic:
+            #     reg2maxol_dic[reg_id] = c_overlap_nts
+            #     reg2annot_dic[reg_id] = [annot_id, tr_id]
+            # else:
+            #     stored_c_overlap_nts = reg2maxol_dic[reg_id]
+            #     if c_overlap_nts > stored_c_overlap_nts:
+            #         reg2maxol_dic[reg_id] = c_overlap_nts
+            #         reg2annot_dic[reg_id][0] = annot_id
+            #         reg2annot_dic[reg_id][1] = tr_id
+
+            #     elif c_overlap_nts == stored_c_overlap_nts:  # if region overlaps with > 1 feature by same amount.
+            #         if tid2tio_dic is not None:
+            #             best_tid = reg2annot_dic[reg_id][1]
+            #             new_best_tid = select_more_prominent_tid(tr_id, best_tid, tid2tio_dic)
+            #             # If current tr_id has better annotation, update region annotation.
+            #             if new_best_tid == tr_id:
+            #                 reg2maxol_dic[reg_id] = c_overlap_nts
+            #                 reg2annot_dic[reg_id][0] = annot_id
+            #                 reg2annot_dic[reg_id][1] = new_best_tid
 
     f.closed
 
@@ -8750,6 +11129,22 @@ def output_bed6plus_to_bed6_format(in_bed, out_bed):
             OUTBED.write("%s\t%s\t%s\t%s\t%s\t%s\n" %(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5]))
     f.closed
     OUTBED.close()
+
+
+################################################################################
+
+def output_dic_keys(in_dic, out_file):
+    """
+    Output dictionary keys (one key per line).
+
+    """
+
+    OUTKEY = open(out_file, "w")
+
+    for key in in_dic:
+        OUTKEY.write("%s\n" %(key))
+
+    OUTKEY.close()
 
 
 ################################################################################
@@ -8967,7 +11362,7 @@ def get_eib_annot_c_strict(annot_list, eib_annot_c_dic,
 
     elif annot_id == "intergenic":
         eib_annot_c_dic["intergenic"] += 1
-    elif annot_id == "unassigned genic":  # AALAMO
+    elif annot_id == "unassigned genic":
         eib_annot_c_dic["genic_unassigned"] += 1
     else:  # exonic sites.
         assert exon_intron_nr > 0, "exon_intron_nr <= 0 for annot_list \"%s\"" %(annot_list)
@@ -9179,6 +11574,621 @@ def get_motif_id_from_hit_str(motif_hit_str):
 
 ################################################################################
 
+def merge_intervals(intervals):
+    """
+    Merge overlapping or touching half-open intervals.
+
+    >>> merge_intervals([(5, 8), (1, 3), (3, 6), (10, 11)])
+    [(1, 8), (10, 11)]
+    
+    """
+    merged = []
+    for start, end in sorted(intervals):
+        if start >= end:
+            continue
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+################################################################################
+
+def subtract_intervals(intervals, excluded):
+    """
+    Subtract excluded intervals from a sorted, disjoint interval list.
+
+    >>> subtract_intervals([(0, 10), (20, 30)], [(2, 4), (8, 25)])
+    [(0, 2), (4, 8), (25, 30)]
+    
+    """
+    result = []
+    j = 0
+    for start, end in intervals:
+        while j < len(excluded) and excluded[j][1] <= start:
+            j += 1
+        pos, i = start, j
+        while i < len(excluded) and excluded[i][0] < end:
+            low, high = excluded[i]
+            if pos < low:
+                result.append((pos, min(low, end)))
+            pos = max(pos, high)
+            if pos >= end:
+                break
+            i += 1
+        if pos < end:
+            result.append((pos, end))
+    return result
+
+
+################################################################################
+
+def valid_centers(annotations, exclusions, seq_length, length):
+    """
+    Return integer center ranges for full-length placements.
+
+    A center c defines [c - length//2, c + length - length//2).
+    Thus even lengths use the right middle base, regardless of strand.
+    An exclusion [a,b) forbids centers [a-right+1,b+left).
+
+    >>> valid_centers([(0, 20)], [(8, 12)], 20, 4)
+    [(2, 7), (14, 19)]
+    >>> valid_centers([(0, 4)], [], 4, 4)
+    [(2, 3)]
+    >>> valid_centers([(0, 3)], [], 3, 4)
+    []
+   
+    """
+    left, right = length // 2, length - length // 2
+    eligible = merge_intervals((max(a, left), min(b, seq_length-right+1))
+                               for a, b in annotations)
+    forbidden = merge_intervals((a-right+1, b+left) for a, b in exclusions)
+    return subtract_intervals(eligible, forbidden)
+
+
+################################################################################
+
+def read_bed(path, chr_len_dic):
+    """
+    Read BED6; validate sequence bounds and explicit + or - strands.
+    
+    """
+    rows = []
+    with open(path) as source:
+        for n, line in enumerate(source, 1):
+            if not line.strip() or line.startswith(('#', 'track ', 'browser ')):
+                continue
+            fields = line.rstrip('\r\n').split('\t')
+            if len(fields) != 6:
+                raise ValueError(f'{path}:{n}: expected BED6')
+            chrom, start, end, label, _, strand = fields
+            start, end = int(start), int(end)
+            if chrom not in chr_len_dic:
+                raise ValueError(f'{path}:{n}: missing sequence length for {chrom}')
+            if not 0 <= start < end <= chr_len_dic[chrom] or strand not in ('+', '-'):
+                raise ValueError(f'{path}:{n}: invalid coordinates or strand')
+            rows.append((chrom, start, end, label, strand))
+    return rows
+
+
+################################################################################
+
+def sample_annotation_matched_regions(
+        annot_bed, excl_bed, annot_c_dic, pos_seq_len_dic,
+        pos_id2annot_id_dic, chr_len_dic, out_bed, seed=42,
+        allow_clipping=False, fallback_annotation=None, 
+        no_sampled_overlap=False, use_positive_ids=False):
+    """
+    Write annotation-matched samples and return a sampling summary.
+
+    Sample uniformly over valid integer centers for each annotation/length.
+    Exclude same-strand overlaps only; negatives may overlap one another
+    unless no_sampled_overlap=True. With that option, each accepted interval
+    becomes a same-strand exclusion for all later samples (including fallback
+    classes and clipped samples). Opposite-strand overlaps remain allowed.
+    This is greedy sampling, not an optimal packing algorithm: placements
+    can exhaust available space even if a different arrangement would fit.
+    Candidate ranges are rebuilt after each sample, which can be slower.
+    IDs default to neg1, neg2, ...; use_positive_ids=True instead pairs each
+    sampling job with its positive ID and uses that ID in BED column 4.
+    Repeated use of a positive adds __sample2, __sample3, ... (skipping names
+    that collide with any original positive ID or previous output ID).
+    Sample metadata then includes positive_id; unfulfilled entries include
+    positive_ids. With clipping enabled, actual length may differ from the
+    paired positive's target length. Score is zero. Full-length placement
+    is always tried first. No sequence data or bedtools are needed.
+
+    If a class requests as many samples as it has positives, each positive
+    length is used exactly once. For other counts, use full copies of that
+    class's length list plus a random subset without replacement. This keeps
+    the length distribution close while honoring annot_c_dic as the target.
+    All positive dictionary IDs must match. Classes requesting samples must
+    have at least one positive length, even if their annotation is absent.
+
+    With allow_clipping, fallback candidates are sequence-boundary-clipped
+    windows only. Their NEW center must retain the requested annotation, and
+    they must still avoid exclusions. Fallbacks are counted in 'clipped'.
+    If fallback_annotation is set and the original class has no placement
+    (including permitted clipping), try that class with the original target
+    length, then clipping if enabled. No positive lengths are needed for the
+    fallback class. Substitutions are recorded in 'fallbacks' and counted in
+    'fallback_sampled'. 'sampled_by_annotation' counts ACTUAL output classes;
+    each sample records both 'requested_annotation' and actual 'annotation'.
+    A missing or unusable fallback class leaves the request unfulfilled.
+    Impossible jobs are skipped and reported in 'unfulfilled' (label/length/
+    count). Output may therefore contain fewer than requested samples.
+
+    The returned 'samples' list records each ID, annotation, target length,
+    actual length and clipping flag. Lengths and annotation IDs come only
+    from the dictionaries; excl_bed independently defines forbidden regions.
+
+
+    >>> annot_matched_bg_part_bed = "test_data/test.annot_matched_bg_part.bed"
+    >>> bg_excl_bed = "test_data/test.bg_excl.bed"
+    >>> neg_seqs_bed = "test_data/test.sample_annotation_matched_regions.tmp.bed"
+    >>> neg_seqs_exp_bed = "test_data/test.sample_annotation_matched_regions.exp.bed"
+    >>> annot_c_dic = {"UTR5": 1, "CDS": 2, "UTR3": 2}
+    >>> pos_seq_len_dic = {"s1": 10, "s2": 20, "s3": 30, "s4": 30, "s5": 15}
+    >>> pos_id2annot_id_dic = {"s1": "UTR5", "s2": "CDS", "s3": "UTR3", "s4": "UTR3", "s5": "CDS"}
+    >>> chr_len_dic = {"tr1": 700, "tr2": 800, "tr3": 300}
+    >>> summary = sample_annotation_matched_regions(annot_matched_bg_part_bed, bg_excl_bed, annot_c_dic,
+    ...     pos_seq_len_dic, pos_id2annot_id_dic, chr_len_dic, neg_seqs_bed, seed=42,
+    ...     fallback_annotation="CDS", no_sampled_overlap=True, use_positive_ids=False)
+    >>> diff_two_files_identical(neg_seqs_bed, neg_seqs_exp_bed)
+    True
+
+    """
+    for chrom, size in chr_len_dic.items():
+        if not isinstance(size, int) or isinstance(size, bool) or size < 1:
+            raise ValueError(f'Invalid sequence length for {chrom}')
+    if set(pos_seq_len_dic) != set(pos_id2annot_id_dic):
+        raise ValueError('Positive length and annotation dictionaries must have identical IDs')
+    pools = defaultdict(list)
+    positive_pools = defaultdict(list)
+    for pid, length in pos_seq_len_dic.items():
+        if not isinstance(length, int) or isinstance(length, bool) or length < 1:
+            raise ValueError(f'Invalid positive length for {pid}')
+        pools[pos_id2annot_id_dic[pid]].append(length)
+        if use_positive_ids:
+            if not isinstance(pid, str) or not pid or any(c.isspace() for c in pid):
+                raise ValueError('Positive IDs must be nonempty strings without whitespace')
+            positive_pools[pos_id2annot_id_dic[pid]].append((length, pid))
+    for label, count in annot_c_dic.items():
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise ValueError(f'Invalid requested count for {label}')
+        if count and not pools[label]:
+            raise ValueError(f'No positive lengths for requested annotation {label}')
+    output = Path(out_bed)
+    for input_path in (Path(annot_bed), Path(excl_bed)):
+        if (output.resolve() == input_path.resolve()
+                or (output.exists() and input_path.exists() and output.samefile(input_path))):
+            raise ValueError('Output must differ from input BED files')
+    annotations = defaultdict(lambda: defaultdict(list))
+    for chrom, start, end, label, strand in read_bed(annot_bed, chr_len_dic):
+        annotations[label][chrom, strand].append((start, end))
+    for by_sequence in annotations.values():
+        for key in by_sequence:
+            by_sequence[key] = merge_intervals(by_sequence[key])
+    exclusions = defaultdict(list)
+    for chrom, start, end, _, strand in read_bed(excl_bed, chr_len_dic):
+        exclusions[chrom, strand].append((start, end))
+    exclusions = {key: merge_intervals(rows) for key, rows in exclusions.items()}
+    rng = random.Random(seed)
+    jobs = Counter()
+    job_positive_ids = defaultdict(list)
+    used_ids = set()
+    id_occurrences = Counter()
+    reserved_ids = set(pos_seq_len_dic) if use_positive_ids else set()
+    for label in sorted(annot_c_dic):
+        count = annot_c_dic[label]
+        if not count:
+            continue
+        lengths = sorted(pools[label])
+        copies, remainder = divmod(count, len(lengths))
+        if use_positive_ids:
+            positive_entries = sorted(positive_pools[label])
+            entries = positive_entries * copies + rng.sample(positive_entries, remainder)
+            for length, pid in entries:
+                jobs[label, length] += 1
+                job_positive_ids[label, length].append(pid)
+        else:
+            jobs.update({(label, length): copies * n for length, n in Counter(lengths).items()})
+            jobs.update((label, length) for length in rng.sample(lengths, remainder))
+    summary = dict(requested=sum(annot_c_dic.values()), sampled=0, clipped=0,
+                   requested_by_annotation=dict(annot_c_dic),
+                   sampled_by_annotation={label: 0 for label in annot_c_dic},
+                   unfulfilled=[], samples=[], fallbacks=[], fallback_sampled=0)
+    with output.open('w') as out:
+        # Reuse ranges per job unless accepted samples become exclusions.
+        for (label, length), number in sorted(jobs.items()):
+            if not number:
+                continue
+            remaining = number
+            consumed = 0
+            while remaining:
+                labels_to_try = [label]
+                if fallback_annotation is not None and fallback_annotation != label:
+                    labels_to_try.append(fallback_annotation)
+                for actual_label in labels_to_try:
+                    candidates, cumulative = [], []
+                    total = 0
+                    for (chrom, strand), spans in sorted(annotations[actual_label].items()):
+                        for low, high in valid_centers(spans, exclusions.get((chrom, strand), []),
+                                                       chr_len_dic[chrom], length):
+                            candidates.append((chrom, strand, low, high))
+                            total += high-low
+                            cumulative.append(total)
+                    clipped_candidates = []
+                    if not total and allow_clipping:
+                        clipped_candidates = _clipped_candidates(
+                            annotations[actual_label], exclusions, chr_len_dic, length)
+                    if total or clipped_candidates:
+                        break
+                if not total and not clipped_candidates:
+                    failed = dict(annotation=label, length=length, count=remaining)
+                    if use_positive_ids:
+                        failed['positive_ids'] = job_positive_ids[label, length][consumed:]
+                    summary['unfulfilled'].append(failed)
+                    break
+                batch_size = 1 if no_sampled_overlap else remaining
+                if actual_label != label:
+                    summary['fallback_sampled'] += batch_size
+                    summary['fallbacks'].append(dict(requested_annotation=label,
+                        annotation=actual_label, length=length, count=batch_size))
+                for _ in range(batch_size):
+                    if total:
+                        draw = rng.randrange(total)
+                        index = bisect_right(cumulative, draw)
+                        chrom, strand, low, _ = candidates[index]
+                        center = low + draw - (cumulative[index-1] if index else 0)
+                        start = center-length//2
+                        end = start+length
+                    else:
+                        chrom, strand, start, end = rng.choice(clipped_candidates)
+                    clipped = end-start != length
+                    summary['sampled'] += 1
+                    summary['clipped'] += int(clipped)
+                    summary['sampled_by_annotation'][actual_label] = (
+                        summary['sampled_by_annotation'].get(actual_label, 0) + 1)
+                    rid = f"neg{summary['sampled']}"
+                    if use_positive_ids:
+                        pid = job_positive_ids[label, length][consumed]
+                        id_occurrences[pid] += 1
+                        rid = pid
+                        if id_occurrences[pid] > 1:
+                            suffix = id_occurrences[pid]
+                            rid = f'{pid}__sample{suffix}'
+                            while rid in reserved_ids or rid in used_ids:
+                                suffix += 1
+                                rid = f'{pid}__sample{suffix}'
+                            id_occurrences[pid] = suffix
+                        used_ids.add(rid)
+                    consumed += 1
+                    out.write(f'{chrom}\t{start}\t{end}\t{rid}\t0\t{strand}\n')
+                    summary['samples'].append(dict(id=rid, annotation=actual_label, requested_annotation=label,
+                        target_length=length, actual_length=end-start, clipped=clipped))
+                    if use_positive_ids:
+                        summary['samples'][-1]['positive_id'] = pid
+                    if no_sampled_overlap:
+                        key = (chrom, strand)
+                        exclusions[key] = merge_intervals(exclusions.get(key, []) + [(start, end)])
+                remaining -= batch_size
+    return summary
+
+
+################################################################################
+
+def _clipped_candidates(annotations, exclusions, chr_len_dic, length):
+    """
+    Enumerate boundary fallback windows; recheck their actual centers.
+
+    Only used after full-length placement fails. Cost scales with the requested
+    length near sequence ends; duplicates from clipping are removed.
+    
+    """
+    candidates = set()
+    left, right = length//2, length-length//2
+    for (chrom, strand), spans in sorted(annotations.items()):
+        size = chr_len_dic[chrom]
+        forbidden = exclusions.get((chrom, strand), [])
+        ends = [b for _, b in spans]
+        for a, b in spans:
+            boundary_spans = merge_intervals([(a, min(b, left)), (max(a, size-right+1), b)])
+            for low, high in boundary_spans:
+                for center in range(low, high):
+                    start, end = max(0, center-left), min(size, center+right)
+                    midpoint = (start+end)//2
+                    index = bisect_right(ends, midpoint)
+                    if index == len(spans) or not spans[index][0] <= midpoint < spans[index][1]:
+                        continue
+                    if any(start < y and end > x for x, y in forbidden):
+                        continue
+                    candidates.add((chrom, strand, start, end))
+    return sorted(candidates)
+
+
+################################################################################
+
+def get_matched_annotations(overlap_annotations_bed,
+                            check_uniq_ids=False):
+    """
+    Get col9 annotation IDs (and how many times they appear),
+    i.e. annoation ID -> count mapping,
+    + region ID -> overlapping annotation ID mapping.
+    
+    """
+
+    annot_c_dic = {}
+    reg2annot_dic = {}
+
+    with open(overlap_annotations_bed) as f:
+        for line in f:
+            cols = line.strip().split("\t")
+            reg_id = cols[3]
+            annot_id = cols[9]
+            if annot_id in annot_c_dic:
+                annot_c_dic[annot_id] += 1
+            else:
+                annot_c_dic[annot_id] = 1
+            if reg_id not in reg2annot_dic:
+                reg2annot_dic[reg_id] = annot_id
+            else:
+                if check_uniq_ids:
+                    assert False, "reg_id %s already encountered in overlap_annotations_bed but should only occur once in overlap with partitioned annotations!" %(reg_id)
+
+    f.closed
+
+    return annot_c_dic, reg2annot_dic
+
+
+################################################################################
+
+def get_annot_total_lengths(annot_bed):
+    """
+    Return dictionary with total annotation lengths.
+
+    annot_bed format:
+    chr1	1000	2000	lncRNA	0	+
+    chr1	3000	3500	lncRNA	0	-
+    chr1	4000	4100	intron_3SS_100	0	-
+    chr1	4100	24100	intron_10001-plus	0	-
+    chr1	24100	24200	intron_5SS_100	0	-
+    ...
+    
+    Return
+    lncRNA -> total_annot_reg_len
+
+    >>> annot_bed = "test_data/test.part_annot.bed"
+    >>> annot_total_len_dic = get_annot_total_lengths(annot_bed)
+    >>> annot_total_len_dic
+    {'lncRNA': 1500, 'intron_3SS_100': 100, 'intron_10001-plus': 20000, 'intron_5SS_100': 100}
+    >>> get_max_annot_id(annot_total_len_dic)
+    'intron_10001-plus'
+
+    """
+
+    annot_total_len_dic = {}
+
+    with open(annot_bed) as f:
+        for line in f:
+            cols = line.strip().split("\t")
+            reg_s = int(cols[1])
+            reg_e = int(cols[2])
+            annot_id = cols[3]
+            reg_len = reg_e - reg_s
+
+            if annot_id in annot_total_len_dic:
+                annot_total_len_dic[annot_id] += reg_len
+            else:
+                annot_total_len_dic[annot_id] = reg_len
+
+    f.closed
+
+    return annot_total_len_dic
+
+
+################################################################################
+
+def get_max_annot_id(annot_total_len_dic):
+    """
+    Return the annotation ID with the greatest length, or None if empty.
+
+    Ties return the first encountered ID.
+
+    >>> get_max_annot_id({'CDS': 100, 'UTR3': 250, 'UTR5': 50})
+    'UTR3'
+    >>> get_max_annot_id({}) is None
+    True
+    """
+    return max(
+        annot_total_len_dic,
+        key=annot_total_len_dic.get,
+        default=None,
+    )
+
+
+################################################################################
+
+def sample_matched_annotation_random_regions(
+        tid2tio_dic, chr_len_dic, out_folder,
+        genomic_sites=True,
+        use_ncrna_class_map=True,
+        tid2regl_dic=False,
+        neg_seqs_bed_path=False,
+        in_sites_bed_path=False,
+        bg_excl_bed_path=False,
+        random_seed=None,
+        new_reg_ids=True,
+        no_sampled_overlap=False,
+        gid2gio_dic=False,
+        gid2gio_n_out=2000,
+    ):
+    """
+    Sample matched annotation random regions (enmo, nemo modes).
+
+    """
+
+    neg_seqs_bed = os.path.join(out_folder, 'background_sequences.tmp.bed')
+    if neg_seqs_bed_path:
+        neg_seqs_bed = neg_seqs_bed_path
+
+    in_sites_bed = os.path.join(out_folder, 'background_shuffle_in.bed')
+    bg_excl_bed = os.path.join(out_folder, 'background_excluded_regions.bed')
+    if in_sites_bed_path:
+        in_sites_bed = in_sites_bed_path
+    if bg_excl_bed_path:
+        bg_excl_bed = bg_excl_bed_path
+
+    annot_matched_bg_bed = os.path.join(out_folder, 'annot_matched_bg.tmp.bed')
+    annot_matched_bg_part_bed = os.path.join(out_folder, 'annot_matched_bg.part.tmp.bed')
+    filtered_sites_cp_bed = os.path.join(out_folder, 'in_sites.filtered.cp.tmp.bed')
+    overlap_annot_matched_bed = os.path.join(out_folder, 'overlap_annot_matched.tmp.bed')
+
+    skip_biotypes_dic = {'artifact' : 1}
+
+    if genomic_sites:  # for genomic region annotations.
+
+        output_intron_exon_class_bed(tid2tio_dic, annot_matched_bg_bed,
+                                     skip_biotypes_dic=skip_biotypes_dic,
+                                     tr_gene_reg_out=True,  # Output gene regions of transcripts as well.
+                                     gid2gio_dic=gid2gio_dic,  # If set output gene regions in gid2gio_dic (but no doubles if gene_reg_out, and max gid2gio_n_out from it).
+                                     gid2gio_n_out=gid2gio_n_out,
+                                     random_seed=random_seed,
+                                     use_ncrna_class_map=use_ncrna_class_map)  # Use exon labels from valid_kmer_annot_dic instead of trio.tr_biotype
+
+        # Get priority function object.
+        priority = annotation_priority_key()
+        # Read annotations.
+        with open(annot_matched_bg_bed) as source:
+            events = read_events(source)
+        # Write paritioned annotations (keeping one label in column 4 selected based on defined priority).
+        with open(annot_matched_bg_part_bed, 'w') as out:
+            write_partitions(events, out, label_priority=priority)
+
+
+    else:  # for transcript region annotations.
+
+        output_tr_region_class_bed(tid2tio_dic, tid2regl_dic, annot_matched_bg_part_bed,
+                                   tr_ids_dic=False,
+                                   use_ncrna_class_map=use_ncrna_class_map,
+                                   utr5_label="5'UTR",
+                                   cds_label="CDS",
+                                   utr3_label="3'UTR")
+
+    # Get annotation ID -> total annotation region length mapping.
+    annot_total_len_dic = get_annot_total_lengths(annot_matched_bg_part_bed)
+    # Get annotation with largest sample space.
+    max_annot_id = get_max_annot_id(annot_total_len_dic)
+    assert max_annot_id is not None, "no annotations extracted from annot_matched_bg_part_bed!"
+
+    pos_seq_len_dic = {}
+
+    bed_output_center_pos_bed(in_sites_bed, filtered_sites_cp_bed,
+                              new_reg_ids=new_reg_ids,
+                              reg_id_prefix="pos",
+                              reg_len_dic=pos_seq_len_dic)
+
+    bed_intersect_files(filtered_sites_cp_bed, annot_matched_bg_part_bed, 
+                        overlap_annot_matched_bed,
+                        params="-wb -s")
+    
+    annot_c_dic, pos_id2annot_id_dic = get_matched_annotations(overlap_annot_matched_bed)
+
+    assert Counter(pos_id2annot_id_dic.values()) == annot_c_dic, "Counter(pos_id2annot_id_dic.values()) == annot_c_dic! Please contact developers"
+    if len(pos_id2annot_id_dic) != len(pos_seq_len_dic):
+        print("WARNING: positive sites (center positioned) without partitioned annoation overlap!")
+        print("Assigning annotation ID \"%s\" to these sites ... " %(max_annot_id))
+
+    # Deal with filtered_sites_cp_bed regions not overlapping with annot_matched_bg_part_bed annotations.
+    c_no_overlap = 0
+    for pos_id in pos_seq_len_dic:
+        if pos_id not in pos_id2annot_id_dic:
+            pos_id2annot_id_dic[pos_id] = max_annot_id
+            annot_c_dic[max_annot_id] += 1
+            c_no_overlap += 1
+
+    # CHECK at some point if this works as intended.
+    if c_no_overlap:
+        print("# of positive sites (center positioned) with no partitioned annotation overlap:  %i" %(c_no_overlap))
+        
+    print("Positive regions (oversampled) annotation counts:")
+    for annot_id in annot_c_dic:
+        annot_c = annot_c_dic[annot_id]
+        print("%s -> %i" %(annot_id, annot_c))
+    print("Use these to sample matched annotation regions ... ")
+
+    fallback_annotation = "intron_10001-plus"
+    if not genomic_sites:
+        fallback_annotation = "CDS"
+
+    use_positive_ids = False
+    if not new_reg_ids:
+        use_positive_ids = True
+
+    summary = sample_annotation_matched_regions(
+        annot_matched_bg_part_bed, bg_excl_bed, annot_c_dic,
+        pos_seq_len_dic, pos_id2annot_id_dic,
+        chr_len_dic, neg_seqs_bed,
+        seed=random_seed,
+        fallback_annotation=fallback_annotation,
+        no_sampled_overlap=no_sampled_overlap,
+        use_positive_ids=use_positive_ids,
+    )
+
+    # Command-line summary.
+    print("Matched annotation sampling summary:")
+    print(f"Requested:   {summary['requested']}")
+    print(f"Sampled:     {summary['sampled']}")
+    print(f"Clipped:     {summary['clipped']}")
+    print(f"Fallback:    {summary['fallback_sampled']}")
+    print(f"Unfulfilled: {sum(x['count'] for x in summary['unfulfilled'])}")
+
+    print("Requested vs sampled annotation counts:")
+    print("Annotation\tRequested\tSampled")
+    labels = sorted(
+        set(summary['requested_by_annotation'])
+        | set(summary['sampled_by_annotation'])
+    )
+    for label in labels:
+        requested = summary['requested_by_annotation'].get(label, 0)
+        sampled = summary['sampled_by_annotation'].get(label, 0)
+        print(f"{label}\t{requested}\t{sampled}")
+
+    if summary['unfulfilled']:
+        print("\nUnfulfilled annotation\tLength\tCount")
+        for entry in summary['unfulfilled']:
+            print(f"{entry['annotation']}\t{entry['length']}\t{entry['count']}")
+
+    import json
+
+    # Full report, including individual sample metadata.
+    sampling_report_json = os.path.join(out_folder, 'sampling_report.json')
+
+    with open(sampling_report_json, "w") as out:
+        json.dump(summary, out, indent=2)
+        out.write("\n")
+
+
+################################################################################
+
+def multiply_dict_values(values, factor, round_up=False):
+    """
+    Multiply dictionary values in place.
+
+    >>> values = {'a': 3, 'b': 4}
+    >>> multiply_dict_values(values, 0.5, round_up=True)
+    >>> values
+    {'a': 2, 'b': 2}
+
+    """
+    for key, value in values.items():
+        scaled = value * factor
+        values[key] = ceil(scaled) if round_up else scaled
+
+
+################################################################################
+
 def get_region_annotations(overlap_annotations_bed,
                            tid2tio_dic,
                            motif_hits=False,
@@ -9281,9 +12291,14 @@ def get_region_annotations(overlap_annotations_bed,
             if reg_id not in reg2maxol_dic:
                 reg2maxol_dic[reg_id] = c_overlap_nts
                 reg2annot_dic[reg_id] = [annot_id, tr_id, border_dist, us_ds_label, annot_reg_len, exon_intron_nr_c]
+
             else:
+
+                best_tid = reg2annot_dic[reg_id][1]
                 stored_c_overlap_nts = reg2maxol_dic[reg_id]
-                if c_overlap_nts > stored_c_overlap_nts:
+                update_reg_annot = check_tid_annot_update(tr_id, best_tid, c_overlap_nts, stored_c_overlap_nts, tid2tio_dic)
+
+                if update_reg_annot:
                     reg2maxol_dic[reg_id] = c_overlap_nts
                     reg2annot_dic[reg_id][0] = annot_id
                     reg2annot_dic[reg_id][1] = tr_id
@@ -9291,19 +12306,33 @@ def get_region_annotations(overlap_annotations_bed,
                     reg2annot_dic[reg_id][3] = us_ds_label
                     reg2annot_dic[reg_id][4] = annot_reg_len
                     reg2annot_dic[reg_id][5] = exon_intron_nr_c
-                elif c_overlap_nts == stored_c_overlap_nts:  # if region overlaps with > 1 feature by same amount.
-                    # if tid2tio_dic is not None:
-                    best_tid = reg2annot_dic[reg_id][1]
-                    new_best_tid = select_more_prominent_tid(tr_id, best_tid, tid2tio_dic)
-                    # If current tr_id has better annotation, update region annotation.
-                    if new_best_tid == tr_id:
-                        reg2maxol_dic[reg_id] = c_overlap_nts
-                        reg2annot_dic[reg_id][0] = annot_id
-                        reg2annot_dic[reg_id][1] = new_best_tid
-                        reg2annot_dic[reg_id][2] = border_dist
-                        reg2annot_dic[reg_id][3] = us_ds_label
-                        reg2annot_dic[reg_id][4] = annot_reg_len
-                        reg2annot_dic[reg_id][5] = exon_intron_nr_c
+
+                #     elif c_overlap_nts == stored_c_overlap_nts:
+                #         new_best_tid = select_more_prominent_tid(tr_id, best_tid, tid2tio_dic)
+                #         if new_best_tid == tr_id:
+                #             update_reg_annot = True
+
+                # if c_overlap_nts > stored_c_overlap_nts:
+                #     reg2maxol_dic[reg_id] = c_overlap_nts
+                #     reg2annot_dic[reg_id][0] = annot_id
+                #     reg2annot_dic[reg_id][1] = tr_id
+                #     reg2annot_dic[reg_id][2] = border_dist
+                #     reg2annot_dic[reg_id][3] = us_ds_label
+                #     reg2annot_dic[reg_id][4] = annot_reg_len
+                #     reg2annot_dic[reg_id][5] = exon_intron_nr_c
+                # elif c_overlap_nts == stored_c_overlap_nts:  # if region overlaps with > 1 feature by same amount.
+                #     # if tid2tio_dic is not None:
+                #     best_tid = reg2annot_dic[reg_id][1]
+                #     new_best_tid = select_more_prominent_tid(tr_id, best_tid, tid2tio_dic)
+                #     # If current tr_id has better annotation, update region annotation.
+                #     if new_best_tid == tr_id:
+                #         reg2maxol_dic[reg_id] = c_overlap_nts
+                #         reg2annot_dic[reg_id][0] = annot_id
+                #         reg2annot_dic[reg_id][1] = new_best_tid
+                #         reg2annot_dic[reg_id][2] = border_dist
+                #         reg2annot_dic[reg_id][3] = us_ds_label
+                #         reg2annot_dic[reg_id][4] = annot_reg_len
+                #         reg2annot_dic[reg_id][5] = exon_intron_nr_c
 
             # test_reg_id = "chr19:3980035-3980070(-)"
             # if reg_id == test_reg_id:
@@ -9326,6 +12355,31 @@ chr1	1980	2020	s1	0	+	chr1	2000	3000	intron	0	+	20
 
 """
 
+
+################################################################################
+
+def check_tid_annot_update(tid, best_tid, c_overlap_nts, best_c_overlap_nts, tid2tio_dic):
+    """
+    Check if region annotation update is necessary.
+
+    Return True to update region annotations with current transcript ID (tid).
+    Return False to not update region annotations (keep best_tid).
+
+    """
+
+    if tid not in tid2tio_dic:
+        return False
+    if tid in tid2tio_dic and best_tid not in tid2tio_dic:
+        return True
+    # If several transcript IDs overlap with region, choose more prominent one (irrespective of overlap amount).
+    if tid != best_tid:
+        new_best_tid = select_more_prominent_tid(tid, best_tid, tid2tio_dic)
+        if new_best_tid == tid:
+            return True
+    else:
+        if c_overlap_nts > best_c_overlap_nts:
+            return True
+    return False
 
 
 ################################################################################
@@ -9404,49 +12458,6 @@ def get_mrna_region_annotations(overlap_annotations_bed,
     return reg2annot_dic
 
 
-################################################################################
-
-def get_hex_colors_list(min_len=0):
-    """
-    Get list of distinct hex color values for plotting.
-
-    matplotlib color maps:
-    https://matplotlib.org/stable/gallery/color/colormap_reference.html
-
-    How to get from colormap to hex colors:
-
-    import matplotlib.pyplot as plt
-    import matplotlib
-    import numpy as np
-
-    cmap = plt.cm.get_cmap('tab20b') # colormap tab20b
-    colors = cmap(np.linspace(0,1,cmap.N))
-
-    hex_colors = []
-    for color in colors:
-        hex_color = matplotlib.colors.rgb2hex(color)
-        hex_colors.append(hex_color)
-
-    """
-
-    assert min_len < 1000, "provide reasonable min_len"
-
-    hex_colors_tab20_list = ['#1f77b4', '#aec7e8', '#ff7f0e', '#ffbb78', '#2ca02c', '#98df8a', '#d62728', '#ff9896', '#9467bd', '#c5b0d5', '#c49c94', '#e377c2',  '#f7b6d2', '#7f7f7f', '#c7c7c7', '#bcbd22', '#dbdb8d', '#17becf', '#9edae5', '#8c564b']
-    hex_colors_tab20b_list = ['#393b79', '#5254a3', '#6b6ecf', '#9c9ede', '#637939', '#8ca252', '#b5cf6b', '#cedb9c', '#8c6d31', '#bd9e39', '#e7ba52', '#e7cb94', '#843c39', '#ad494a', '#d6616b', '#e7969c', '#7b4173', '#a55194', '#ce6dbd', '#de9ed6']
-    hex_colors_Pastel1_list = ['#fbb4ae', '#b3cde3', '#ccebc5', '#decbe4', '#fed9a6', '#ffffcc', '#e5d8bd', '#fddaec', '#f2f2f2']
-
-    hex_colors_list = []
-    for hc in hex_colors_tab20_list:
-        hex_colors_list.append(hc)
-    for hc in hex_colors_tab20b_list:
-        hex_colors_list.append(hc)
-    for hc in hex_colors_Pastel1_list:
-        hex_colors_list.append(hc)
-
-    while len(hex_colors_list) < min_len:
-        hex_colors_list = hex_colors_list*2
-
-    return hex_colors_list
 
 
 ################################################################################
@@ -9654,6 +12665,18 @@ def select_more_prominent_tid(tid1, tid2, tid2tio_dic):
     tidtio_dic[tid].basic_tag  # 0 or 1
     tidtio_dic[tid].ensembl_canonical  # 0 or 1
     tidtio_dic[tid].tsl_id  # 1-5 or "NA"
+
+    >>> tid2tio_dic = {"tr1":TranscriptInfo("tr1", "lncRNA", "chr1", 1000, 2000, "+", "gene1", mane_select=0, basic_tag=1, ensembl_canonical=1, tsl_id="1"),
+    ...                "tr2":TranscriptInfo("tr2", "miRNA", "chr1", 1100, 1200, "+", "gene2", mane_select=1, basic_tag=1, ensembl_canonical=1, tsl_id="1"),
+    ...                "tr3":TranscriptInfo("tr3", "snRNA", "chr1", 1400, 1500, "+", "gene3", mane_select=1, basic_tag=1, ensembl_canonical=1, tsl_id="2")}
+    >>> select_more_prominent_tid("tr1", "tr2", tid2tio_dic)
+    'tr2'
+    >>> select_more_prominent_tid("tr2", "tr1", tid2tio_dic)
+    'tr2'
+    >>> select_more_prominent_tid("tr2", "tr3", tid2tio_dic)
+    'tr2'
+    >>> select_more_prominent_tid("tr3", "tr3", tid2tio_dic)
+    'tr3'
 
     """
     assert tid1 in tid2tio_dic, "tid1 \"%s\" not in tid2tio_dic" %(tid1)
@@ -10176,7 +13199,32 @@ def get_uniq_gen_size(gen_sites_bed):
 
 def is_tool(name):
     """Check whether tool "name" is in PATH."""
-    return find_executable(name) is not None
+    return shutil.which(name) is not None
+
+
+################################################################################
+
+def download_file(url, out_file, timeout=60):
+    """
+    Download file from url to out_file (platform independent, no wget / curl
+    needed). Download goes to a temporary file first, which is renamed to
+    out_file on success, so failed downloads do not leave partial files.
+    Raises RuntimeError if download fails.
+
+    timeout:
+        Timeout in seconds for connecting / waiting for data (not for
+        the whole download).
+
+    """
+    tmp_file = out_file + ".download.tmp"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response, open(tmp_file, "wb") as f:
+            shutil.copyfileobj(response, f, length=1024 * 1024)
+    except (urllib.error.URLError, OSError) as e:
+        if os.path.exists(tmp_file):
+            os.remove(tmp_file)
+        raise RuntimeError("download of \"%s\" failed: %s" %(url, e)) from e
+    os.replace(tmp_file, out_file)
 
 
 ################################################################################
@@ -10548,6 +13596,54 @@ def bed_extend_bed(in_bed, out_bed,
 
 ################################################################################
 
+def bed_output_center_pos_bed(in_bed, out_bed,
+                              new_reg_ids=False,
+                              reg_id_prefix="reg",
+                              reg_len_dic=None):
+    """
+    Output center-positioned BED6.
+    
+    """
+
+    assert os.path.exists(in_bed), "in_bed %s does not exist!" %(in_bed)
+
+    OUTBED = open(out_bed, "w")
+
+    reg_idx = 0
+
+    with open(in_bed) as f:
+        for line in f:
+            cols = line.strip().split("\t")
+            chr_id = cols[0]
+            reg_s = int(cols[1])
+            reg_e = int(cols[2])
+            reg_id = cols[3]
+            reg_sc = cols[4]
+            reg_pol = cols[5]
+            reg_len = reg_e - reg_s
+
+            new_reg_id = reg_id
+            reg_idx += 1
+
+            if new_reg_ids:
+                new_reg_id = reg_id_prefix + "%i" %(reg_idx)
+
+            if reg_len_dic is not None:
+                reg_len_dic[new_reg_id] = reg_len
+
+            # Get 1-based center position (given start 0-based, end 1-based).
+            new_e = get_center_position(reg_s, reg_e)
+
+            new_s = new_e - 1
+
+            OUTBED.write("%s\t%s\t%s\t%s\t%s\t%s\n" % (chr_id, new_s, new_e, new_reg_id, reg_sc, reg_pol))
+
+    f.closed
+    OUTBED.close()
+
+
+################################################################################
+
 def bed_read_chr_ids_dic(in_bed):
     """
     Read in chromosome IDs from BED file.
@@ -10658,6 +13754,42 @@ def get_ext_parts(ext_up_down_str):
         assert False, "invalid --ext argument provided (correct format: --ext 10 OR --ext 20,10)"
 
     return ext_up, ext_down
+
+
+################################################################################
+
+def bed_get_regions(in_bed, use_coords_as_id=True, id_check=True):
+    """
+    Get BED regions, with mapping:
+    region_id -> [chr_id, reg_s, reg_e, reg_score, reg_pol]
+
+    """
+
+    bed_reg_dic = {}
+
+    with open(in_bed) as f:
+        for line in f:
+            cols = line.strip().split("\t")
+            chr_id = cols[0]
+            reg_s = int(cols[1])
+            reg_e = int(cols[2])
+            reg_id = cols[3]
+            reg_sc = cols[4]
+            reg_pol = cols[5]
+
+            new_id = reg_id
+
+            if use_coords_as_id:
+                new_id = f'{chr_id}:{reg_s}-{reg_e}({reg_pol})'
+
+            if id_check:
+                assert new_id not in bed_reg_dic, "non-unique region ID \"%s\" found in --in BED file. Please provide unique column 4 IDs / regions or disable id_check to overwrite regions" %(new_id)
+
+            bed_reg_dic[new_id] = [chr_id, reg_s, reg_e, reg_sc, reg_pol]
+
+    f.closed
+
+    return bed_reg_dic
 
 
 ################################################################################
@@ -11968,7 +15100,8 @@ class StrPatHit(GenomicRegion):
                  n_gc: Optional[int] = None,
                  gu_frac: Optional[float] = None,
                  gc_frac: Optional[float] = None,
-                 spacer_len: Optional[int] = None) -> None:
+                 spacer_len: Optional[int] = None,
+                 stem_dg: Optional[float] = None) -> None:  # Stem free energy (kcal/mol).
         super().__init__(chr_id, start, end, strand, score, genome)
         self.motif_id = motif_id
         self.seq_name = seq_name
@@ -11985,6 +15118,7 @@ class StrPatHit(GenomicRegion):
         self.gu_frac = gu_frac
         self.gc_frac = gc_frac
         self.spacer_len = spacer_len
+        self.stem_dg = stem_dg
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, StrPatHit):
@@ -12054,6 +15188,8 @@ def get_regex_hits(regex, regex_id, seqs_dic,
                    regex_spacer_max=200,
                    regex_max_gu=1.0,
                    regex_min_gc=0.0,
+                   regex_allow_overlaps=False,
+                   regex_maximal_stems=False,
                    use_motif_regex_id=False,
                    digits_round=4):
     """
@@ -12080,6 +15216,27 @@ def get_regex_hits(regex, regex_id, seqs_dic,
         Depending on type, different search functions are used.
     digits_round:
         Round GC and GU fractions to this many digits (only for structure pattern regex).
+    regex_allow_overlaps:
+        Structure pattern regex: if False, resolve hits sharing base-paired 
+        positions by lowest stem_dg (see search_str_pat_in_seqs_dic()).
+    regex_maximal_stems:
+        Structure pattern regex: extend stems to maximal length 
+        (see search_str_pat_in_seqs_dic()).
+
+    Structure pattern search, sequence-based coordinates (1-based seq_s, seq_e):
+
+    >>> seqs_dic = {"s1": "AAGGCCCTTTTCAGGGCCAA"}
+    >>> hits = get_regex_hits("((((((.))))))", "hsl", seqs_dic, seq_based=True, regex_type="structure", regex_spacer_min=3, regex_spacer_max=8)
+    >>> h = hits[0]
+    >>> len(hits), h.seq_s, h.seq_e, h.matched_seq, h.hit_type, h.n_pairs, h.gc_frac, h.spacer_len
+    (1, 3, 18, 'GGCCCTTTTCAGGGCC', 'str_pat', 6, 0.8333, 4)
+
+    Genomic coordinates from region ID (minus strand):
+
+    >>> hits = get_regex_hits("((((((.))))))", "hsl", {"chr6:100-120(-)": "AAGGCCCTTTTCAGGGCCAA"}, regex_type="structure", regex_spacer_min=3, regex_spacer_max=8)
+    >>> h = hits[0]
+    >>> h.chr_id, h.start, h.end, h.strand, h.motif_id
+    ('chr6', 103, 118, '-', '((((((.))))))')
         
     """
 
@@ -12163,6 +15320,8 @@ def get_regex_hits(regex, regex_id, seqs_dic,
                                     regex_spacer_max=regex_spacer_max,
                                     regex_max_gu=regex_max_gu,
                                     regex_min_gc=regex_min_gc,
+                                    allow_overlaps=regex_allow_overlaps,
+                                    maximal_stems=regex_maximal_stems,
                                     digits_round=digits_round)
 
         motif_id = regex
@@ -12170,7 +15329,7 @@ def get_regex_hits(regex, regex_id, seqs_dic,
             motif_id = regex_id
 
         # hits_dic format: seq_id -> list of hit lists.
-        # hit list format: [start0, end1, matched_seq, n_pairs, n_gc, n_gu, gc_frac, gu_frac, spacer_len]
+        # hit list format: [start0, end1, matched_seq, n_pairs, n_gc, n_gu, gc_frac, gu_frac, spacer_len, stem_dg]
         for hit in hits_dic:
             seq_name = hit
             for hit_info in hits_dic[hit]:
@@ -12183,6 +15342,7 @@ def get_regex_hits(regex, regex_id, seqs_dic,
                 gc_frac = hit_info[6]
                 gu_frac = hit_info[7]
                 spacer_len = hit_info[8]
+                stem_dg = hit_info[9]
                 
                 if seq_based:
 
@@ -12204,7 +15364,8 @@ def get_regex_hits(regex, regex_id, seqs_dic,
                                     n_gc=n_gc,
                                     gu_frac=gu_frac,
                                     gc_frac=gc_frac,
-                                    spacer_len=spacer_len)
+                                    spacer_len=spacer_len,
+                                    stem_dg=stem_dg)
 
                 else:
 
@@ -12234,7 +15395,8 @@ def get_regex_hits(regex, regex_id, seqs_dic,
                                     n_gc=n_gc,
                                     gu_frac=gu_frac,
                                     gc_frac=gc_frac,
-                                    spacer_len=spacer_len)
+                                    spacer_len=spacer_len,
+                                    stem_dg=stem_dg)
 
                 regex_hits_list.append(regex_hit)
 
@@ -13266,11 +16428,17 @@ def create_cooc_plot_plotly(df, pval_cont_lll, plot_out,
 def create_annot_comp_plot_plotly(dataset_ids_list, annots_ll, 
                                   annot_ids_list, annot2color_dic,
                                   plot_out,
+                                  add_loadings=True,
+                                  n_loadings=2,
                                   include_plotlyjs="cdn",
                                   full_html=False):
 
     """
     Create plotly 2d scatter plot of PCA reduced genomic annotations.
+
+    add_loadings:
+        Add annotations with strongest positive / negative PCA loadings to 
+        axis labels (n_loadings per sign and PC, see add_pca_loadings_to_labels()).
 
     annots_ll:
         List of list containing annotation frequencies (0 to 1). In order of dataset_ids_list.
@@ -13323,6 +16491,13 @@ def create_annot_comp_plot_plotly(dataset_ids_list, annots_ll,
 
     explained_variance = pca.explained_variance_ratio_ * 100
 
+    pc_cols = ['PC1', 'PC2']
+    labels = {pc: f'{pc} ({explained_variance[i]:.2f}% variance)' for i, pc in enumerate(pc_cols)}
+    if add_loadings:
+        assert len(annots_ll[0]) == len(annot_ids_list), "number of annotation features != len(annot_ids_list)"
+        add_pca_loadings_to_labels(labels, pca, annot_ids_list, pc_cols,
+                                   n_loadings=n_loadings, sep=", ")
+
     fig = px.scatter(
         df,  # Use the DataFrame directly
         x='PC1',
@@ -13330,10 +16505,7 @@ def create_annot_comp_plot_plotly(dataset_ids_list, annots_ll,
         color='Highest % annotation',
         color_discrete_map=annot2color_dic,
         # title='2D Visualization with Dataset IDs',
-        labels={
-            'PC1': f'PC1 ({explained_variance[0]:.2f}% variance)',
-            'PC2': f'PC2 ({explained_variance[1]:.2f}% variance)'
-        },
+        labels=labels,
         hover_name='Dataset ID',
         hover_data=['Highest % annotation', 'Annotation percentages']
     )
@@ -13821,15 +16993,60 @@ def create_seq_var_plot_plotly_v2(seq_var_ll, seq_var_kmer_l, plot_out,
 
 ################################################################################
 
+# Exon-intron overlap features used in create_eib_comp_plot_plotly() (order as in id2eib_stats_dic[internal_id][2:]).
+EIB_FEATURE_LABELS = ["exon", "intron", "US border", "DS border", "US distant", "DS distant",
+                      "EI border", "first exon", "last exon", "single exon"]
+
+
+################################################################################
+
+def add_pca_loadings_to_labels(labels, pca, feature_names, pc_cols,
+                               n_loadings=2,
+                               sep=" "):
+    """
+    Add features with strongest negative / positive PCA loadings to axis 
+    labels (labels: PC column name -> axis label), i.e., up to n_loadings 
+    features with lowest negative and highest positive loadings per PC. 
+    Features are ordered like the axis (from negative to positive), i.e., 
+    - features first (strongest first), then + features (strongest last), 
+    e.g. "PC1 (35.20% variance): -CG -GC | +TA +TT". Higher PC values thus 
+    mean higher values of the + features and lower values of the - features.
+
+    >>> from types import SimpleNamespace
+    >>> pca = SimpleNamespace(components_=[[0.6, -0.5, 0.1, -0.2], [0.0, 0.3, -0.7, 0.4]])
+    >>> labels = {"PC1": "PC1 (50%)", "PC2": "PC2 (30%)"}
+    >>> add_pca_loadings_to_labels(labels, pca, ["A", "B", "C", "D"], ["PC1", "PC2"])
+    {'PC1': 'PC1 (50%): -B -D | +C +A', 'PC2': 'PC2 (30%): -C | +B +D'}
+
+    """
+    for i, pc in enumerate(pc_cols):
+        feat_loadings = sorted(zip(pca.components_[i], feature_names))
+        neg_str = sep.join(f"-{feat}" for loading, feat in feat_loadings[:n_loadings] if loading < 0)
+        pos_str = sep.join(f"+{feat}" for loading, feat in feat_loadings[-n_loadings:] if loading > 0)
+        loadings_str = " | ".join(x for x in (neg_str, pos_str) if x)
+        if loadings_str:
+            labels[pc] += ": " + loadings_str
+    return labels
+
+
+################################################################################
+
 def create_eib_comp_plot_plotly(id2eib_stats_dic, id2eib_perc_dic, plot_out,
                                 plot_3d=False,
                                 id2hk_gene_stats_dic=False,
+                                add_loadings=True,
+                                n_loadings=2,
                                 include_plotlyjs="cdn",
                                 full_html=False):
     """
     Create exon-intron + border ratios comparison plot with plotly.
 
     Use PCA to reduce dimensions.
+
+    add_loadings:
+        Add features (EIB_FEATURE_LABELS) with strongest positive / negative
+        PCA loadings to axis labels (n_loadings per sign and PC, see 
+        add_pca_loadings_to_labels()).
     
     Formats:
     id2eib_stats_dic[internal_id] = 
@@ -13901,6 +17118,13 @@ def create_eib_comp_plot_plotly(id2eib_stats_dic, id2eib_perc_dic, plot_out,
 
     explained_variance = pca.explained_variance_ratio_ * 100
 
+    pc_cols = ['PC1', 'PC2', 'PC3'] if plot_3d else ['PC1', 'PC2']
+    labels = {pc: f'{pc} ({explained_variance[i]:.2f}% variance)' for i, pc in enumerate(pc_cols)}
+    if add_loadings:
+        assert len(eib_ratios_ll[0]) == len(EIB_FEATURE_LABELS), "number of exon-intron features != len(EIB_FEATURE_LABELS)"
+        add_pca_loadings_to_labels(labels, pca, EIB_FEATURE_LABELS, pc_cols,
+                                   n_loadings=n_loadings, sep=", ")
+
     if plot_3d:
 
         fig = px.scatter_3d(
@@ -13910,11 +17134,7 @@ def create_eib_comp_plot_plotly(id2eib_stats_dic, id2eib_perc_dic, plot_out,
             z='PC3',
             color=color,
             # title='2D Visualization with Dataset IDs',
-            labels={
-                'PC1': f'PC1 ({explained_variance[0]:.2f}% variance)',
-                'PC2': f'PC2 ({explained_variance[1]:.2f}% variance)',
-                'PC3': f'PC3 ({explained_variance[2]:.2f}% variance)'
-            },
+            labels=labels,
             hover_name='Dataset ID',
             color_continuous_scale=color_scale,
             hover_data=hover_data
@@ -13932,7 +17152,7 @@ def create_eib_comp_plot_plotly(id2eib_stats_dic, id2eib_perc_dic, plot_out,
                     'DS intron border: %{customdata[4]}%<br>'
                     'US distant intron: %{customdata[5]}%<br>'
                     'DS distant intron: %{customdata[6]}%<br>'
-                    'Exon-intron border: %{customdata[7]}%<extra></extra>'
+                    'Exon-intron border: %{customdata[7]}%<br>'
                     'First exon: %{customdata[8]}%<br>'
                     'Last exon: %{customdata[9]}%<br>'
                     'Single exon: %{customdata[10]}%<br>'
@@ -13954,7 +17174,7 @@ def create_eib_comp_plot_plotly(id2eib_stats_dic, id2eib_perc_dic, plot_out,
                     'DS intron border: %{customdata[4]}%<br>'
                     'US distant intron: %{customdata[5]}%<br>'
                     'DS distant intron: %{customdata[6]}%<br>'
-                    'Exon-intron border: %{customdata[7]}%<extra></extra>'
+                    'Exon-intron border: %{customdata[7]}%<br>'
                     'First exon: %{customdata[8]}%<br>'
                     'Last exon: %{customdata[9]}%<br>'
                     'Single exon: %{customdata[10]}%<extra></extra>'
@@ -13971,10 +17191,7 @@ def create_eib_comp_plot_plotly(id2eib_stats_dic, id2eib_perc_dic, plot_out,
             y='PC2',
             color=color,
             # title='2D Visualization with Dataset IDs',
-            labels={
-                'PC1': f'PC1 ({explained_variance[0]:.2f}% variance)',
-                'PC2': f'PC2 ({explained_variance[1]:.2f}% variance)'
-            },
+            labels=labels,
             hover_name='Dataset ID',
             color_continuous_scale=color_scale,
             hover_data=hover_data
@@ -14401,6 +17618,308 @@ def calculate_k_nucleotide_cv(reg2seq_dic, k=1,
 
 ################################################################################
 
+def create_kmer_enr_comp_plot_plotly(kmer_df, plot_out,
+                                     dot_col="#2b7bba",
+                                     n_dims=2,
+                                     c_in_reg_dic=None,
+                                     color_by_fg_pos=True,
+                                     add_loadings=False,
+                                     n_loadings=2,
+                                     include_plotlyjs="cdn",
+                                     full_html=False):
+    """
+    Create k-mer enrichment compositional preference plot using 3d (or 2d) 
+    scatter plot of PCA reduced 2-mer FG/BG log2 fold changes.
+
+    Each dataset is represented by 16 bg_log2_fc values (one per 2-mer).
+
+    Hover information:
+        Dataset ID
+        AA: bg_log2_fc
+        AC: bg_log2_fc
+        ...
+        TT: bg_log2_fc
+
+    Parameters
+    ----------
+    kmer_df : pandas.DataFrame
+        DataFrame containing dataset_id, k, kmer, and bg_log2_fc
+        (plus total_fg_pos if color_by_fg_pos).
+    plot_out : str
+        Output HTML file.
+    dot_col : str
+        Color of all scatter points (if not color_by_fg_pos).
+    n_dims : int
+        Number of PCA dimensions / plot dimensions (2 or 3).
+    c_in_reg_dic : dict
+        Optional mapping dataset ID -> number of input regions. If given, 
+        add "Input regions (#)" to hover box (below dataset ID).
+    color_by_fg_pos : bool
+        Color dots by total number of foreground 2-mer positions of each 
+        dataset (total_fg_pos), using a color gradient (with color bar).
+    add_loadings : bool
+        Add 2-mers with strongest PCA loadings to axis labels, i.e., up to 
+        n_loadings 2-mers with highest positive and lowest negative 
+        loadings per PC, e.g. "PC1 (35.20% variance): -CG -GC | +TA +TT".
+        Higher PC values thus mean higher log2FC values of the + 2-mers 
+        and lower log2FC values of the - 2-mers.
+    n_loadings : int
+        Number of 2-mers to show per loading sign and PC.
+    include_plotlyjs : str
+        Plotly JS inclusion mode.
+    full_html : bool
+        Whether to generate a complete HTML document.
+
+    Returns
+    -------
+    pandas.DataFrame
+        PCA coordinates and dataset IDs.
+    
+    """
+
+    assert n_dims in (2, 3), "n_dims needs to be 2 or 3"
+
+    # Select 2-mers.
+    df_2mer = kmer_df[kmer_df["k"] == 2].copy()
+
+    # Pivot: rows = datasets, columns = 2-mers, values = enrichment scores.
+    df_pivot = df_2mer.pivot(
+        index="dataset_id",
+        columns="kmer",
+        values="bg_log2_fc"
+    )
+
+    # Sort k-mers alphabetically (AA, AC, AG, AT, ...).
+    df_pivot = df_pivot.reindex(sorted(df_pivot.columns), axis=1)
+
+    # Ensure every dataset has all 16 enrichment scores.
+    assert df_pivot.shape[1] == 16, "Expected 16 different 2-mers."
+    assert not df_pivot.isna().any().any(), "Missing 2-mer enrichment scores."
+
+    # PCA: reduce 16 dimensions to n_dims.
+    pc_cols = ["PC1", "PC2", "PC3"][:n_dims]
+    pca = PCA(n_components=n_dims)
+    data_pca = pca.fit_transform(df_pivot)
+    explained_variance = pca.explained_variance_ratio_ * 100
+
+    # Create plotting dataframe.
+    df = pd.DataFrame(
+        data_pca,
+        columns=pc_cols
+    )
+    df["Dataset ID"] = df_pivot.index.to_list()
+
+    # Create hover strings containing all 16 enrichment scores
+    # (2-mer(s) with highest score in bold).
+    hover_str_list = []
+
+    for _, row in df_pivot.iterrows():
+        max_value = row.max()
+        hover_str = "<br>".join(
+            f"<b>{kmer}: {value:.3f}</b>" if value == max_value else f"{kmer}: {value:.3f}"
+            for kmer, value in row.items()
+        )
+        hover_str_list.append(hover_str)
+
+    df["2-mer enrichment scores"] = hover_str_list
+    hover_data = ["2-mer enrichment scores"]
+
+    # Total number of foreground 2-mer positions per dataset (same for all 2-mers of a dataset).
+    fg_pos_col = "# 2-mer positions"
+    if color_by_fg_pos:
+        assert "total_fg_pos" in df_2mer.columns, "total_fg_pos column missing in kmer_df"
+        id2fg_pos = df_2mer.groupby("dataset_id")["total_fg_pos"].max()
+        df[fg_pos_col] = [int(id2fg_pos[ds_id]) for ds_id in df["Dataset ID"]]
+        hover_data.append(fg_pos_col)
+
+    # Number of input regions per dataset.
+    c_in_reg_col = "# input regions"
+    if c_in_reg_dic:
+        for ds_id in df["Dataset ID"]:
+            assert ds_id in c_in_reg_dic, "dataset ID \"%s\" missing in c_in_reg_dic" %(ds_id)
+        df[c_in_reg_col] = [c_in_reg_dic[ds_id] for ds_id in df["Dataset ID"]]
+        hover_data.append(c_in_reg_col)
+
+    labels = {pc: f"{pc} ({explained_variance[i]:.2f}% variance)" for i, pc in enumerate(pc_cols)}
+
+    # Add 2-mers with strongest positive / negative loadings to axis labels.
+    if add_loadings:
+        add_pca_loadings_to_labels(labels, pca, df_pivot.columns.to_list(), pc_cols,
+                                   n_loadings=n_loadings)
+    color_scale = ['#c6dbef', '#9ecae1', '#6baed6', '#4292c6', '#2171b5', '#08519c', '#08306b']
+    color_args = {}
+    if color_by_fg_pos:
+        color_args = {"color": fg_pos_col, "color_continuous_scale": color_scale}
+
+    # Create 3D (or 2D) scatter plot.
+    if n_dims == 3:
+        fig = px.scatter_3d(
+            df,
+            x="PC1",
+            y="PC2",
+            z="PC3",
+            title="3D PCA of 2-mer Enrichment Scores",
+            labels=labels,
+            hover_name="Dataset ID",
+            hover_data=hover_data,
+            **color_args
+        )
+    else:
+        fig = px.scatter(
+            df,
+            x="PC1",
+            y="PC2",
+            title="2D PCA of 2-mer Enrichment Scores",
+            labels=labels,
+            hover_name="Dataset ID",
+            hover_data=hover_data,
+            **color_args
+        )
+
+    # Custom hover template.
+    hover_template = "<b>%{hovertext}</b><br>"
+    if c_in_reg_dic:
+        hover_template += "Input regions (#): %%{customdata[%i]}<br>" %(hover_data.index(c_in_reg_col))
+    if color_by_fg_pos:
+        hover_template += "2-mer positions (#): %%{customdata[%i]}<br>" %(hover_data.index(fg_pos_col))
+    hover_template += (
+        "<span style=\"font-family: 'Courier New', monospace;\">"
+        "%{customdata[0]}"
+        "</span>"
+        "<extra></extra>"
+    )
+    marker = dict(
+        size=3 if n_dims == 3 else 12,
+        line=dict(width=0.5 if n_dims == 3 else 0.75, color="white")
+    )
+    if not color_by_fg_pos:
+        marker["color"] = dot_col
+    fig.update_traces(
+        hovertemplate=hover_template,
+        marker=marker
+    )
+
+    if n_dims == 3:
+        fig.update_scenes(aspectmode="cube")
+    fig.update_layout(margin=dict(l=0, r=0, b=0, t=0))
+
+    # Export HTML.
+    fig.write_html(
+        plot_out,
+        full_html=full_html,
+        include_plotlyjs=include_plotlyjs
+    )
+
+
+################################################################################
+
+def create_kmer_enr_topk_plot_plotly(kmer_df, plot_out,
+                                     k=6,
+                                     c_in_reg_dic=None,
+                                     color_by="perc",
+                                     include_plotlyjs="cdn",
+                                     full_html=False):
+    """
+    Create k-mer enrichment top k-mers per dataset 3d scatter plot, with 
+    axes FG/BG log2FC (bg_log2_fc), FG/MM log2FC (markov_log2_fc), and 
+    MM/BG log2FC (markov_bg_log2_fc). All k-mers of length k in kmer_df 
+    are plotted (one dot per dataset + k-mer).
+
+    Note that log2(FG/BG) = log2(FG/MM) + log2(MM/BG), so all dots lie 
+    on one plane.
+
+    Parameters
+    ----------
+    kmer_df : pandas.DataFrame
+        DataFrame containing dataset_id, k, kmer, observed_c, bg_log2_fc,
+        markov_log2_fc, markov_bg_log2_fc, total_fg_pos, perc_regions_with_kmer.
+    plot_out : str
+        Output HTML file.
+    k : int
+        k-mer length of k-mers to plot.
+    c_in_reg_dic : dict
+        Optional mapping dataset ID -> number of input regions (for hover box).
+    color_by : str
+        Color dots by percentage of input regions containing k-mer ("perc"),
+        or by k-mer occurrences per 100 k-mer positions in input regions 
+        ("per100", i.e., observed_c / total_fg_pos * 100).
+    include_plotlyjs : str
+        Plotly JS inclusion mode.
+    full_html : bool
+        Whether to generate a complete HTML document.
+
+    Return number of plotted k-mers (dots).
+
+    """
+    assert color_by in ("perc", "per100"), "color_by needs to be perc or per100"
+
+    df = kmer_df[kmer_df["k"] == k].copy()
+    df = df.dropna(subset=["bg_log2_fc", "markov_log2_fc", "markov_bg_log2_fc"])
+    if df.empty:
+        return 0
+
+    perc_col = "Regions with k-mer (%)"
+    per100_col = "# matches / 100"
+    df[perc_col] = df["perc_regions_with_kmer"].astype(float).round(2)
+    df[per100_col] = (df["observed_c"].astype(float) / df["total_fg_pos"].astype(float) * 100).round(4)
+    for col in ["bg_log2_fc", "markov_log2_fc", "markov_bg_log2_fc"]:
+        df[col] = df[col].astype(float)
+
+    # Hover box data (customdata, in this order). NOTE: log2FC values are 
+    # taken from x, y, z coordinates (plotly express does not add columns 
+    # used as x/y/z to customdata, so they cannot be part of hover_data).
+    custom_data = ["kmer", perc_col, per100_col]
+    c_in_reg_col = "# input regions"
+    if c_in_reg_dic:
+        for ds_id in df["dataset_id"]:
+            assert ds_id in c_in_reg_dic, "dataset ID \"%s\" missing in c_in_reg_dic" %(ds_id)
+        df[c_in_reg_col] = [c_in_reg_dic[ds_id] for ds_id in df["dataset_id"]]
+        custom_data.append(c_in_reg_col)
+
+    color_col = perc_col if color_by == "perc" else per100_col
+    color_scale = ['#c6dbef', '#9ecae1', '#6baed6', '#4292c6', '#2171b5', '#08519c', '#08306b']
+
+    fig = px.scatter_3d(
+        df,
+        x="bg_log2_fc",
+        y="markov_log2_fc",
+        z="markov_bg_log2_fc",
+        color=color_col,
+        color_continuous_scale=color_scale,
+        labels={
+            "bg_log2_fc": "FG/BG log2FC",
+            "markov_log2_fc": "FG/MM log2FC",
+            "markov_bg_log2_fc": "MM/BG log2FC",
+        },
+        hover_name="dataset_id",
+        custom_data=custom_data
+    )
+
+    idx = {col: i for i, col in enumerate(custom_data)}
+    hover_template = "<b>%{hovertext}</b><br>"
+    hover_template += "k-mer: <b>%%{customdata[%i]}</b><br>" %(idx["kmer"])
+    if c_in_reg_dic:
+        hover_template += "Input regions (#): %%{customdata[%i]}<br>" %(idx[c_in_reg_col])
+    hover_template += "Regions with k-mer (%%): %%{customdata[%i]}<br>" %(idx[perc_col])
+    hover_template += "# matches / 100: %%{customdata[%i]}<br>" %(idx[per100_col])
+    hover_template += "FG/BG log2FC: %{x:.3f}<br>"
+    hover_template += "FG/MM log2FC: %{y:.3f}<br>"
+    hover_template += "MM/BG log2FC: %{z:.3f}<extra></extra>"
+
+    fig.update_traces(
+        hovertemplate=hover_template,
+        marker=dict(size=4, line=dict(width=0.5, color="white"))
+    )
+    fig.update_scenes(aspectmode="cube")
+    fig.update_layout(margin=dict(l=0, r=0, b=0, t=0))
+
+    fig.write_html(plot_out, full_html=full_html, include_plotlyjs=include_plotlyjs)
+
+    return len(df)
+
+
+################################################################################
+
 def create_kmer_comp_plot_plotly(dataset_ids_list, kmer_list, kmer_freqs_ll,
                                  seq_len_stats_ll, plot_out, 
                                  seq_feat_ll=False,
@@ -14754,8 +18273,8 @@ def goa_generate_html_report(args, goa_results_df,
     # Version string.
     version_str = "v" + args.version
 
-    html_out = out_folder + "/" + "goa_results.rbpbench_goa.html"
-    md_out = out_folder + "/" + "goa_results.rbpbench_goa.md"
+    html_out = os.path.join(out_folder, "goa_results.rbpbench_goa.html")
+    md_out = os.path.join(out_folder, "goa_results.rbpbench_goa.md")
     if html_report_out:
         html_out = html_report_out
 
@@ -14763,12 +18282,12 @@ def goa_generate_html_report(args, goa_results_df,
     Setup sorttable.js to make tables in HTML sortable.
 
     """
-    sorttable_js_path = benchlib_path + "/content/sorttable.js"
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
     assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
     sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     if args.sort_js_mode == 2:
         shutil.copy(sorttable_js_path, out_folder)
-        sorttable_js_path = out_folder + "/sorttable.js"
+        sorttable_js_path = os.path.join(out_folder, "sorttable.js")
         sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     elif args.sort_js_mode == 3:
         js_code = read_file_content_into_str_var(sorttable_js_path)
@@ -14776,11 +18295,11 @@ def goa_generate_html_report(args, goa_results_df,
 
     # Logo path.
     logo_path_html = "logo.png"
-    logo_path_out_folder = out_folder + "/" + logo_path_html
+    logo_path_out_folder = os.path.join(out_folder, logo_path_html)
     if args.plot_abs_paths:
-        logo_path_html = out_folder + "/" + logo_path_html
+        logo_path_html = os.path.join(out_folder, logo_path_html)
 
-    logo_path = benchlib_path + "/content/logo.png"
+    logo_path = os.path.join(benchlib_path, "content", "logo.png")
     assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
     shutil.copy(logo_path, logo_path_out_folder)
 
@@ -14791,6 +18310,9 @@ def goa_generate_html_report(args, goa_results_df,
 <title>RBPBench - GO Enrichment Analysis Report</title>
 
 <style>
+    body {
+        font-family: sans-serif;
+    }
     th, td {
         border: 1px solid black;
         padding: 8px;
@@ -14809,6 +18331,7 @@ def goa_generate_html_report(args, goa_results_df,
     .title-container img {
         margin-right: 10px;
     }
+<!-- toc-style -->
 </style>
 
 </head>
@@ -14819,6 +18342,7 @@ def goa_generate_html_report(args, goa_results_df,
 </div>
 
 <body>
+<!-- toc-panel -->
 """ %(logo_path_html)
 
     # HTML tail section.
@@ -14926,7 +18450,7 @@ by RBPBench (%s, rbpbench goa):
         mdtext += '</tbody>' + "\n"
         mdtext += '</table>' + "\n"
         
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
         mdtext += "\nColumn IDs have the following meanings: "
         mdtext += "**GO** &rarr; gene ontology (GO) ID, "
         mdtext += "**Term** &rarr; GO term / name, "
@@ -14968,6 +18492,9 @@ No significant GO terms found due to no GO IDs associated with target genes. # o
     # OUTMD = open(md_out,"w")
     # OUTMD.write("%s\n" %(mdtext))
     # OUTMD.close()
+
+    # Add report link style.
+    html_head = html_head.replace("<!-- toc-style -->", REPORT_LINK_CSS).replace("<!-- toc-panel -->", "")
 
     html_content = html_head + md2html + html_tail
 
@@ -15018,6 +18545,216 @@ def guess_chr_id_style(chr_ids_dic):
 
 ################################################################################
 
+"""
+Link style for HTML reports (search, batch, motif plots): blue links, underlined
+only when hovered over. Also used by the floating table of contents panel.
+REPORT_LINK_VISITED_COLOR: color of already visited links. By default same as
+REPORT_LINK_COLOR (i.e., no visual difference). To mark visited sections,
+set e.g. to "#5a7fa3" (muted greyish blue).
+
+"""
+
+REPORT_LINK_COLOR = "#2b7bba"
+REPORT_LINK_VISITED_COLOR = REPORT_LINK_COLOR
+
+REPORT_LINK_CSS = """
+    a {
+        color: %s;
+        text-decoration: none;
+    }
+    a:visited {
+        color: %s;
+    }
+    a:hover {
+        text-decoration: underline;
+    }
+""" %(REPORT_LINK_COLOR, REPORT_LINK_VISITED_COLOR)
+
+################################################################################
+
+def get_floating_toc_html(toc_md):
+    """
+    Create floating table of contents panel (HTML + CSS) for HTML reports, 
+    based on the markdown table of contents entries ("- [Title](#anchor)") 
+    in toc_md. Panel stays in the top right corner when scrolling, opens on 
+    click and closes again after a section was selected.
+
+    Return (style_html, panel_html), or ("", "") if no entries found.
+
+    >>> style_html, panel_html = get_floating_toc_html("Intro\\n- [A & B](#a-b)\\n- [C](#c)\\n")
+    >>> '<a href="#a-b">A &amp; B</a>' in panel_html and '<a href="#c">C</a>' in panel_html
+    True
+    >>> get_floating_toc_html("no entries")
+    ('', '')
+
+    """
+
+    import html as html_lib
+
+    toc_entries = re.findall(r"^\s*- \[(.+?)\]\((#[^)\s]+)\)", toc_md, re.M)
+    if not toc_entries:
+        return "", ""
+
+    style_html = """
+    .toc-float {
+        position: fixed;
+        top: 15px;
+        right: 15px;
+        z-index: 10000;
+        background-color: #ffffff;
+        border: 1px solid #bbbbbb;
+        border-radius: 6px;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+        padding: 4px 10px;
+        font-size: 14px;
+        max-width: 420px;
+    }
+    .toc-float summary {
+        cursor: pointer;
+        font-weight: bold;
+        padding: 2px 0;
+    }
+    .toc-float ul {
+        max-height: 75vh;
+        overflow-y: auto;
+        margin: 6px 0 4px 0;
+        padding-left: 18px;
+    }
+    .toc-float li {
+        margin: 3px 0;
+    }
+    @media print {
+        .toc-float {
+            display: none;
+        }
+    }
+"""
+
+    panel_html = '<details class="toc-float" onclick="if (event.target.tagName === \'A\') this.open = false;">\n'
+    panel_html += "<summary>&#9776; Contents</summary>\n<ul>\n"
+    panel_html += '<li><a href="#">Back to top</a></li>\n'
+    for title, anchor in toc_entries:
+        panel_html += '<li><a href="%s">%s</a></li>\n' %(html_lib.escape(anchor), html_lib.escape(title))
+    panel_html += "</ul>\n</details>\n"
+
+    return style_html, panel_html
+
+
+################################################################################
+
+def get_kmer_enr_interpretation_md(top_kmers_ref="in the respective background statistics table above"):
+    """
+    Return markdown/HTML text of the K-mer enrichment interpretation section 
+    (anchor #kmer-enr-interpr), used in search and batch HTML reports.
+
+    top_kmers_ref:
+        Text describing where to find the top k-mer ranking (used in label high description).
+
+    >>> md = get_kmer_enr_interpretation_md(top_kmers_ref="of the dataset")
+    >>> "{#kmer-enr-interpr}" in md and "ranks among the top k-mers of the dataset." in md
+    True
+
+    """
+
+    mdtext = """
+
+### K-mer enrichment interpretation ### {#kmer-enr-interpr}
+
+The three values used for interpreting low-order and higher-order enrichment of a k-mer 
+(FG/BG log2FC, FG/MM log2FC, MM/BG log2FC) have the following relationship:
+
+<p>
+    log<sub>2</sub>(FG/BG) =
+    log<sub>2</sub>(FG/MM) +
+    log<sub>2</sub>(MM/BG)
+</p>
+
+The following tables describe the meaning of these values and how to interpret them individually and combined.</p>
+
+<p style="margin: 0; height: 0.5px;"></p>
+
+**Table:** Interpretation of the three different fold change values for a specific k-mer (typically k>=5 for higher-order enrichment check).
+Foreground low-order composition: 1-/2-mer composition of input regions.
+
+<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 1.6;">
+    <thead>
+        <tr>
+            <th>Value</th>
+            <th>Intuitive meaning</th>
+            <th>If &gt; 0</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td><strong>FG/BG log2FC</strong></td>
+            <td>Is the k-mer enriched in the <strong>actual foreground</strong> relative to the annotation-matched background?</td>
+            <td>Yes, the k-mer is enriched in the input regions relative to matched genomic sequence.</td>
+        </tr>
+        <tr>
+            <td><strong>FG/MM log2FC</strong></td>
+            <td>Is the k-mer observed more often than expected from the <strong>foreground low-order composition</strong>?</td>
+            <td>Yes, low-order composition alone cannot fully explain its observed frequency; there is higher-order enrichment.</td>
+        </tr>
+        <tr>
+            <td><strong>MM/BG log2FC</strong></td>
+            <td>Does the <strong>foreground low-order composition</strong> make this k-mer more expected than the annotation-matched background does?</td>
+            <td>Foreground 1-/2-mer composition favors this k-mer relative to BG.</td>
+        </tr>
+    </tbody>
+</table>
+
+
+
+
+**Table:** Interpretation of different fold change value combinations for a specific k-mer (typically k>=5 for higher-order enrichment check). 
+Label *high* means that the k-mer has a positive value and ranks among the top k-mers %s.
+Label *low* means low positive value, possibly close to zero.
+
+<table style="max-width: 1000px; width: 100%; border-collapse: collapse; line-height: 1.0;">
+    <thead>
+        <tr>
+            <th>FG/BG log2FC</th>
+            <th>FG/MM log2FC</th>
+            <th>MM/BG log2FC</th>
+            <th>Interpretation</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>high</td>
+            <td>low</td>
+            <td>high</td>
+            <td>mainly compositional enrichment</td>
+        </tr>
+        <tr>
+            <td>high</td>
+            <td>high</td>
+            <td>low</td>
+            <td>mainly higher-order/motif-like enrichment</td>
+        </tr>
+        <tr>
+            <td>very high</td>
+            <td>high</td>
+            <td>high</td>
+            <td>both compositional and higher-order preference</td>
+        </tr>
+        <tr>
+            <td>high</td>
+            <td>very high</td>
+            <td>negative</td>
+            <td>strong higher-order enrichment despite unfavorable low-order composition</td>
+        </tr>
+    </tbody>
+</table>
+
+
+"""
+
+    return mdtext.replace("ranks among the top k-mers %s.", "ranks among the top k-mers %s." %(top_kmers_ref))
+
+
+################################################################################
+
 def batch_generate_html_report(args,
                                dataset_ids_list, 
                                kmer_list,
@@ -15047,7 +18784,9 @@ def batch_generate_html_report(args,
                                dsid2add_annot_stats_dic=False,
                                id2ol_annot_dic=False,
                                valid_annot_list=False,
-                               plots_subfolder="html_report_plots"):
+                               kmer_enr_df=False,
+                               plots_subfolder="html_report_plots",
+                               float_toc=True):
     """
     Create plots for RBPBench batch run results.
 
@@ -15066,7 +18805,7 @@ def batch_generate_html_report(args,
     version_str = "v" + args.version
 
     plots_folder = plots_subfolder
-    plots_out_folder = out_folder + "/" + plots_folder
+    plots_out_folder = os.path.join(out_folder, plots_folder)
     if args.plot_abs_paths:
         plots_folder = plots_out_folder
 
@@ -15075,8 +18814,8 @@ def batch_generate_html_report(args,
         shutil.rmtree(plots_out_folder)
     os.makedirs(plots_out_folder)
 
-    html_out = out_folder + "/" + "report.rbpbench_batch.html"
-    md_out = out_folder + "/" + "report.rbpbench_batch.md"
+    html_out = os.path.join(out_folder, "report.rbpbench_batch.html")
+    md_out = os.path.join(out_folder, "report.rbpbench_batch.md")
     if html_report_out:
         html_out = html_report_out
 
@@ -15084,12 +18823,12 @@ def batch_generate_html_report(args,
     Setup sorttable.js to make tables in HTML sortable.
 
     """
-    sorttable_js_path = benchlib_path + "/content/sorttable.js"
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
     assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
     sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     if args.sort_js_mode == 2:
         shutil.copy(sorttable_js_path, plots_out_folder)
-        sorttable_js_path = plots_folder + "/sorttable.js"
+        sorttable_js_path = os.path.join(plots_folder, "sorttable.js")
         sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     elif args.sort_js_mode == 3:
         js_code = read_file_content_into_str_var(sorttable_js_path)
@@ -15107,13 +18846,13 @@ def batch_generate_html_report(args,
     include_plotlyjs = "cdn"
     # plotly_full_html = False
     plotly_js_html = ""
-    plotly_js_path = benchlib_path + "/content/plotly-2.20.0.min.js"
+    plotly_js_path = os.path.join(benchlib_path, "content", "plotly-2.20.0.min.js")
     assert os.path.exists(plotly_js_path), "plotly .js %s not found" %(plotly_js_path)
     if args.plotly_js_mode == 2:
         include_plotlyjs = plotly_js_path
     elif args.plotly_js_mode == 3:
         shutil.copy(plotly_js_path, plots_out_folder)
-        include_plotlyjs = "plotly-2.20.0.min.js" # Or plots_folder + "/plotly-2.20.0.min.js" ?
+        include_plotlyjs = "plotly-2.20.0.min.js" # Or os.path.join(plots_folder, "plotly-2.20.0.min.js") ?
     elif args.plotly_js_mode == 4:
         include_plotlyjs = True
         # plotly_full_html = False # Don't really need full html (head body ..) in plotly html.
@@ -15124,7 +18863,7 @@ def batch_generate_html_report(args,
         # plotly_full_html = True
     elif args.plotly_js_mode == 6:
         shutil.copy(plotly_js_path, plots_out_folder)
-        plotly_js = plots_folder + "/plotly-2.20.0.min.js"
+        plotly_js = os.path.join(plots_folder, "plotly-2.20.0.min.js")
         plotly_js_html = '<script src="' + plotly_js + '"></script>' + "\n"
         include_plotlyjs = False
     elif args.plotly_js_mode == 7:
@@ -15167,13 +18906,12 @@ def batch_generate_html_report(args,
         #     annot2color_dic[annot] = hex_colors[idx]
         #     idx += 1
 
-        annot2color_dic = get_annot2color_dic(annot_dic)  # ALAMO
-
+        annot2color_dic = get_annot2color_dic(annot_dic)
 
     # Logo path.
-    logo_path_html = plots_folder + "/logo.png"
+    logo_path_html = os.path.join(plots_folder, "logo.png")
     if not os.path.exists(logo_path_html):
-        logo_path = benchlib_path + "/content/logo.png"
+        logo_path = os.path.join(benchlib_path, "content", "logo.png")
         assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
         shutil.copy(logo_path, plots_out_folder)
 
@@ -15185,6 +18923,9 @@ def batch_generate_html_report(args,
 %s
 
 <style>
+    body {
+        font-family: sans-serif;
+    }
     th, td {
         border: 1px solid black;
         padding: 8px;
@@ -15201,8 +18942,9 @@ def batch_generate_html_report(args,
         align-items: center;
     }
     .title-container img {
-        margin-right: 10px; /* Adjust the spacing as needed */
+        margin-right: 10px;
     }
+<!-- toc-style -->
 </style>
 
 </head>
@@ -15213,6 +18955,7 @@ def batch_generate_html_report(args,
 </div>
 
 <body>
+<!-- toc-panel -->
 """ %(plotly_js_html, logo_path_html)
 
     # HTML tail section.
@@ -15251,6 +18994,14 @@ by RBPBench (%s, rbpbench batch):
     if seq_var_ll:
         mdtext += "- [Input datasets k-mer variation comparative plot](#seq-var-plot)\n"
 
+    # If --gtf provided.
+    if isinstance(kmer_enr_df, pd.DataFrame) and not kmer_enr_df.empty:
+        mdtext += "- [K-mer enrichment compositional preference plot](#kmer-enr-comp-plot)\n"
+        mdtext += "- [K-mer enrichment top k-mers per dataset plot](#kmer-enr-topk-plot)\n"
+
+
+
+
     if id2reg_annot_dic:  # if --gtf provided.
         mdtext += "- [Input datasets occupied transcript regions comparative plot](#occ-comp-plot)\n"
         if gene_occ_cooc_plot:
@@ -15284,6 +19035,12 @@ by RBPBench (%s, rbpbench batch):
 
     if args.run_goa:
         mdtext += "- [GO enrichment analysis results](#goa-results)\n"
+
+    # Floating table of contents (based on above table of contents entries).
+    toc_style_html = ""
+    toc_panel_html = ""
+    if float_toc:
+        toc_style_html, toc_panel_html = get_floating_toc_html(mdtext)
 
     add_head_info = ""
     if args.bed_sc_thr is not None:
@@ -15528,7 +19285,7 @@ Considered exon-intron border region = +/- %i nt relative to border.
         mdtext += "</tbody>\n"
         mdtext += "</table>\n"
 
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
         mdtext += "\nColumn IDs have the following meanings: "
         mdtext += "**Dataset ID** &rarr; Dataset ID for input dataset with following format: %s, " %(dataset_id_format)
         mdtext += '**# input regions** &rarr; number of considered input regions from input dataset, '
@@ -15556,7 +19313,7 @@ Considered exon-intron border region = +/- %i nt relative to border.
         if len(dataset_ids_list) > 3:
 
             eib_comp_plot_plotly =  "eib_comparative_plot.plotly.html"
-            eib_comp_plot_plotly_out = plots_out_folder + "/" + eib_comp_plot_plotly
+            eib_comp_plot_plotly_out = os.path.join(plots_out_folder, eib_comp_plot_plotly)
 
             create_eib_comp_plot_plotly(id2eib_stats_dic, id2eib_perc_dic, 
                                         eib_comp_plot_plotly_out,
@@ -15565,7 +19322,7 @@ Considered exon-intron border region = +/- %i nt relative to border.
                                         include_plotlyjs=include_plotlyjs,
                                         full_html=plotly_full_html)
 
-            plot_path = plots_folder + "/" + eib_comp_plot_plotly
+            plot_path = os.path.join(plots_folder, eib_comp_plot_plotly)
 
             if args.plotly_js_mode in [5, 6, 7]:
                 # Read in plotly code.
@@ -15603,6 +19360,9 @@ dataset ID (bold-faced, format: %s),
 **NOTE** that for upstream/downstream intron end overlaps, the input region is always assigned
 to the closest intron border (based on distance between input region center position and intron ends),
 independent of intron length (i.e., intron length can also be < %i nt).
+Axis labels show the features contributing most to each principal component (strongest negative (-) and positive (+) loadings, ordered from negative to positive like the axis), 
+i.e., moving along an axis in its direction means higher percentages of the + features and lower percentages of the - features 
+(US/DS border: US/DS intron border, US/DS distant: US/DS distant intron, EI border: exon-intron border).
 &nbsp;
 
 """ %(dataset_id_format, ib_len, ib_len, ib_len, ib_len, eib_len, ib_len)
@@ -15700,7 +19460,7 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += "</tbody>\n"
         mdtext += "</table>\n"
         
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
         mdtext += "\nColumn IDs have the following meanings: "
         mdtext += "**Dataset ID** &rarr; Dataset ID with following format: %s, " %(dataset_id_format)
         mdtext += '**# regions** &rarr; number of input genomic regions in dataset (after filtering and optional extension), '
@@ -15794,7 +19554,7 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += "</tbody>\n"
         mdtext += "</table>\n"
 
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
         mdtext += "\nColumn IDs have the following meanings: "
         mdtext += "**Dataset ID** &rarr; Dataset ID with following format: %s, " %(dataset_id_format)
         mdtext += '**# regions** &rarr; number of input genomic regions in dataset (after filtering and optional extension), '
@@ -15876,7 +19636,7 @@ between regex and RBP motif(s) for each dataset.
         mdtext += "</tbody>\n"
         mdtext += "</table>\n"
         
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
 
         perc_sign = "%"
 
@@ -15972,7 +19732,7 @@ Percentages of mono- and di-nucleotide contents (AC, AG, AT, CG, CT, GT) are giv
         mdtext += "</tbody>\n"
         mdtext += "</table>\n"
         
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
 
         perc_sign = "%"
 
@@ -16011,7 +19771,7 @@ Column IDs have the following meanings:
     if len(dataset_ids_list) > 3:
 
         kmer_comp_plot_plotly =  "kmer_comparative_plot.plotly.html"
-        kmer_comp_plot_plotly_out = plots_out_folder + "/" + kmer_comp_plot_plotly
+        kmer_comp_plot_plotly_out = os.path.join(plots_out_folder, kmer_comp_plot_plotly)
 
         create_kmer_comp_plot_plotly(dataset_ids_list, kmer_list, kmer_freqs_ll, 
                                      seq_len_stats_ll,
@@ -16020,7 +19780,7 @@ Column IDs have the following meanings:
                                      include_plotlyjs=include_plotlyjs,
                                      full_html=plotly_full_html)
 
-        plot_path = plots_folder + "/" + kmer_comp_plot_plotly
+        plot_path = os.path.join(plots_folder, kmer_comp_plot_plotly)
 
         if args.plotly_js_mode in [5, 6, 7]:
             # Read in plotly code.
@@ -16078,7 +19838,7 @@ No plot generated since < 4 datasets were provided.
         if len(dataset_ids_list) > 3:
 
             seq_var_plot_plotly =  "seq_variation_plot.plotly.html"
-            seq_var_plot_plotly_out = plots_out_folder + "/" + seq_var_plot_plotly
+            seq_var_plot_plotly_out = os.path.join(plots_out_folder, seq_var_plot_plotly)
 
             if args.seq_var_feat_mode == 1:
 
@@ -16105,7 +19865,7 @@ No plot generated since < 4 datasets were provided.
             else:
                 assert False, "invalid seq_var_feat_mode given"
 
-            plot_path = plots_folder + "/" + seq_var_plot_plotly
+            plot_path = os.path.join(plots_folder, seq_var_plot_plotly)
 
             if args.plotly_js_mode in [5, 6, 7]:
                 js_code = read_file_content_into_str_var(seq_var_plot_plotly_out)
@@ -16204,6 +19964,211 @@ No plot generated since < 4 datasets were provided.
 
 
     """
+    k-mer enrichment plots.
+    
+    ALAMO
+
+    """
+
+    if isinstance(kmer_enr_df, pd.DataFrame) and not kmer_enr_df.empty:
+
+        """
+                kmer_enr_df_col = [
+                    'dataset_id', 'k', 'kmer', 'observed_c', 'expected_c', 'bg_log2_fc',
+                    'markov_expected_c', 'markov_log2_fc', 'markov_bg_log2_fc',
+                    'total_fg_pos', 'n_regions_with_kmer', 'perc_regions_with_kmer',
+                ]
+
+            kmer_enr_df
+
+            CONT: kmer_enr_df to batch_generate_html_report, 
+            create plots ala create_kmer_comp_plot_plotly
+            first with k=2 and 3d PCA, then with bg_log2_fc markov_log2_fc markov_bg_log2_fc as 3 axes, coloring: perc_regions_with_kmer
+
+        """
+
+
+        mdtext += """
+## K-mer enrichment compositional preference plot ### {#kmer-enr-comp-plot}
+
+"""
+
+        color_by_fg_pos = True
+        kmer_enr_comp_n_dims = 2  # Number of PCA dimensions (2 or 3).
+        kmer_enr_comp_add_loadings = True  # Add 2-mers with strongest PCA loadings to axis labels.
+
+        # Get # of input regions mapping.
+        c_in_reg_dic = {}
+        for seq_len_stats in seq_len_stats_ll:
+            c_in_reg_dic[seq_len_stats[0]] = seq_len_stats[1]
+
+        # Minimum number of datasets for PCA plot (# PCA dimensions + 1).
+        kmer_enr_comp_min_ds = kmer_enr_comp_n_dims + 1
+
+        if len(dataset_ids_list) >= kmer_enr_comp_min_ds:
+
+            kmer_enr_comp_plot_plotly =  "kmer_enrichment_comp_pref_plot.plotly.html"
+            kmer_enr_comp_plot_plotly_out = os.path.join(plots_out_folder, kmer_enr_comp_plot_plotly)
+
+            create_kmer_enr_comp_plot_plotly(kmer_enr_df, kmer_enr_comp_plot_plotly_out,
+                                             dot_col="#2b7bba",
+                                             n_dims=kmer_enr_comp_n_dims,
+                                             c_in_reg_dic=c_in_reg_dic,
+                                             color_by_fg_pos=color_by_fg_pos,
+                                             add_loadings=kmer_enr_comp_add_loadings,
+                                             include_plotlyjs=include_plotlyjs,
+                                             full_html=plotly_full_html)
+
+            plot_path = os.path.join(plots_folder, kmer_enr_comp_plot_plotly)
+
+            if args.plotly_js_mode in [5, 6, 7]:
+                # Read in plotly code.
+                # mdtext += '<div style="width: 1200px; height: 1200px; align-items: center;">' + "\n"
+                js_code = read_file_content_into_str_var(kmer_enr_comp_plot_plotly_out)
+                js_code = js_code.replace("height:100%; width:100%;", "height:1000px; width:1200px;")
+                mdtext += js_code + "\n"
+                # mdtext += '</div>'
+            else:
+                if plotly_embed_style == 1:
+                    # mdtext += '<div class="container-fluid" style="margin-top:40px">' + "\n"
+                    mdtext += "<div>\n"
+                    mdtext += '<iframe src="' + plot_path + '" width="1200" height="1000"></iframe>' + "\n"
+                    mdtext += '</div>'
+                elif plotly_embed_style == 2:
+                    mdtext += '<object data="' + plot_path + '" width="1200" height="1000"> </object>' + "\n"
+
+            color_info = ""
+            if color_by_fg_pos:
+                color_info = "Datasets are colored by total number of foreground 2-mer positions."
+            loadings_info = ""
+            if kmer_enr_comp_add_loadings:
+                loadings_info = """
+Axis labels show the 2-mers contributing most to each principal component (strongest negative (-) and positive (+) loadings, ordered from negative to positive like the axis), 
+i.e., moving along an axis in its direction means higher FG/BG log2FC values of the + 2-mers and lower values of the - 2-mers."""
+
+            mdtext += """
+
+**Figure:** K-mer enrichment compositional preference plot. 
+Comparison of input datasets, using their 2-mer enrichment profiles (%i-dimensional PCA) as features. 
+Each dataset is represented by the foreground / background log2 fold changes (FG/BG log2FC) of all 16 2-mers, 
+measuring the overall enrichment (positive values) or depletion (negative values) of each 2-mer in the input regions 
+relative to the annotation-matched background (i.e., taking the annotations overlapping with the input regions into account, 
+see manual for details on calculation). 
+The plot can thus reveal datasets sharing a background-corrected low-order (2-mer) compositional signature, i.e., a similar broad 
+sequence preference or sequence environment. Close points do not necessarily have 
+a similar absolute dinucleotide composition (e.g. intronic and 3'UTR datasets can have similar profiles despite different 
+compositions), and the plot center corresponds to the average profile of all datasets (not to log2FC values of 0).
+Hover box shows the dataset ID (format: %s) and the 16 FG/BG log2FC values 
+(the 2-mer with the highest value in bold). %s%s
+
+&nbsp;
+
+""" %(kmer_enr_comp_n_dims, dataset_id_format, color_info, loadings_info)
+
+        else:
+            mdtext += """
+
+No plot generated since < %i datasets were provided.
+
+&nbsp;
+
+""" %(kmer_enr_comp_min_ds)
+
+        """
+        K-mer enrichment top k-mers per dataset plot.
+
+        """
+
+        mdtext += """
+## K-mer enrichment top k-mers per dataset plot ### {#kmer-enr-topk-plot}
+
+"""
+
+        kmer_enr_topk_color_by = "perc"  # Color dots by "perc" (% regions with k-mer) or "per100" (# matches / 100).
+
+        kmer_enr_topk_plot_plotly =  "kmer_enrichment_topk_plot.plotly.html"
+        kmer_enr_topk_plot_plotly_out = os.path.join(plots_out_folder, kmer_enr_topk_plot_plotly)
+
+        c_topk_plotted = create_kmer_enr_topk_plot_plotly(kmer_enr_df, kmer_enr_topk_plot_plotly_out,
+                                                          k=args.kmer_enr_3d_plot_k,
+                                                          c_in_reg_dic=c_in_reg_dic,
+                                                          color_by=kmer_enr_topk_color_by,
+                                                          include_plotlyjs=include_plotlyjs,
+                                                          full_html=plotly_full_html)
+
+        if c_topk_plotted:
+
+            plot_path = os.path.join(plots_folder, kmer_enr_topk_plot_plotly)
+
+            if args.plotly_js_mode in [5, 6, 7]:
+                js_code = read_file_content_into_str_var(kmer_enr_topk_plot_plotly_out)
+                js_code = js_code.replace("height:100%; width:100%;", "height:1000px; width:1200px;")
+                mdtext += js_code + "\n"
+            else:
+                if plotly_embed_style == 1:
+                    mdtext += "<div>\n"
+                    mdtext += '<iframe src="' + plot_path + '" width="1200" height="1000"></iframe>' + "\n"
+                    mdtext += '</div>'
+                elif plotly_embed_style == 2:
+                    mdtext += '<object data="' + plot_path + '" width="1200" height="1000"> </object>' + "\n"
+
+            # Datasets without plotted k-mers (same filtering as in create_kmer_enr_topk_plot_plotly()).
+            topk_df = kmer_enr_df[kmer_enr_df["k"] == args.kmer_enr_3d_plot_k]
+            topk_df = topk_df.dropna(subset=["bg_log2_fc", "markov_log2_fc", "markov_bg_log2_fc"])
+            topk_plotted_ids_dic = dict.fromkeys(topk_df["dataset_id"])
+            topk_missing_ids_list = [ds_id for ds_id in c_in_reg_dic if ds_id not in topk_plotted_ids_dic]
+            topk_missing_info = ""
+            if topk_missing_ids_list:
+                topk_missing_info = "\nDatasets without k-mers passing the filters (%i): %s." %(len(topk_missing_ids_list), ", ".join(topk_missing_ids_list))
+
+            color_info = "percentage of input regions containing the k-mer"
+            if kmer_enr_topk_color_by == "per100":
+                color_info = "number of k-mer occurrences per 100 k-mer positions in the input regions (# matches / 100)"
+
+            mdtext += """
+
+**Figure:** K-mer enrichment top k-mers per dataset plot. 
+For each input dataset, the top %i k-mer(s) (k = %i, change via --kmer-enr-3d-plot-k) with highest FG/BG log2FC are shown 
+(change number via --kmer-enr-3d-plot-n), considering only k-mers with FG/BG log2FC >= %s (--kmer-enr-bg-log2-thr), 
+observed count >= %i (--kmer-enr-min-obs-c), and occurring in >= %s%% of the dataset's input regions (--kmer-enr-min-reg-perc). 
+Datasets without k-mers passing these filters are not shown (# of plotted k-mers: %i). 
+Axes: **FG/BG log2FC** &rarr; enrichment of the k-mer in the input regions (foreground) relative to the annotation-matched background, 
+**FG/MM log2FC** &rarr; enrichment beyond what is expected from the foreground low-order (1-/2-mer) composition (Markov model), 
+**MM/BG log2FC** &rarr; how much more expected the k-mer is from the foreground low-order composition than from the background. 
+Since FG/BG log2FC = FG/MM log2FC + MM/BG log2FC, all k-mers lie on one plane: 
+k-mers with high FG/MM log2FC are enriched beyond the foreground composition (indicating specific sequence motifs), 
+while k-mers with high MM/BG log2FC owe their FG/BG enrichment largely to the foreground composition (e.g. U-rich or GC-rich input regions). 
+Dots are colored by the %s. 
+Hover box shows the dataset ID (format: %s), the k-mer, the number of input regions, the percentage of input regions containing the k-mer, 
+the number of k-mer occurrences per 100 k-mer positions in the input regions (# matches / 100), and the three log2FC values.%s
+
+&nbsp;
+
+""" %(args.kmer_enr_3d_plot_n, args.kmer_enr_3d_plot_k, str(args.kmer_enr_bg_log2_thr), args.kmer_enr_min_obs_c, 
+      str(args.kmer_enr_min_reg_perc), c_topk_plotted, color_info, dataset_id_format, topk_missing_info)
+
+            # K-mer enrichment interpretation (shared with search report, no TOC entry).
+            mdtext += get_kmer_enr_interpretation_md(top_kmers_ref="of the dataset (see k-mer enrichment top k-mers per dataset plot below)")
+            mdtext += "\n&nbsp;\n"
+
+        else:
+            mdtext += """
+
+No plot generated since no k-mers (k = %i) passed the filters (--kmer-enr-bg-log2-thr, --kmer-enr-min-obs-c, --kmer-enr-min-reg-perc).
+
+&nbsp;
+
+""" %(args.kmer_enr_3d_plot_k)
+
+
+
+
+
+
+
+
+
+    """
     Input datasets gene / transcript region occupancies comparative plot.
 
     Actually it is transcript regions (by default most prominent transcript for each gene).
@@ -16221,7 +20186,7 @@ No plot generated since < 4 datasets were provided.
         if len(dataset_ids_list) > 3:
 
             occ_comp_plot_plotly =  "tr_occ_comparative_plot.plotly.html"
-            occ_comp_plot_plotly_out = plots_out_folder + "/" + occ_comp_plot_plotly
+            occ_comp_plot_plotly_out = os.path.join(plots_out_folder, occ_comp_plot_plotly)
 
             # Get number of gene regions considered.
             for internal_id in id2occ_list_dic:
@@ -16236,7 +20201,7 @@ No plot generated since < 4 datasets were provided.
                                            include_plotlyjs=include_plotlyjs,
                                            full_html=plotly_full_html)
 
-            plot_path = plots_folder + "/" + occ_comp_plot_plotly
+            plot_path = os.path.join(plots_folder, occ_comp_plot_plotly)
 
             if args.plotly_js_mode in [5, 6, 7]:
                 # Read in plotly code.
@@ -16296,14 +20261,14 @@ No plot generated since < 4 datasets were provided.
                                                                optimal_ordering=heatmap_cluster_olo)
 
         cooc_plot_plotly =  "tr_occ_cooc_heatmap.plotly.html"
-        cooc_plot_plotly_out = plots_out_folder + "/" + cooc_plot_plotly
+        cooc_plot_plotly_out = os.path.join(plots_out_folder, cooc_plot_plotly)
 
         create_gene_occ_cooc_plot_plotly(df_gene_cooc, gene_cooc_lll, cooc_plot_plotly_out,
                                         include_plotlyjs=include_plotlyjs,
                                         full_html=plotly_full_html)
 
 
-        plot_path = plots_folder + "/" + cooc_plot_plotly
+        plot_path = os.path.join(plots_folder, cooc_plot_plotly)
 
         if args.plotly_js_mode in [5, 6, 7]:
             # Read in plotly code.
@@ -16361,7 +20326,7 @@ provided via --tr-list).
 
         """
 
-        if id2ol_annot_dic:  # AALAMO
+        if id2ol_annot_dic:
 
             for annot_id in valid_annot_list:
 
@@ -16409,13 +20374,13 @@ provided via --tr-list).
                                                                        optimal_ordering=heatmap_cluster_olo)
 
                 cooc_plot_plotly =  "tr_%s_occ_cooc_heatmap.plotly.html" %(annot_id_str)
-                cooc_plot_plotly_out = plots_out_folder + "/" + cooc_plot_plotly
+                cooc_plot_plotly_out = os.path.join(plots_out_folder, cooc_plot_plotly)
 
                 create_gene_occ_cooc_plot_plotly(df_gene_cooc, gene_cooc_lll, cooc_plot_plotly_out,
                                                 include_plotlyjs=include_plotlyjs,
                                                 full_html=plotly_full_html)
 
-                plot_path = plots_folder + "/" + cooc_plot_plotly
+                plot_path = os.path.join(plots_folder, cooc_plot_plotly)
 
                 if args.plotly_js_mode in [5, 6, 7]:
                     # Read in plotly code.
@@ -16533,7 +20498,7 @@ Note that only %s regions covered by regions in any of the input datasets are co
         if len(annot_dataset_ids_list) > 2:
 
             annot_comp_plot_plotly =  "gen_annot_comparative_plot.plotly.html"
-            annot_comp_plot_plotly_out = plots_out_folder + "/" + annot_comp_plot_plotly
+            annot_comp_plot_plotly_out = os.path.join(plots_out_folder, annot_comp_plot_plotly)
 
             create_annot_comp_plot_plotly(annot_dataset_ids_list, annot_freqs_ll,
                                           annot_ids_list, annot2color_dic,
@@ -16541,7 +20506,7 @@ Note that only %s regions covered by regions in any of the input datasets are co
                                           include_plotlyjs=include_plotlyjs,
                                           full_html=plotly_full_html)
 
-            plot_path = plots_folder + "/" + annot_comp_plot_plotly
+            plot_path = os.path.join(plots_folder, annot_comp_plot_plotly)
 
             if args.plotly_js_mode in [5, 6, 7]:
                 # Read in plotly code.
@@ -16563,6 +20528,8 @@ Note that only %s regions covered by regions in any of the input datasets are co
 
 **Figure:** Comparison of input datasets, using genomic region annotations from GTF file of input regions as features, 
 to show similarities between input datasets based on similar genomic region occupancy (see detailed annotations for each input dataset below).
+Axis labels show the annotations contributing most to each principal component (strongest negative (-) and positive (+) loadings, ordered from negative to positive like the axis), 
+i.e., moving along an axis in its direction means higher percentages of the + annotations and lower percentages of the - annotations.
 Input dataset IDs (show via hovering over data points) have following format: %s.%s
 
 &nbsp;
@@ -16599,7 +20566,7 @@ No plot generated since < 4 datasets were provided.
                 combined_id = rbp_id + "," + method_id + "," + data_id
 
             annot_stacked_bars_plot =  "annotation_stacked_bars_plot.%i.png" %(idx)
-            annot_stacked_bars_plot_out = plots_out_folder + "/" + annot_stacked_bars_plot
+            annot_stacked_bars_plot_out = os.path.join(plots_out_folder, annot_stacked_bars_plot)
 
             mdtext += """
 ## %s region annotations ### {#annot-plot-%i}
@@ -16629,7 +20596,7 @@ No plot generated since no regions for plotting.
                                                           annot2color_dic, annot_stacked_bars_plot_out,
                                                           plot_pdf=args.plot_pdf)
 
-                plot_path = plots_folder + "/" + annot_stacked_bars_plot
+                plot_path = os.path.join(plots_folder, annot_stacked_bars_plot)
 
                 mdtext += '<img src="' + plot_path + '" alt="Annotation stacked bars plot"' + "\n"
                 # mdtext += 'title="Annotation stacked bars plot" width="800" />' + "\n"
@@ -16743,7 +20710,7 @@ been removed already.
         mdtext += '</tbody>' + "\n"
         mdtext += '</table>' + "\n"
 
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
         mdtext += "\nColumn IDs have the following meanings: "
         mdtext += "**Dataset ID** &rarr; Dataset ID for input dataset with following format: %s, " %(dataset_id_format)
         mdtext += '**# input regions** &rarr; number of considered input regions from input dataset, '
@@ -16853,7 +20820,7 @@ been removed already.
             mdtext += '</tbody>' + "\n"
             mdtext += '</table>' + "\n"
             
-            mdtext += "\n&nbsp;\n&nbsp;\n"
+            # mdtext += "\n&nbsp;\n&nbsp;\n"
             mdtext += "\nColumn IDs have the following meanings: "
             mdtext += "**GO** &rarr; gene ontology (GO) ID, "
             mdtext += "**Term** &rarr; GO term / name, "
@@ -16898,6 +20865,9 @@ No significant GO terms found due to no GO IDs associated with target genes. # o
     # OUTMD = open(md_out,"w")
     # OUTMD.write("%s\n" %(mdtext))
     # OUTMD.close()
+
+    # Add report link style + floating table of contents (if float_toc).
+    html_head = html_head.replace("<!-- toc-style -->", REPORT_LINK_CSS + toc_style_html).replace("<!-- toc-panel -->", toc_panel_html)
 
     html_content = html_head + md2html + html_tail
 
@@ -17107,7 +21077,7 @@ def create_batch_annotation_stacked_bars_plot(internal_id, id2infos_dic, id2reg_
     rbp_id = id2infos_dic[internal_id][0]
 
     data_dic = {}
-    for annot in sorted(id2reg_annot_dic[internal_id], reverse=False):  # AALAMO changed to False.
+    for annot in sorted(id2reg_annot_dic[internal_id], reverse=False):
         data_dic[annot] = []
         data_dic[annot].append(id2reg_annot_dic[internal_id][annot])
         if annot in id2hit_reg_annot_dic[internal_id]:
@@ -17565,7 +21535,8 @@ def enmo_generate_html_report(args,
                               plotly_embed_style=1,
                               rbpbench_mode="enmo",
                               html_report_out="report.rbpbench_enmo.html",
-                              plots_subfolder="html_report_plots"):
+                              plots_subfolder="html_report_plots",
+                              float_toc=True):
 
     """
     Create motif enrichment statistics / plots (enmo mode).
@@ -17581,7 +21552,7 @@ def enmo_generate_html_report(args,
     version_str = "v" + args.version
 
     plots_folder = plots_subfolder
-    plots_out_folder = out_folder + "/" + plots_folder
+    plots_out_folder = os.path.join(out_folder, plots_folder)
     if args.plot_abs_paths:
         plots_folder = plots_out_folder
 
@@ -17590,8 +21561,8 @@ def enmo_generate_html_report(args,
         shutil.rmtree(plots_out_folder)
     os.makedirs(plots_out_folder)
 
-    html_out = out_folder + "/" + "report.rbpbench_enmo.html"
-    md_out = out_folder + "/" + "report.rbpbench_enmo.md"
+    html_out = os.path.join(out_folder, "report.rbpbench_enmo.html")
+    md_out = os.path.join(out_folder, "report.rbpbench_enmo.md")
     if html_report_out:
         html_out = html_report_out
 
@@ -17617,13 +21588,13 @@ def enmo_generate_html_report(args,
     include_plotlyjs = "cdn"
     # plotly_full_html = False
     plotly_js_html = ""
-    plotly_js_path = benchlib_path + "/content/plotly-2.20.0.min.js"
+    plotly_js_path = os.path.join(benchlib_path, "content", "plotly-2.20.0.min.js")
     assert os.path.exists(plotly_js_path), "plotly .js %s not found" %(plotly_js_path)
     if args.plotly_js_mode == 2:
         include_plotlyjs = plotly_js_path
     elif args.plotly_js_mode == 3:
         shutil.copy(plotly_js_path, plots_out_folder)
-        include_plotlyjs = "plotly-2.20.0.min.js" # Or plots_folder + "/plotly-2.20.0.min.js" ?
+        include_plotlyjs = "plotly-2.20.0.min.js" # Or os.path.join(plots_folder, "plotly-2.20.0.min.js") ?
     elif args.plotly_js_mode == 4:
         include_plotlyjs = True
         # plotly_full_html = False # Don't really need full html (head body ..) in plotly html.
@@ -17634,7 +21605,7 @@ def enmo_generate_html_report(args,
         # plotly_full_html = True
     elif args.plotly_js_mode == 6:
         shutil.copy(plotly_js_path, plots_out_folder)
-        plotly_js = plots_folder + "/plotly-2.20.0.min.js"
+        plotly_js = os.path.join(plots_folder, "plotly-2.20.0.min.js")
         plotly_js_html = '<script src="' + plotly_js + '"></script>' + "\n"
         include_plotlyjs = False
     elif args.plotly_js_mode == 7:
@@ -17647,21 +21618,21 @@ def enmo_generate_html_report(args,
     Setup sorttable.js to make tables in HTML sortable.
 
     """
-    sorttable_js_path = benchlib_path + "/content/sorttable.js"
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
     assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
     sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     if args.sort_js_mode == 2:
         shutil.copy(sorttable_js_path, plots_out_folder)
-        sorttable_js_path = plots_folder + "/sorttable.js"
+        sorttable_js_path = os.path.join(plots_folder, "sorttable.js")
         sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     elif args.sort_js_mode == 3:
         js_code = read_file_content_into_str_var(sorttable_js_path)
         sorttable_js_html = "<script>\n" + js_code + "\n</script>\n"
 
     # Logo path.
-    logo_path_html = plots_folder + "/logo.png"
+    logo_path_html = os.path.join(plots_folder, "logo.png")
     if not os.path.exists(logo_path_html):
-        logo_path = benchlib_path + "/content/logo.png"
+        logo_path = os.path.join(benchlib_path, "content", "logo.png")
         assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
         shutil.copy(logo_path, plots_out_folder)
 
@@ -17673,6 +21644,9 @@ def enmo_generate_html_report(args,
 %s
 
 <style>
+    body {
+        font-family: sans-serif;
+    }
     th, td {
         border: 1px solid black;
         padding: 8px;
@@ -17689,8 +21663,9 @@ def enmo_generate_html_report(args,
         align-items: center;
     }
     .title-container img {
-        margin-right: 10px; /* Adjust the spacing as needed */
+        margin-right: 10px;
     }
+<!-- toc-style -->
 </style>
 
 </head>
@@ -17701,6 +21676,7 @@ def enmo_generate_html_report(args,
 </div>
 
 <body>
+<!-- toc-panel -->
 """ %(plotly_js_html, logo_path_html)
 
     # HTML tail section.
@@ -17726,6 +21702,12 @@ by RBPBench (%s, rbpbench %s):
         mdtext += "- [Genomic region annotations](#reg-annot)\n"
     if pos_seqs_dic and neg_seqs_dic:
         mdtext += "- [k-mer distributions](#kmer-plotly)\n"
+
+    # Floating table of contents (based on above table of contents entries).
+    toc_style_html = ""
+    toc_panel_html = ""
+    if float_toc:
+        toc_style_html, toc_panel_html = get_floating_toc_html(mdtext)
 
     add_head_info = ""
     if args.bed_sc_thr is not None:
@@ -17829,11 +21811,11 @@ For full motif results list regardless of significance, see *motif_enrichment_st
         if motif_id in seq_motif_blocks_dic:
 
             motif_plot = "%s.%s.png" %(rbp_id, motif_id)
-            motif_plot_out = plots_out_folder + "/" + motif_plot
-            plot_path = plots_folder + "/" + motif_plot
+            motif_plot_out = os.path.join(plots_out_folder, motif_plot)
+            plot_path = os.path.join(plots_folder, motif_plot)
 
             # Check if motif in motif plots folder.
-            motif_path = benchlib_path + "/content/motif_plots/%s" %(motif_plot)
+            motif_path = os.path.join(benchlib_path, "content", "motif_plots", motif_plot)
             if os.path.exists(motif_path):
                 shutil.copy(motif_path, motif_plot_out)
                 if args.plot_pdf:
@@ -17866,7 +21848,7 @@ For full motif results list regardless of significance, see *motif_enrichment_st
     mdtext += '</tbody>' + "\n"
     mdtext += '</table>' + "\n"
 
-    mdtext += "\n&nbsp;\n&nbsp;\n"
+    # mdtext += "\n&nbsp;\n&nbsp;\n"
     mdtext += "\nColumn IDs have the following meanings: "
     mdtext += "**RBP ID** &rarr; RBP ID belonging to motif ID, "
     mdtext += "**Motif ID** &rarr; motif ID, "
@@ -17894,7 +21876,7 @@ For full motif results list regardless of significance, see *motif_enrichment_st
     if pval_cont_lll:
 
         cooc_plot_plotly =  "co-occurrence_plot.plotly.html"
-        cooc_plot_plotly_out = plots_out_folder + "/" + cooc_plot_plotly
+        cooc_plot_plotly_out = os.path.join(plots_out_folder, cooc_plot_plotly)
 
         create_cooc_plot_plotly(df_pval, pval_cont_lll, cooc_plot_plotly_out,
                                 max_motif_dist=args.max_motif_dist,
@@ -17905,7 +21887,7 @@ For full motif results list regardless of significance, see *motif_enrichment_st
                                 include_plotlyjs=include_plotlyjs,
                                 full_html=plotly_full_html)
 
-        plot_path = plots_folder + "/" + cooc_plot_plotly
+        plot_path = os.path.join(plots_folder, cooc_plot_plotly)
 
         if args.plotly_js_mode in [5, 6, 7]:
             # Read in plotly code.
@@ -18028,14 +22010,14 @@ No co-occurrences calculated as there are no significant motifs (see upper table
         #     print(motif_id, motif_sim_stats_dic[motif_id][0], motif_sim_ll[idx])
 
         motif_sim_plot_plotly =  "motif_sim_sig_pca_plot.plotly.html"
-        motif_sim_plot_plotly_out = plots_out_folder + "/" + motif_sim_plot_plotly
+        motif_sim_plot_plotly_out = os.path.join(plots_out_folder, motif_sim_plot_plotly)
 
         create_pca_motif_sim_sig_plot_plotly(sig_seq_motif_ids_list, motif_sim_ll,
                                          motif_sim_stats_dic, motif_sim_plot_plotly_out,
                                          include_plotlyjs=include_plotlyjs,
                                          full_html=plotly_full_html)
 
-        plot_path = plots_folder + "/" + motif_sim_plot_plotly
+        plot_path = os.path.join(plots_folder, motif_sim_plot_plotly)
 
         if args.plotly_js_mode in [5, 6, 7]:
             js_code = read_file_content_into_str_var(motif_sim_plot_plotly_out)
@@ -18099,7 +22081,7 @@ No motif similarity vs significance plot generated since there are < 3 significa
     if pos_reg2annot_dic:
 
         annot_bar_plot =  "gene_region_annotation_bar_plot.input.png"
-        annot_bar_plot_out = plots_out_folder + "/" + annot_bar_plot
+        annot_bar_plot_out = os.path.join(plots_out_folder, annot_bar_plot)
 
         create_enmo_annotation_bar_plot(pos_reg2annot_dic, 
                                         annot2color_dic=annot2color_dic,
@@ -18107,7 +22089,7 @@ No motif similarity vs significance plot generated since there are < 3 significa
                                         plot_pdf=args.plot_pdf,
                                         plot_out=annot_bar_plot_out)
 
-        plot_path = plots_folder + "/" + annot_bar_plot
+        plot_path = os.path.join(plots_folder, annot_bar_plot)
 
         mdtext += '<img src="' + plot_path + '" alt="Annotation bar plot input"' + "\n"
         mdtext += 'title="Annotation bar plot input" />' + "\n"
@@ -18121,7 +22103,7 @@ No motif similarity vs significance plot generated since there are < 3 significa
     if neg_reg2annot_dic:
 
         annot_bar_plot =  "gene_region_annotation_bar_plot.background.png"
-        annot_bar_plot_out = plots_out_folder + "/" + annot_bar_plot
+        annot_bar_plot_out = os.path.join(plots_out_folder, annot_bar_plot)
 
         create_enmo_annotation_bar_plot(neg_reg2annot_dic,
                                         annot2color_dic=annot2color_dic,
@@ -18129,17 +22111,31 @@ No motif similarity vs significance plot generated since there are < 3 significa
                                         plot_pdf=args.plot_pdf,
                                         plot_out=annot_bar_plot_out)
 
-        plot_path = plots_folder + "/" + annot_bar_plot
+        plot_path = os.path.join(plots_folder, annot_bar_plot)
 
         mdtext += '<img src="' + plot_path + '" alt="Annotation bar plot background"' + "\n"
         mdtext += 'title="Annotation bar plot background" />' + "\n"
         mdtext += """
 **Figure:** Gene region annotations for background sites (# sites = %i).
 
+""" %(c_bg_sites)
+        
+        if args.bg_mode == 1:
+
+            mdtext += """
+**NOTE** that the shown annotation profiles for input sites and background sites can differ even when matched annotation background sites were sampled (--bg-mode 1).
+This is because matched annotation sampling works differently from the annotation overlap calculation on which the above figures are based. In the first case, 
+if there are overlapping annotations, an annotation is selected based on annotation class hierarchy (CDS > 3'UTR > 5'UTR > other exon labels > intron labels > others).
+In the second case (above figures), an annotation is selected based on the experimental support for the transcript. Thus, the above figures can show minor 
+differences for matched annotations (--bg-mode 1), even though the background sampling makes sure that equal percentages of sites are sampled from each occurring
+annotation so that the profiles of input sites and background sites are the same.
+
+"""
+        mdtext += """
+
 &nbsp;
 
-""" %(c_bg_sites)
-
+"""
 
     """
     k-mer distributions.
@@ -18199,29 +22195,35 @@ Frequency distributions of k-mers (in percent) for the input and background data
         plotly_3mer_plot = "plotly_scatter_3mer.html"
         plotly_4mer_plot = "plotly_scatter_4mer.html"
         plotly_5mer_plot = "plotly_scatter_5mer.html"
-        plotly_3mer_plot_out = plots_out_folder + "/" + plotly_3mer_plot
-        plotly_4mer_plot_out = plots_out_folder + "/" + plotly_4mer_plot
-        plotly_5mer_plot_out = plots_out_folder + "/" + plotly_5mer_plot
+        plotly_3mer_plot_out = os.path.join(plots_out_folder, plotly_3mer_plot)
+        plotly_4mer_plot_out = os.path.join(plots_out_folder, plotly_4mer_plot)
+        plotly_5mer_plot_out = os.path.join(plots_out_folder, plotly_5mer_plot)
 
         # Create 3-mer plotly scatter plot.
         create_kmer_sc_plotly_scatter_plot(pos_3mer_dic, neg_3mer_dic, 3,
                                            plotly_3mer_plot_out,
+                                           pos_label="3-mer % input",
+                                           neg_label="3-mer % background",
                                            include_plotlyjs=include_plotlyjs,
                                            full_html=plotly_full_html)
         # Create 4-mer plotly scatter plot.
         create_kmer_sc_plotly_scatter_plot(pos_4mer_dic, neg_4mer_dic, 4,
                                            plotly_4mer_plot_out,
+                                           pos_label="4-mer % input",
+                                           neg_label="4-mer % background",
                                            include_plotlyjs=include_plotlyjs,
                                            full_html=plotly_full_html)
         # Create 5-mer plotly scatter plot.
         create_kmer_sc_plotly_scatter_plot(pos_5mer_dic, neg_5mer_dic, 5,
                                            plotly_5mer_plot_out,
+                                           pos_label="5-mer % input",
+                                           neg_label="5-mer % background",
                                            include_plotlyjs=include_plotlyjs,
                                            full_html=plotly_full_html)
         # Plot paths inside html report.
-        plotly_3mer_plot_path = plots_folder + "/" + plotly_3mer_plot
-        plotly_4mer_plot_path = plots_folder + "/" + plotly_4mer_plot
-        plotly_5mer_plot_path = plots_folder + "/" + plotly_5mer_plot
+        plotly_3mer_plot_path = os.path.join(plots_folder, plotly_3mer_plot)
+        plotly_4mer_plot_path = os.path.join(plots_folder, plotly_4mer_plot)
+        plotly_5mer_plot_path = os.path.join(plots_folder, plotly_5mer_plot)
 
         # R2 scores.
         r2_3mer = calc_r2_corr_measure(pos_3mer_dic, neg_3mer_dic,
@@ -18308,6 +22310,9 @@ percentage = 0.09765625. R2 = %.6f.
     # OUTMD.write("%s\n" %(mdtext))
     # OUTMD.close()
 
+    # Add report link style + floating table of contents (if float_toc).
+    html_head = html_head.replace("<!-- toc-style -->", REPORT_LINK_CSS + toc_style_html).replace("<!-- toc-panel -->", toc_panel_html)
+
     html_content = html_head + md2html + html_tail
 
     OUTHTML = open(html_out,"w")
@@ -18333,7 +22338,8 @@ def nemo_generate_html_report(args,
                               plotly_embed_style=1,
                               rbpbench_mode="nemo",
                               html_report_out="report.rbpbench_nemo.html",
-                              plots_subfolder="html_report_plots"):
+                              plots_subfolder="html_report_plots",
+                              float_toc=True):
 
     """
     Create neighboring motif enrichment statistics / plots (nemo mode).
@@ -18349,7 +22355,7 @@ def nemo_generate_html_report(args,
     version_str = "v" + args.version
 
     plots_folder = plots_subfolder
-    plots_out_folder = out_folder + "/" + plots_folder
+    plots_out_folder = os.path.join(out_folder, plots_folder)
     if args.plot_abs_paths:
         plots_folder = plots_out_folder
 
@@ -18358,8 +22364,8 @@ def nemo_generate_html_report(args,
         shutil.rmtree(plots_out_folder)
     os.makedirs(plots_out_folder)
 
-    html_out = out_folder + "/" + "report.rbpbench_nemo.html"
-    md_out = out_folder + "/" + "report.rbpbench_nemo.md"
+    html_out = os.path.join(out_folder, "report.rbpbench_nemo.html")
+    md_out = os.path.join(out_folder, "report.rbpbench_nemo.md")
     if html_report_out:
         html_out = html_report_out
 
@@ -18385,13 +22391,13 @@ def nemo_generate_html_report(args,
     include_plotlyjs = "cdn"
     plotly_full_html = False
     plotly_js_html = ""
-    plotly_js_path = benchlib_path + "/content/plotly-2.20.0.min.js"
+    plotly_js_path = os.path.join(benchlib_path, "content", "plotly-2.20.0.min.js")
     assert os.path.exists(plotly_js_path), "plotly .js %s not found" %(plotly_js_path)
     if args.plotly_js_mode == 2:
         include_plotlyjs = plotly_js_path
     elif args.plotly_js_mode == 3:
         shutil.copy(plotly_js_path, plots_out_folder)
-        include_plotlyjs = "plotly-2.20.0.min.js" # Or plots_folder + "/plotly-2.20.0.min.js" ?
+        include_plotlyjs = "plotly-2.20.0.min.js" # Or os.path.join(plots_folder, "plotly-2.20.0.min.js") ?
     elif args.plotly_js_mode == 4:
         include_plotlyjs = True
         # plotly_full_html = False # Don't really need full html (head body ..) in plotly html.
@@ -18402,7 +22408,7 @@ def nemo_generate_html_report(args,
         # plotly_full_html = True
     elif args.plotly_js_mode == 6:
         shutil.copy(plotly_js_path, plots_out_folder)
-        plotly_js = plots_folder + "/plotly-2.20.0.min.js"
+        plotly_js = os.path.join(plots_folder, "plotly-2.20.0.min.js")
         plotly_js_html = '<script src="' + plotly_js + '"></script>' + "\n"
         include_plotlyjs = False
     elif args.plotly_js_mode == 7:
@@ -18415,21 +22421,21 @@ def nemo_generate_html_report(args,
     Setup sorttable.js to make tables in HTML sortable.
 
     """
-    sorttable_js_path = benchlib_path + "/content/sorttable.js"
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
     assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
     sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     if args.sort_js_mode == 2:
         shutil.copy(sorttable_js_path, plots_out_folder)
-        sorttable_js_path = plots_folder + "/sorttable.js"
+        sorttable_js_path = os.path.join(plots_folder, "sorttable.js")
         sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     elif args.sort_js_mode == 3:
         js_code = read_file_content_into_str_var(sorttable_js_path)
         sorttable_js_html = "<script>\n" + js_code + "\n</script>\n"
 
     # Logo path.
-    logo_path_html = plots_folder + "/logo.png"
+    logo_path_html = os.path.join(plots_folder, "logo.png")
     if not os.path.exists(logo_path_html):
-        logo_path = benchlib_path + "/content/logo.png"
+        logo_path = os.path.join(benchlib_path, "content", "logo.png")
         assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
         shutil.copy(logo_path, plots_out_folder)
 
@@ -18441,6 +22447,9 @@ def nemo_generate_html_report(args,
 %s
 
 <style>
+    body {
+        font-family: sans-serif;
+    }
     th, td {
         border: 1px solid black;
         padding: 8px;
@@ -18457,8 +22466,9 @@ def nemo_generate_html_report(args,
         align-items: center;
     }
     .title-container img {
-        margin-right: 10px; /* Adjust the spacing as needed */
+        margin-right: 10px;
     }
+<!-- toc-style -->
 </style>
 
 </head>
@@ -18469,6 +22479,7 @@ def nemo_generate_html_report(args,
 </div>
 
 <body>
+<!-- toc-panel -->
 """ %(plotly_js_html, logo_path_html)
 
     # HTML tail section.
@@ -18495,6 +22506,12 @@ by RBPBench (%s, rbpbench %s):
         mdtext += "- [Genomic region annotations](#reg-annot)\n"
     if pos_seqs_dic and neg_seqs_dic:
         mdtext += "- [k-mer distributions](#kmer-plotly)\n"
+
+    # Floating table of contents (based on above table of contents entries).
+    toc_style_html = ""
+    toc_panel_html = ""
+    if float_toc:
+        toc_style_html, toc_panel_html = get_floating_toc_html(mdtext)
 
     add_head_info = ""
     if args.bed_sc_thr is not None:
@@ -18638,11 +22655,11 @@ Wilcoxon rank-sum (WRS) test is applied.
         if motif_id in seq_motif_blocks_dic:
 
             motif_plot = "%s.%s.png" %(rbp_id, motif_id)
-            motif_plot_out = plots_out_folder + "/" + motif_plot
-            plot_path = plots_folder + "/" + motif_plot
+            motif_plot_out = os.path.join(plots_out_folder, motif_plot)
+            plot_path = os.path.join(plots_folder, motif_plot)
 
             # Check if motif in motif plots folder.
-            motif_path = benchlib_path + "/content/motif_plots/%s" %(motif_plot)
+            motif_path = os.path.join(benchlib_path, "content", "motif_plots", motif_plot)
             if os.path.exists(motif_path):
                 shutil.copy(motif_path, motif_plot_out)
                 if args.plot_pdf:
@@ -18680,8 +22697,8 @@ Wilcoxon rank-sum (WRS) test is applied.
         plt.subplots_adjust(left=0.05, right=0.95, top=0.9, bottom=0.25)
 
         dist_plot = "%s.%s.motif_hit_dist_center.png" %(rbp_id, motif_id)
-        dist_plot_out = plots_out_folder + "/" + dist_plot
-        plot_path = plots_folder + "/" + dist_plot
+        dist_plot_out = os.path.join(plots_out_folder, dist_plot)
+        plot_path = os.path.join(plots_folder, dist_plot)
 
         plt.savefig(dist_plot_out)
 
@@ -18716,7 +22733,7 @@ Wilcoxon rank-sum (WRS) test is applied.
     mdtext += '</tbody>' + "\n"
     mdtext += '</table>' + "\n"
 
-    mdtext += "\n&nbsp;\n&nbsp;\n"
+    # mdtext += "\n&nbsp;\n&nbsp;\n"
     mdtext += "\nColumn IDs have the following meanings: "
     mdtext += "**RBP ID** &rarr; RBP ID belonging to motif ID, "
     mdtext += "**Motif ID** &rarr; motif ID, "
@@ -18752,7 +22769,7 @@ Wilcoxon rank-sum (WRS) test is applied.
     if pval_cont_lll:
 
         cooc_plot_plotly =  "co-occurrence_plot.plotly.html"
-        cooc_plot_plotly_out = plots_out_folder + "/" + cooc_plot_plotly
+        cooc_plot_plotly_out = os.path.join(plots_out_folder, cooc_plot_plotly)
 
         create_cooc_plot_plotly(df_pval, pval_cont_lll, cooc_plot_plotly_out,
                                 max_motif_dist=args.max_motif_dist,
@@ -18763,7 +22780,7 @@ Wilcoxon rank-sum (WRS) test is applied.
                                 include_plotlyjs=include_plotlyjs,
                                 full_html=plotly_full_html)
 
-        plot_path = plots_folder + "/" + cooc_plot_plotly
+        plot_path = os.path.join(plots_folder, cooc_plot_plotly)
 
         if args.plotly_js_mode in [5, 6, 7]:
             # Read in plotly code.
@@ -18886,14 +22903,14 @@ No co-occurrences calculated as no significant context region motifs were found 
         #     print(motif_id, motif_sim_stats_dic[motif_id][0], motif_sim_ll[idx])
 
         motif_sim_plot_plotly =  "motif_sim_sig_pca_plot.plotly.html"
-        motif_sim_plot_plotly_out = plots_out_folder + "/" + motif_sim_plot_plotly
+        motif_sim_plot_plotly_out = os.path.join(plots_out_folder, motif_sim_plot_plotly)
 
         create_pca_motif_sim_sig_plot_plotly(sig_seq_motif_ids_list, motif_sim_ll,
                                          motif_sim_stats_dic, motif_sim_plot_plotly_out,
                                          include_plotlyjs=include_plotlyjs,
                                          full_html=plotly_full_html)
 
-        plot_path = plots_folder + "/" + motif_sim_plot_plotly
+        plot_path = os.path.join(plots_folder, motif_sim_plot_plotly)
 
         if args.plotly_js_mode in [5, 6, 7]:
             js_code = read_file_content_into_str_var(motif_sim_plot_plotly_out)
@@ -18996,14 +23013,14 @@ No motif similarity vs significance plot generated since there are < 3 significa
 
 
         motif_sim_plot_plotly =  "motif_sim_dir_pca_plot.plotly.html"
-        motif_sim_plot_plotly_out = plots_out_folder + "/" + motif_sim_plot_plotly
+        motif_sim_plot_plotly_out = os.path.join(plots_out_folder, motif_sim_plot_plotly)
 
         create_pca_motif_sim_dir_plot_plotly(sig_seq_motif_ids_list, motif_sim_ll,
                                          motif_sim_stats_dic, motif_sim_plot_plotly_out,
                                          include_plotlyjs=include_plotlyjs,
                                          full_html=plotly_full_html)
 
-        plot_path = plots_folder + "/" + motif_sim_plot_plotly
+        plot_path = os.path.join(plots_folder, motif_sim_plot_plotly)
 
         if args.plotly_js_mode in [5, 6, 7]:
             js_code = read_file_content_into_str_var(motif_sim_plot_plotly_out)
@@ -19072,7 +23089,7 @@ No motif similarity vs direction plot generated since there are < 3 significant 
     if pos_reg2annot_dic:
 
         annot_bar_plot =  "gene_region_annotation_bar_plot.input.png"
-        annot_bar_plot_out = plots_out_folder + "/" + annot_bar_plot
+        annot_bar_plot_out = os.path.join(plots_out_folder, annot_bar_plot)
 
         create_enmo_annotation_bar_plot(pos_reg2annot_dic, 
                                         annot2color_dic=annot2color_dic,
@@ -19080,7 +23097,7 @@ No motif similarity vs direction plot generated since there are < 3 significant 
                                         plot_pdf=args.plot_pdf,
                                         plot_out=annot_bar_plot_out)
 
-        plot_path = plots_folder + "/" + annot_bar_plot
+        plot_path = os.path.join(plots_folder, annot_bar_plot)
 
         mdtext += '<img src="' + plot_path + '" alt="Annotation bar plot input"' + "\n"
         mdtext += 'title="Annotation bar plot input" />' + "\n"
@@ -19094,7 +23111,7 @@ No motif similarity vs direction plot generated since there are < 3 significant 
     if neg_reg2annot_dic:
 
         annot_bar_plot =  "gene_region_annotation_bar_plot.background.png"
-        annot_bar_plot_out = plots_out_folder + "/" + annot_bar_plot
+        annot_bar_plot_out = os.path.join(plots_out_folder, annot_bar_plot)
 
         create_enmo_annotation_bar_plot(neg_reg2annot_dic,
                                         annot2color_dic=annot2color_dic,
@@ -19102,19 +23119,31 @@ No motif similarity vs direction plot generated since there are < 3 significant 
                                         plot_pdf=args.plot_pdf,
                                         plot_out=annot_bar_plot_out)
 
-        plot_path = plots_folder + "/" + annot_bar_plot
+        plot_path = os.path.join(plots_folder, annot_bar_plot)
 
         mdtext += '<img src="' + plot_path + '" alt="Annotation bar plot background"' + "\n"
         mdtext += 'title="Annotation bar plot background" />' + "\n"
         mdtext += """
 **Figure:** Gene region annotations for background sites (# sites = %i).
 
+""" %(c_bg_sites)
+        
+        if args.bg_mode == 1:
+
+            mdtext += """
+**NOTE** that the shown annotation profiles for input sites and background sites can differ even when matched annotation background sites were sampled (--bg-mode 1).
+This is because matched annotation sampling works differently from the annotation overlap calculation on which the above figures are based. In the first case, 
+if there are overlapping annotations, an annotation is selected based on annotation class hierarchy (CDS > 3'UTR > 5'UTR > other exon labels > intron labels > others).
+In the second case (above figures), an annotation is selected based on the experimental support for the transcript. Thus, the above figures can show minor 
+differences for matched annotations (--bg-mode 1), even though the background sampling makes sure that equal percentages of sites are sampled from each occurring
+annotation so that the profiles of input sites and background sites are the same.
+
+"""
+        mdtext += """
+
 &nbsp;
 
-""" %(c_bg_sites)
-
-
-
+"""
 
     """
     k-mer distributions.
@@ -19174,29 +23203,35 @@ Frequency distributions of k-mers (in percent) for the input and background data
         plotly_3mer_plot = "plotly_scatter_3mer.html"
         plotly_4mer_plot = "plotly_scatter_4mer.html"
         plotly_5mer_plot = "plotly_scatter_5mer.html"
-        plotly_3mer_plot_out = plots_out_folder + "/" + plotly_3mer_plot
-        plotly_4mer_plot_out = plots_out_folder + "/" + plotly_4mer_plot
-        plotly_5mer_plot_out = plots_out_folder + "/" + plotly_5mer_plot
+        plotly_3mer_plot_out = os.path.join(plots_out_folder, plotly_3mer_plot)
+        plotly_4mer_plot_out = os.path.join(plots_out_folder, plotly_4mer_plot)
+        plotly_5mer_plot_out = os.path.join(plots_out_folder, plotly_5mer_plot)
 
         # Create 3-mer plotly scatter plot.
         create_kmer_sc_plotly_scatter_plot(pos_3mer_dic, neg_3mer_dic, 3,
                                            plotly_3mer_plot_out,
+                                           pos_label="3-mer % input",
+                                           neg_label="3-mer % background",
                                            include_plotlyjs=include_plotlyjs,
                                            full_html=plotly_full_html)
         # Create 4-mer plotly scatter plot.
         create_kmer_sc_plotly_scatter_plot(pos_4mer_dic, neg_4mer_dic, 4,
                                            plotly_4mer_plot_out,
+                                           pos_label="4-mer % input",
+                                           neg_label="4-mer % background",
                                            include_plotlyjs=include_plotlyjs,
                                            full_html=plotly_full_html)
         # Create 5-mer plotly scatter plot.
         create_kmer_sc_plotly_scatter_plot(pos_5mer_dic, neg_5mer_dic, 5,
                                            plotly_5mer_plot_out,
+                                           pos_label="5-mer % input",
+                                           neg_label="5-mer % background",
                                            include_plotlyjs=include_plotlyjs,
                                            full_html=plotly_full_html)
         # Plot paths inside html report.
-        plotly_3mer_plot_path = plots_folder + "/" + plotly_3mer_plot
-        plotly_4mer_plot_path = plots_folder + "/" + plotly_4mer_plot
-        plotly_5mer_plot_path = plots_folder + "/" + plotly_5mer_plot
+        plotly_3mer_plot_path = os.path.join(plots_folder, plotly_3mer_plot)
+        plotly_4mer_plot_path = os.path.join(plots_folder, plotly_4mer_plot)
+        plotly_5mer_plot_path = os.path.join(plots_folder, plotly_5mer_plot)
 
         # R2 scores.
         r2_3mer = calc_r2_corr_measure(pos_3mer_dic, neg_3mer_dic,
@@ -19282,6 +23317,9 @@ percentage = 0.09765625. R2 = %.6f.
     # OUTMD = open(md_out,"w")
     # OUTMD.write("%s\n" %(mdtext))
     # OUTMD.close()
+
+    # Add report link style + floating table of contents (if float_toc).
+    html_head = html_head.replace("<!-- toc-style -->", REPORT_LINK_CSS + toc_style_html).replace("<!-- toc-panel -->", toc_panel_html)
 
     html_content = html_head + md2html + html_tail
 
@@ -20406,7 +24444,8 @@ def searchseq_generate_html_report(args,
                                    plotly_embed_style=1,
                                    c_search_rbps=0,
                                    c_search_motifs=0,
-                                   plots_subfolder="html_report_plots"):
+                                   plots_subfolder="html_report_plots",
+                                   float_toc=True):
 
     """
     Create HTML report for searchseq mode, including --profiles results.
@@ -20427,7 +24466,7 @@ def searchseq_generate_html_report(args,
     version_str = "v" + args.version
 
     plots_folder = plots_subfolder
-    plots_out_folder = out_folder + "/" + plots_folder
+    plots_out_folder = os.path.join(out_folder, plots_folder)
     if args.plot_abs_paths:
         plots_folder = plots_out_folder
 
@@ -20436,7 +24475,7 @@ def searchseq_generate_html_report(args,
         shutil.rmtree(plots_out_folder)
     os.makedirs(plots_out_folder)
 
-    html_out = out_folder + "/" + "report.rbpbench_search.html"
+    html_out = os.path.join(out_folder, "report.rbpbench_search.html")
     if html_report_out:
         html_out = html_report_out
 
@@ -20444,12 +24483,12 @@ def searchseq_generate_html_report(args,
     Setup sorttable.js to make tables in HTML sortable.
 
     """
-    sorttable_js_path = benchlib_path + "/content/sorttable.js"
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
     assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
     sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     if args.sort_js_mode == 2:
         shutil.copy(sorttable_js_path, plots_out_folder)
-        sorttable_js_path = plots_folder + "/sorttable.js"
+        sorttable_js_path = os.path.join(plots_folder, "sorttable.js")
         sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     elif args.sort_js_mode == 3:
         js_code = read_file_content_into_str_var(sorttable_js_path)
@@ -20467,13 +24506,13 @@ def searchseq_generate_html_report(args,
     include_plotlyjs = "cdn"
     # plotly_full_html = False
     plotly_js_html = ""
-    plotly_js_path = benchlib_path + "/content/plotly-2.20.0.min.js"
+    plotly_js_path = os.path.join(benchlib_path, "content", "plotly-2.20.0.min.js")
     assert os.path.exists(plotly_js_path), "plotly .js %s not found" %(plotly_js_path)
     if args.plotly_js_mode == 2:
         include_plotlyjs = plotly_js_path
     elif args.plotly_js_mode == 3:
         shutil.copy(plotly_js_path, plots_out_folder)
-        include_plotlyjs = "plotly-2.20.0.min.js" # Or plots_folder + "/plotly-2.20.0.min.js" ?
+        include_plotlyjs = "plotly-2.20.0.min.js" # Or os.path.join(plots_folder, "plotly-2.20.0.min.js") ?
     elif args.plotly_js_mode == 4:
         include_plotlyjs = True
         # plotly_full_html = False # Don't really need full html (head body ..) in plotly html.
@@ -20484,7 +24523,7 @@ def searchseq_generate_html_report(args,
         # plotly_full_html = True
     elif args.plotly_js_mode == 6:
         shutil.copy(plotly_js_path, plots_out_folder)
-        plotly_js = plots_folder + "/plotly-2.20.0.min.js"
+        plotly_js = os.path.join(plots_folder, "plotly-2.20.0.min.js")
         plotly_js_html = '<script src="' + plotly_js + '"></script>' + "\n"
         include_plotlyjs = False
     elif args.plotly_js_mode == 7:
@@ -20494,9 +24533,9 @@ def searchseq_generate_html_report(args,
         # plotly_full_html = True
 
     # Logo path.
-    logo_path_html = plots_folder + "/logo.png"
+    logo_path_html = os.path.join(plots_folder, "logo.png")
     if not os.path.exists(logo_path_html):
-        logo_path = benchlib_path + "/content/logo.png"
+        logo_path = os.path.join(benchlib_path, "content", "logo.png")
         assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
         shutil.copy(logo_path, plots_out_folder)
 
@@ -20508,6 +24547,9 @@ def searchseq_generate_html_report(args,
 %s
 
 <style>
+    body {
+        font-family: sans-serif;
+    }
     th, td {
         border: 1px solid black;
         padding: 8px;
@@ -20525,9 +24567,10 @@ def searchseq_generate_html_report(args,
         align-items: center;
     }
     .title-container img {
-        margin-right: 10px; /* Adjust the spacing as needed */
+        margin-right: 10px;
     }
 
+<!-- toc-style -->
 </style>
 
 </head>
@@ -20539,6 +24582,7 @@ def searchseq_generate_html_report(args,
 
 
 <body>
+<!-- toc-panel -->
 """ %(plotly_js_html, logo_path_html)
 
     # HTML tail section.
@@ -20567,6 +24611,12 @@ by RBPBench (%s, rbpbench %s):
 
     if args.profiles_seq_id:
         mdtext += "- [Sequence k-mer profile similarity statistics](#kmer-sim-stats)\n"
+
+    # Floating table of contents (based on above table of contents entries).
+    toc_style_html = ""
+    toc_panel_html = ""
+    if float_toc:
+        toc_style_html, toc_panel_html = get_floating_toc_html(mdtext)
 
     mdtext += "\n&nbsp;\n"
 
@@ -20658,10 +24708,11 @@ Sequence length statistics in nt.
     if args.profiles_seq_id:
         profiles_seq_id_info = "Selected sequence ID \"%s\" is highlighted in orange (click *Focus highlight* to zoom in on highlighted sequence point, or *Show all* to zoom out on all points)." %(args.profiles_seq_id)
 
-    if c_seqs_with_hits > 3 and c_hit_feat > 1:
+    # 3-dimensional PCA needs >= 3 features (RBPs or motifs) and >= 4 sequences with hits.
+    if c_seqs_with_hits > 3 and c_hit_feat > 2:
 
         hit_prof_plot_plotly =  "motif_hit_profiles.plotly.html"
-        hit_prof_plot_plotly_out = plots_out_folder + "/" + hit_prof_plot_plotly
+        hit_prof_plot_plotly_out = os.path.join(plots_out_folder, hit_prof_plot_plotly)
 
         create_pca_hit_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic, motif_mat,
                                         hit_prof_plot_plotly_out,
@@ -20669,7 +24720,7 @@ Sequence length statistics in nt.
                                         include_plotlyjs=include_plotlyjs,
                                         full_html=plotly_full_html)
 
-        plot_path = plots_folder + "/" + hit_prof_plot_plotly
+        plot_path = os.path.join(plots_folder, hit_prof_plot_plotly)
 
         if args.plotly_js_mode in [5, 6, 7]:
             # Read in plotly code.
@@ -20703,11 +24754,11 @@ Note that only sequences with motif hits are included in the plot (# of sequence
     else:
         mdtext += """
 
-No motif hit profiles plot generated since < 4 input sequences have motif hits or only 1 motif hit feature (RBP or motif level, or only regex) was included in the search.
+No motif hit profiles plot generated since < 4 input sequences have motif hits (# of sequences with hits: %i) or < 3 motif hit features (# of features: %i, RBPs or motifs depending on --profiles-level, or only regex) were included in the search.
 
 &nbsp;
 
-"""
+""" %(c_seqs_with_hits, c_hit_feat)
 
     if args.profiles_seq_id:
 
@@ -20846,7 +24897,7 @@ No top similar/closest sequences to highlighted sequence \"%s\" computed since h
         """ 
 
         kmer_prof_plot_plotly =  "kmer_hit_profiles.plotly.html"
-        kmer_prof_plot_plotly_out = plots_out_folder + "/" + kmer_prof_plot_plotly
+        kmer_prof_plot_plotly_out = os.path.join(plots_out_folder, kmer_prof_plot_plotly)
 
         create_pca_kmer_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic, kmer_mat,
                                          kmer_prof_plot_plotly_out,
@@ -20854,7 +24905,7 @@ No top similar/closest sequences to highlighted sequence \"%s\" computed since h
                                          include_plotlyjs=include_plotlyjs,
                                          full_html=plotly_full_html)
 
-        plot_path = plots_folder + "/" + kmer_prof_plot_plotly
+        plot_path = os.path.join(plots_folder, kmer_prof_plot_plotly)
 
         if args.plotly_js_mode in [5, 6, 7]:
             # Read in plotly code.
@@ -21023,6 +25074,9 @@ No top similar/closest sequences to highlighted sequence \"%s\" computed since h
     # OUTMD.write("%s\n" %(mdtext))
     # OUTMD.close()
 
+    # Add report link style + floating table of contents (if float_toc).
+    html_head = html_head.replace("<!-- toc-style -->", REPORT_LINK_CSS + toc_style_html).replace("<!-- toc-panel -->", toc_panel_html)
+
     html_content = html_head + md2html + html_tail
 
     OUTHTML = open(html_out,"w")
@@ -21047,7 +25101,8 @@ def cosine_similarity(a, b):
     """
     a = np.array(a)
     b = np.array(b)
-    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+    # return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+    return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
 
 
 ################################################################################
@@ -21064,7 +25119,32 @@ def euclidean_distance(a, b):
     """
     a = np.array(a)
     b = np.array(b)
-    return np.linalg.norm(a - b)
+    # return np.linalg.norm(a - b)
+    return float(np.linalg.norm(a - b))
+
+
+################################################################################
+
+def format_number(value, decimals=3):
+    """
+    Format a number with fixed decimal places; return 'NA' for missing values.
+
+    >>> format_number(1.23456)
+    '1.235'
+    >>> format_number(12, 0)
+    '12'
+    >>> format_number(1.2, 2)
+    '1.20'
+    >>> format_number(-0.125)
+    '-0.125'
+    >>> format_number(float('nan'))
+    'NA'
+    >>> format_number(None)
+    'NA'
+    >>> format_number(pd.NA)
+    'NA'
+    """
+    return "NA" if pd.isna(value) else f"{value:.{decimals}f}"
 
 
 ################################################################################
@@ -21095,8 +25175,11 @@ def search_generate_html_report(args,
                                 reg_seq_str="regions",
                                 reg2seq_dic=False,
                                 reg2sc_dic=False,
+                                kmer_enr_df=False,
                                 add_annot_stats_dic=False,
-                                plots_subfolder="html_report_plots"):
+                                reg_annot_fn="region_annotation_runs.tsv",
+                                plots_subfolder="html_report_plots",
+                                float_toc=True):
     """
     Create additional hit statistics for selected RBPs, 
     e.g. correlation / co-occurrence between RBPs.
@@ -21112,7 +25195,7 @@ def search_generate_html_report(args,
     version_str = "v" + args.version
 
     plots_folder = plots_subfolder
-    plots_out_folder = out_folder + "/" + plots_folder
+    plots_out_folder = os.path.join(out_folder, plots_folder)
     if args.plot_abs_paths:
         plots_folder = plots_out_folder
 
@@ -21121,8 +25204,8 @@ def search_generate_html_report(args,
         shutil.rmtree(plots_out_folder)
     os.makedirs(plots_out_folder)
 
-    html_out = out_folder + "/" + "report.rbpbench_search.html"
-    md_out = out_folder + "/" + "report.rbpbench_search.md"
+    html_out = os.path.join(out_folder, "report.rbpbench_search.html")
+    md_out = os.path.join(out_folder, "report.rbpbench_search.md")
     if html_report_out:
         html_out = html_report_out
 
@@ -21144,7 +25227,8 @@ def search_generate_html_report(args,
 
     regex_motif_info = ""
     if args.regex:
-        regex_motif_info = "Used regex motif: '%s'." %(name2ids_dic[args.regex_id][0])
+        # regex_motif_info = "Used regex motif: '%s'." %(name2ids_dic[args.regex_id][0])
+        regex_motif_info = f'Used regex motif: <td class="kmer">{name2ids_dic[args.regex_id][0]}</td>.'
 
     # Number of input regions.
     c_in_regions = 0
@@ -21153,16 +25237,20 @@ def search_generate_html_report(args,
         c_in_regions += search_rbps_dic[rbp_id].c_no_hit_reg      
         break
 
+    # Disable adding k-mer enrichment track plots style and script to HTML head / tail.
+    kmer_enr_style_html = ""
+    kmer_enr_script_html = ""
+
     """
     Setup sorttable.js to make tables in HTML sortable.
 
     """
-    sorttable_js_path = benchlib_path + "/content/sorttable.js"
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
     assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
     sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     if args.sort_js_mode == 2:
         shutil.copy(sorttable_js_path, plots_out_folder)
-        sorttable_js_path = plots_folder + "/sorttable.js"
+        sorttable_js_path = os.path.join(plots_folder, "sorttable.js")
         sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     elif args.sort_js_mode == 3:
         js_code = read_file_content_into_str_var(sorttable_js_path)
@@ -21180,13 +25268,13 @@ def search_generate_html_report(args,
     include_plotlyjs = "cdn"
     # plotly_full_html = False
     plotly_js_html = ""
-    plotly_js_path = benchlib_path + "/content/plotly-2.20.0.min.js"
+    plotly_js_path = os.path.join(benchlib_path, "content", "plotly-2.20.0.min.js")
     assert os.path.exists(plotly_js_path), "plotly .js %s not found" %(plotly_js_path)
     if args.plotly_js_mode == 2:
         include_plotlyjs = plotly_js_path
     elif args.plotly_js_mode == 3:
         shutil.copy(plotly_js_path, plots_out_folder)
-        include_plotlyjs = "plotly-2.20.0.min.js" # Or plots_folder + "/plotly-2.20.0.min.js" ?
+        include_plotlyjs = "plotly-2.20.0.min.js" # Or os.path.join(plots_folder, "plotly-2.20.0.min.js") ?
     elif args.plotly_js_mode == 4:
         include_plotlyjs = True
         # plotly_full_html = False # Don't really need full html (head body ..) in plotly html.
@@ -21197,7 +25285,7 @@ def search_generate_html_report(args,
         # plotly_full_html = True
     elif args.plotly_js_mode == 6:
         shutil.copy(plotly_js_path, plots_out_folder)
-        plotly_js = plots_folder + "/plotly-2.20.0.min.js"
+        plotly_js = os.path.join(plots_folder, "plotly-2.20.0.min.js")
         plotly_js_html = '<script src="' + plotly_js + '"></script>' + "\n"
         include_plotlyjs = False
     elif args.plotly_js_mode == 7:
@@ -21207,60 +25295,12 @@ def search_generate_html_report(args,
         # plotly_full_html = True
 
     # Logo path.
-    logo_path_html = plots_folder + "/logo.png"
+    logo_path_html = os.path.join(plots_folder, "logo.png")
     if not os.path.exists(logo_path_html):
-        logo_path = benchlib_path + "/content/logo.png"
+        logo_path = os.path.join(benchlib_path, "content", "logo.png")
         assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
         shutil.copy(logo_path, plots_out_folder)
 
-    # HTML head section.
-    html_head = """<!DOCTYPE html>
-<html>
-<head>
-<title>RBPBench - Search Report</title>
-%s
-
-<style>
-    th, td {
-        border: 1px solid black;
-        padding: 8px;
-        text-align: center;
-    }
-    th {
-        background-color: #f2f2f2;
-    }
-    .page {
-        page-break-after: always;
-    }
-
-    .title-container {
-        display: flex;
-        align-items: center;
-    }
-    .title-container img {
-        margin-right: 10px; /* Adjust the spacing as needed */
-    }
-
-</style>
-
-</head>
-
-<div class="title-container">
-    <img src="%s" alt="Logo" width="175">
-    <h1>Search Report</h1>
-</div>
-
-
-<body>
-""" %(plotly_js_html, logo_path_html)
-
-    # HTML tail section.
-    html_tail = """
-%s
-</body>
-
-</html>
-""" %(sorttable_js_html)
 
     motif_enrich_info = "- [RBP region score motif enrichment statistics](#rbp-enrich-stats)"
     if disable_motif_enrich_table:
@@ -21278,23 +25318,11 @@ by RBPBench (%s, rbpbench %s):
     mdtext += "\n"
 
     # Additional plot if GTF annotations given.
-    if seq_len_df is not None:
-        mdtext += "- [Input sequence length distribution](#seq-len-plot)\n"
-    if not disable_top_kmers_plot:
-        mdtext += "- [Input sequences top k-mers plot](#seqs-top-kmer-plot)\n"
-    if not args.disable_kmer_tb_plot:
-        mdtext += "- [Top vs bottom scoring regions k-mer distribution](#kmer-dist)\n"
-    if reg2seq_dic and not args.disable_kmer_var_plot:
-        mdtext += "- [Input sequences k-mer variation plot](#seq-var-plot)\n"
-    if not args.disable_kmer_pca_plot:
-        mdtext += "- [Input sequences by k-mer content plot](#input-seqs-kmer)\n"
-
-    # Additional plot if GTF annotations given.
     if reg2annot_dic:
         mdtext += "- [Region annotations per RBP](#annot-rbp-plot)\n"
 
     # Upset plot.
-    if args.enable_upset_plot:
+    if not args.disable_upset_plot:
         mdtext += "- [RBP combinations upset plot](#rbp-comb-upset-plot)\n"
 
     # Additional region annotations statistics.
@@ -21310,7 +25338,6 @@ by RBPBench (%s, rbpbench %s):
     if reg2annot_dic:
         mdtext += "- [Intronic regions intron border distances](#intron-border-dist)\n"
 
-
     # If --set-rbp-id given.
     if args.set_rbp_id is not None:
         # if reg2annot_dic is None:
@@ -21321,8 +25348,30 @@ by RBPBench (%s, rbpbench %s):
             mdtext += "    - [Motif %s distance statistics](#single-motif-%i-dist-stats)\n" %(motif_id, idx)
             # mdtext += "    - [Single motif %s distance plot](#single-motif-%i-dist-plot)\n" %(motif_id, idx)
 
+    # Additional plot if GTF annotations given.
+    if seq_len_df is not None:
+        mdtext += "- [Input sequence length distribution](#seq-len-plot)\n"
+    if not disable_top_kmers_plot:
+        mdtext += "- [Input sequences top k-mers plot](#seqs-top-kmer-plot)\n"
+    if not args.disable_kmer_tb_plot:
+        mdtext += "- [Top vs bottom scoring regions k-mer distribution](#kmer-dist)\n"
+    if reg2seq_dic and not args.disable_kmer_var_plot:
+        mdtext += "- [Input sequences k-mer variation plot](#seq-var-plot)\n"
+    if not args.disable_kmer_pca_plot:
+        mdtext += "- [Input sequences by k-mer content plot](#input-seqs-kmer)\n"
+    # If GTF is given, k-mer frequency fold change stats.
+    if isinstance(kmer_enr_df, pd.DataFrame) and not kmer_enr_df.empty:
+        mdtext += "- [K-mer enrichment statistics](#kmer-enr-stats)\n"
+        mdtext += "- [K-mer enrichment plots](#kmer-enr-plots)\n"
+
     if args.run_goa:
         mdtext += "- [GO enrichment analysis results](#goa-results)\n"
+
+    # Floating table of contents (based on above table of contents entries).
+    toc_style_html = ""
+    toc_panel_html = ""
+    if float_toc:
+        toc_style_html, toc_panel_html = get_floating_toc_html(mdtext)
 
     add_head_info = ""
     if args.bed_sc_thr is not None:
@@ -21332,7 +25381,7 @@ by RBPBench (%s, rbpbench %s):
         else:
             add_head_info += "."
 
-    mdtext += "\nFIMO p-value threshold (--fimo-pval) = %s.%s # of considered input %s = %i. Region extension (upstream, downstream) = (%i, %i).\n" %(str(args.fimo_pval), add_head_info, reg_seq_str, c_in_regions, args.ext_up, args.ext_down)
+    mdtext += "\nFIMO p-value threshold (--fimo-pval) = %s.%s # of considered input %s = %i. Total input (deduplicated) region length = %i (%i). Region extension (upstream, downstream) = (%i, %i).\n" %(str(args.fimo_pval), add_head_info, reg_seq_str, c_in_regions, args.reg_len_sum, args.eff_reg_size, args.ext_up, args.ext_down)
     mdtext += "\n&nbsp;\n"
 
 
@@ -21427,7 +25476,7 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += '</tbody>' + "\n"
         mdtext += '</table>' + "\n"
 
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
         mdtext += "\nColumn IDs have the following meanings: "
         mdtext += "**RBP ID** &rarr; RBP ID from database or user-defined (typically RBP name), "
         mdtext += '**# hit regions** &rarr; number of input genomic regions with motif hits (after filtering and optional extension), '
@@ -21446,7 +25495,7 @@ By default, BED genomic regions input file column 5 is used as the score column 
     """
 
     cooc_plot_plotly =  "co-occurrence_plot.plotly.html"
-    cooc_plot_plotly_out = plots_out_folder + "/" + cooc_plot_plotly
+    cooc_plot_plotly_out = os.path.join(plots_out_folder, cooc_plot_plotly)
 
     create_cooc_plot_plotly(df_pval, pval_cont_lll, cooc_plot_plotly_out,
                             max_motif_dist=args.max_motif_dist,
@@ -21454,7 +25503,7 @@ By default, BED genomic regions input file column 5 is used as the score column 
                             include_plotlyjs=include_plotlyjs,
                             full_html=plotly_full_html)
 
-    plot_path = plots_folder + "/" + cooc_plot_plotly
+    plot_path = os.path.join(plots_folder, cooc_plot_plotly)
 
     mdtext += """
 ## RBP motif co-occurrences heat map ### {#cooc-heat-map}
@@ -21533,304 +25582,6 @@ for easier distinction between significant and non-significant co-occurrences.
 """ %(p_val_info, fisher_mode_info, str(args.cooc_pval_thr), site_type, args.max_motif_dist, site_type_uc, regex_motif_info)
 
 
-    """
-    Input sequence lengths distribution violin plot.
-    
-    """
-
-
-    # Additional plot if GTF annotations given.
-    if seq_len_df is not None:
-
-        mdtext += """
-## Input sequence length distribution ### {#seq-len-plot}
-
-"""
-
-        seq_len_plot_plotly =  "seq_len_violin_plot.plotly.html"
-        seq_len_plot_plotly_out = plots_out_folder + "/" + seq_len_plot_plotly
-
-        create_len_distr_violin_plot_plotly(seq_len_df, seq_len_plot_plotly_out,
-                                include_plotlyjs=include_plotlyjs,
-                                full_html=plotly_full_html)
-
-        plot_path = plots_folder + "/" + seq_len_plot_plotly
-
-        if args.plotly_js_mode in [5, 6, 7]:
-            # Read in plotly code.
-            # mdtext += '<div style="width: 1200px; height: 1200px; align-items: center;">' + "\n"
-            js_code = read_file_content_into_str_var(seq_len_plot_plotly_out)
-            js_code = js_code.replace("height:100%; width:100%;", "height:1000px; width:1000px;")
-            mdtext += js_code + "\n"
-            # mdtext += '</div>'
-        else:
-            if plotly_embed_style == 1:
-                # mdtext += '<div class="container-fluid" style="margin-top:40px">' + "\n"
-                mdtext += "<div>\n"
-                mdtext += '<iframe src="' + plot_path + '" width="1000" height="1000"></iframe>' + "\n"
-                mdtext += '</div>'
-            elif plotly_embed_style == 2:
-                mdtext += '<object data="' + plot_path + '" width="1000" height="1000"> </object>' + "\n"
-
-        mdtext += """
-
-**Figure:** Input sequence lengths (after filtering and optional extension) violin plot.
-Hover box over data points shows sequence ID, sequence (50 nt per line), sequence length, and motif hits. 
-Motif hit format: motif ID, motif start - motif end.
-Violin plot shows density distribution of sequence lengths, including min, max, median, 
-and length quartiles (q1: 25th percentile, q3: 75th percentile).
-
-&nbsp;
-
-"""
-
-    if not disable_top_kmers_plot:
-
-        assert reg2seq_dic, "No region sequences supplied to report function"
-
-        mdtext += """
-## Input sequences top k-mers plot ### {#seqs-top-kmer-plot}
-
-"""
-
-        seqs_kmer_dic = seqs_dic_count_kmer_freqs(reg2seq_dic, args.kmer_plot_k, 
-                                                  rna=False,
-                                                  return_ratios=True,
-                                                  perc=True,
-                                                  report_key_error=False,
-                                                  skip_non_dic_keys=True,
-                                                  convert_to_uc=True)
-
-        n_top_kmers = 20
-
-        top_kmers_list = []
-        top_kmer_perc_list = []
-
-        for kmer, perc in sorted(seqs_kmer_dic.items(), key=lambda x: x[1], reverse=True)[:n_top_kmers]:
-            top_kmers_list.append(kmer)
-            top_kmer_perc_list.append(perc)
-
-        # Average percentage in seqs_kmer_dic.
-        avg_perc = sum(seqs_kmer_dic.values()) / len(seqs_kmer_dic)
-
-        fig, ax = plt.subplots(figsize=(11, 3.5))
-
-        ax.bar(top_kmers_list, top_kmer_perc_list, color='#e5ecf6', zorder=2)  # #e5ecf6 lightgray
-
-        ax.set_ylabel(str(args.kmer_plot_k) + "-mer %")
-
-        # Expected k-mer percentage.
-        exp_kmer_perc = calc_exp_kmer_perc(args.kmer_plot_k)
-
-        # Add horizontal line for expected uniform percentage.
-        ax.axhline(y=exp_kmer_perc, color='red', linestyle='--', linewidth=1, label=f'Expected uniform % ({exp_kmer_perc:.2f}%)')
-
-        # ax.set_yticks(range(0, 101, 10))
-
-        ax.spines['top'].set_visible(False)
-        ax.spines['right'].set_visible(False)
-        ax.spines['bottom'].set_visible(False)
-
-        ax.grid(axis='y', color='#e5ecf6', linestyle='-', alpha=0.7, linewidth=0.7, zorder=1)
-
-        plt.xticks(rotation=-45, ha='center')
-
-        plt.subplots_adjust(left=0.06, right=0.99, top=0.95, bottom=0.20)
-        # plt.subplots_adjust(left=0.05, right=0.95, top=0.9, bottom=0.25)
-
-        top_kmers_plot = "seqs_top_kmers.bar_plot.png"
-        top_kmers_plot_out = plots_out_folder + "/" + top_kmers_plot
-        plot_path = plots_folder + "/" + top_kmers_plot
-
-        plt.savefig(top_kmers_plot_out, dpi=140)
-
-        if args.plot_pdf and top_kmers_plot_out.endswith('.png'):
-            pdf_out = top_kmers_plot_out[:-4] + '.pdf'
-            plt.savefig(pdf_out, dpi=140)
-
-        plt.close()
-        mdtext += '<image src = "' + plot_path + '" width="1100px"></image>'  + "\n"
-
-        mdtext += """
-**Figure:** Top %i %i-mers encountered in input sequences. 
-In case of a uniform distribution with all %i-mers present, each %i-mer would have a percentage of %s%% (marked by red line).
-Change k via --kmer-plot-k.
-
-&nbsp;
-
-""" %(n_top_kmers, args.kmer_plot_k, args.kmer_plot_k, args.kmer_plot_k, exp_kmer_perc)
-
-
-    """
-    Top vs bottom scoring regions k-mer distribution.
-
-    reg2sc_dic:
-        region ID -> score dictionary.
-
-    """
-    if not args.disable_kmer_tb_plot:
-
-        assert reg2sc_dic, "No region scores supplied (reg2sc_dic missing) for plotting top vs bottom scoring regions k-mer plot"
-
-        top_seqs_dic = {}
-        bottom_seqs_dic = {}
-
-        rev_sort = True  # True if scores (i.e. the higher the better site quality).
-        if args.bed_sc_thr_rev_filter:  # If scores are e.g. p-values, reverse filtering.
-            rev_sort = False
-
-        top_ids, bottom_ids = split_regions_by_sc(reg2sc_dic, 
-                                                  top_n=args.kmer_tb_plot_top_n, 
-                                                  bottom_n=args.kmer_tb_plot_bottom_n,
-                                                  rev_sort=rev_sort)
-
-        c_top_sites = len(top_ids)
-        c_bottom_sites = len(bottom_ids)
-
-        for reg_id in top_ids:
-            top_seqs_dic[reg_id] = reg2seq_dic[reg_id]
-        for reg_id in bottom_ids:
-            bottom_seqs_dic[reg_id] = reg2seq_dic[reg_id]
-
-        top_kmer_dic = seqs_dic_count_kmer_freqs(top_seqs_dic, args.kmer_plot_k, 
-                                                 rna=False,
-                                                 return_ratios=True,
-                                                 perc=True,
-                                                 report_key_error=False,
-                                                 skip_non_dic_keys=True,
-                                                 convert_to_uc=True)
-        bottom_kmer_dic = seqs_dic_count_kmer_freqs(bottom_seqs_dic, args.kmer_plot_k, 
-                                                    rna=False,
-                                                    return_ratios=True,
-                                                    perc=True,
-                                                    report_key_error=False,
-                                                    skip_non_dic_keys=True,
-                                                    convert_to_uc=True)
-
-
-        mdtext += """
-## Top vs bottom scoring regions k-mer distribution ### {#kmer-dist}
-
-"""
-
-        plotly_kmer_plot = "plotly_scatter_kmer.html"
-        plotly_kmer_plot_out = plots_out_folder + "/" + plotly_kmer_plot
-
-        # Create k-mer plotly scatter plot.
-        create_kmer_sc_plotly_scatter_plot(top_kmer_dic, bottom_kmer_dic, args.kmer_plot_k,
-                                           plotly_kmer_plot_out,
-                                           pos_label=f"{args.kmer_plot_k}-mer % top scoring sites",
-                                           neg_label=f"{args.kmer_plot_k}-mer % bottom scoring sites",
-                                           kmer_label=f"{args.kmer_plot_k}-mer",
-                                           include_plotlyjs=include_plotlyjs,
-                                           full_html=plotly_full_html)
-
-        # Plot paths inside html report.
-        plotly_kmer_plot_path = plots_folder + "/" + plotly_kmer_plot
-
-        # R2 score.
-        r2_kmer = calc_r2_corr_measure(top_kmer_dic, bottom_kmer_dic,
-                                       is_dic=True)
-
-        # Expected k-mer percentage.
-        exp_kmer_perc = calc_exp_kmer_perc(args.kmer_plot_k)
-
-        if args.plotly_js_mode in [5, 6, 7]:
-            js_code = read_file_content_into_str_var(plotly_kmer_plot_out)
-            js_code = js_code.replace("height:100%; width:100%;", "height:800px; width:800px;")
-            mdtext += js_code + "\n"
-        else:
-            mdtext += "<div>\n"
-            mdtext += '<iframe src="' + plotly_kmer_plot_path + '" width="800" height="800"></iframe>' + "\n"
-            mdtext += '</div>'
-
-        mdtext += """
-
-**Figure:** Sequence %i-mer percentages in the top %i scoring and bottom %i scoring input sites. In case of
-a uniform distribution with all %i-mers present, each %i-mer would have a percentage of %s%%. R2 = %.6f.
-By default, BED genomic regions input file column 5 is used as the score column (change with --bed-score-col).
-**NOTE** that this plot is only meaningful if the provided scores are related to binding site quality / binding affinity.
-In this case, the plot can hint at RBP binding preferences (corresponding to enriched k-mers in the top input sites). 
-Plot can be further modified by specifying top and bottom n scoring regions (--kmer-tb-plot-top-n, --kmer-tb-plot-bottom-n, 
-by default top and bottom are split in half), or change k (--kmer-plot-k).
-
-&nbsp;
-
-""" %(args.kmer_plot_k, c_top_sites, c_bottom_sites, args.kmer_plot_k, args.kmer_plot_k, str(exp_kmer_perc), r2_kmer)
-
-
-    """
-    Input sequences k-mer variation plot.
-
-    """
-
-    if reg2seq_dic and not args.disable_kmer_var_plot:
-
-        mdtext += """
-## Input sequences k-mer variation plot ### {#seq-var-plot}
-
-
-"""
-        remove_zero_val = True
-
-        kmer2stats_dic = {}
-        single_cv_dic, avg_cv = calculate_k_nucleotide_cv(reg2seq_dic,
-                                                          k=args.kmer_plot_k,
-                                                          nucleotides=['A', 'C', 'G', 'T'],
-                                                          kmer2stats_dic=kmer2stats_dic,
-                                                          reg2sc_dic=reg2sc_dic,
-                                                          only_observed=True)
-
-        seq_var_plot_plotly =  "seq_kmer_var_plot.plotly.html"
-        seq_var_plot_plotly_out = plots_out_folder + "/" + seq_var_plot_plotly
-
-        create_seq_var_violin_plot_plotly(kmer2stats_dic, single_cv_dic, avg_cv, 
-                                          seq_var_plot_plotly_out,
-                                          kmer_size=args.kmer_plot_k,
-                                          remove_zero_val=remove_zero_val,
-                                          color_mode=args.kmer_var_color_mode,
-                                          include_plotlyjs=include_plotlyjs,
-                                          full_html=plotly_full_html)
-
-        plot_path = plots_folder + "/" + seq_var_plot_plotly
-
-        if args.plotly_js_mode in [5, 6, 7]:
-            js_code = read_file_content_into_str_var(seq_var_plot_plotly_out)
-            js_code = js_code.replace("height:100%; width:100%;", "height:1000px; width:1000px;")
-            mdtext += js_code + "\n"
-        else:
-            if plotly_embed_style == 1:
-                mdtext += "<div>\n"
-                mdtext += '<iframe src="' + plot_path + '" width="1000" height="1000"></iframe>' + "\n"
-                mdtext += '</div>'
-            elif plotly_embed_style == 2:
-                mdtext += '<object data="' + plot_path + '" width="1000" height="1000"> </object>' + "\n"
-
-        mdtext += """
-
-**Figure:** k-mer variations in input sequences. Set k-mer size = %i (change via --kmer-plot-k).
-x-axis: k-mer variation, describing the variation of the k-mer over all input sequences (see coefficient of variation (CV) in hover box description).
-y-axis: site %%, i.e., percentage of input sequences where k-mer is present.
-By default, the correlation (Spearman correlation coefficient) between k-mer ratios and input region scores is used for coloring 
-(alternatively use --kmer-var-color-mode to change to k-mer %%).
-Hover box:
-**k-mer** &rarr; observed k-mer.
-**Variation** &rarr; coefficient of variation (CV) of the k-mer ratios over all input site sequences. 
-CV is defined as the standard deviation of ratios divided by the mean ratio. 
-Thus, the lower the CV of a k-mer, the more even its ratios over the input site sequences.
-A CV of 0.0 for a given k-mer would mean that all sequences have exactly the same ratio of the k-mer.
-In general, we can assume that k-mers with high CVs are less important for the RBP binding, since
-they do not occur evenly over the dataset. In contrast, k-mers with low CVs are more 
-evenly distributed over the dataset sequences, and thus should be more important for RBP binding 
-(assuming a sufficient dataset quality + an affinity of the RBP towards specific k-mer sequences). 
-**k-mer #** &rarr; number of times k-mer appears in all input sequences.
-**k-mer %%** &rarr; percentage of k-mer over all k-mers in the input sequences.
-**Site %%** &rarr; percentage of input sequences where k-mer is present.
-**Correlation** &rarr; correlation coefficient (Spearman) between k-mer ratios and input region scores.
-
-&nbsp;
-
-""" %(args.kmer_plot_k)
 
 
     # Region ID to motifs string for plotting.
@@ -21845,120 +25596,7 @@ evenly distributed over the dataset sequences, and thus should be more important
 
         reg2motifs_dic = seq_len_df.set_index('Sequence ID')['Motif hits'].to_dict()
 
-    if not args.disable_kmer_pca_plot:
 
-        mdtext += """
-## Input sequences by k-mer content plot ### {#input-seqs-kmer}
-
-"""
-        seqs_kmer_k = args.kmer_pca_plot_k
-        add_seq_comp = True
-        if args.kmer_pca_plot_no_comp:
-            add_seq_comp = False
-        min_max_norm_seq_comp = False
-
-        # Get kmer -> count dictionary.
-        # kmer2c_dic = get_kmer_dic(seqs_kmer_k, rna=False)
-
-        reg2ntps_dic = {}
-        # Average mono-nucleotide percentages over whole dataset. 
-        ntps_dic = {"A" : 0.0,
-                    "C" : 0.0,
-                    "G" : 0.0,
-                    "T" : 0.0}
-
-        reg2kmer_rat_dic = seqs_dic_get_kmer_ratios(reg2seq_dic, seqs_kmer_k,
-                                                    rna=False,
-                                                    report_key_error=False,
-                                                    skip_non_dic_keys=True,
-                                                    add_seq_comp=add_seq_comp,
-                                                    add_gc_skew=False,
-                                                    add_at_skew=False,
-                                                    add_at_content=False,
-                                                    add_1nt_ratios=False,
-                                                    seq_comp_k=args.kmer_pca_plot_comp_k,
-                                                    ntps_dic=ntps_dic,
-                                                    reg2ntps_dic=reg2ntps_dic,
-                                                    convert_to_uc=True)
-
-        # Normalize sequence complexity value (min max normalization).
-        if min_max_norm_seq_comp:
-            last_values = []
-            for reg_id in sorted(reg2kmer_rat_dic):
-                last_values.append(reg2kmer_rat_dic[reg_id][-1])
-            scaled_last_values = min_max_scale(last_values)
-            i = 0
-            for reg_id in sorted(reg2kmer_rat_dic):
-                reg2kmer_rat_dic[reg_id][-1] = scaled_last_values[i]
-                i += 1
-        
-        # Ratios ready?
-        if reg2kmer_rat_dic and len(reg2seq_dic) > 1:  # PCA plot only if > 1 sequence.
-
-            seqs_kmer_plot_plotly =  "seqs_kmer_plot.plotly.html"
-            seqs_kmer_plot_plotly_out = plots_out_folder + "/" + seqs_kmer_plot_plotly
-
-            create_seqs_kmer_plot_plotly(reg2seq_dic, reg2kmer_rat_dic, seqs_kmer_plot_plotly_out,
-                                         k=seqs_kmer_k,
-                                         annot2color_dic=annot2color_dic,
-                                         reg2annot_dic=reg2annot_dic,
-                                         reg2motifs_dic=reg2motifs_dic,
-                                         reg2ntps_dic=reg2ntps_dic,
-                                         include_plotlyjs=include_plotlyjs,
-                                         full_html=plotly_full_html)
-
-            plot_path = plots_folder + "/" + seqs_kmer_plot_plotly
-
-            plot_width = 1000
-            if reg2annot_dic:
-                plot_width = 1200
-
-            if args.plotly_js_mode in [5, 6, 7]:
-                # Read in plotly code.
-                # mdtext += '<div style="width: 1200px; height: 1200px; align-items: center;">' + "\n"
-                js_code = read_file_content_into_str_var(seq_len_plot_plotly_out)
-                js_code = js_code.replace("height:100%; width:100%;", "height:1000px; width:%ipx;" %(plot_width))
-                mdtext += js_code + "\n"
-                # mdtext += '</div>'
-            else:
-                if plotly_embed_style == 1:
-                    # mdtext += '<div class="container-fluid" style="margin-top:40px">' + "\n"
-                    mdtext += "<div>\n"
-                    # mdtext += '<iframe src="' + plot_path + '" width="1000" height="1000"></iframe>' + "\n"
-                    mdtext += '<iframe src="' + plot_path + '" width="%i" height="1000"></iframe>' %(plot_width) + "\n"
-                    mdtext += '</div>'
-                elif plotly_embed_style == 2:
-                    # mdtext += '<object data="' + plot_path + '" width="1000" height="1000"> </object>' + "\n"
-                    mdtext += '<iframe src="' + plot_path + '" width="%i" height="1000"></iframe>' %(plot_width) + "\n"
-
-            add_info = ""
-            if add_seq_comp:
-                add_info = "Apart from the k-mer features, sequence complexity (i.e., Shannon entropy) is used as an additional feature for each sequence."
-
-            add_avg_mono_nt_perc = ""
-            if ntps_dic:
-                add_avg_mono_nt_perc = "Average mono-nucleotide percentages over all input sequences: A = %.2f%%, C = %.2f%%, G = %.2f%%, T = %.2f%%." %(ntps_dic["A"], ntps_dic["C"], ntps_dic["G"], ntps_dic["T"])
-
-            mdtext += """
-
-**Figure:** Input sequences by k-mer content plot (k = %i, change via --kmer-pca-plot-k). 
-Input sequences are represented by their k-mer content and visualized as 2D PCA plot.
-The closer two sequences are, the more similar their k-mer content.
-%s
-%s
-
-&nbsp;
-
-""" %(args.kmer_pca_plot_k, add_info, add_avg_mono_nt_perc)
-
-        else:
-            mdtext += """
-
-No sequence k-mers content plot generated since no k-mer contents extracted from input sequences (not enough sequences or sequences shorter than set --kmer-pca-plot-k?).
-
-&nbsp;
-
-"""
 
 
     """
@@ -21973,7 +25611,7 @@ No sequence k-mers content plot generated since no k-mer contents extracted from
     if reg2annot_dic:
 
         annot_stacked_bars_plot =  "annotation_stacked_bars_plot.png"
-        annot_stacked_bars_plot_out = plots_out_folder + "/" + annot_stacked_bars_plot
+        annot_stacked_bars_plot_out = os.path.join(plots_out_folder, annot_stacked_bars_plot)
 
         mdtext += """
 ## Region annotations per RBP ### {#annot-rbp-plot}
@@ -21995,7 +25633,7 @@ No plot generated since no motif hits found in input regions.
                                                        plot_pdf=args.plot_pdf,
                                                        add_all_reg_bar=add_all_reg_bar)
 
-            plot_path = plots_folder + "/" + annot_stacked_bars_plot
+            plot_path = os.path.join(plots_folder, annot_stacked_bars_plot)
 
             more_infos = ""
             if add_all_reg_bar:
@@ -22025,45 +25663,47 @@ as "unassigned genic", while input regions outside gene regions are annotated as
 
     """
 
-    if args.enable_upset_plot:
+    if not args.disable_upset_plot:
 
         mdtext += """
 ## RBP combinations upset plot ### {#rbp-comb-upset-plot}
 
 """
 
-        rbp_reg_occ_upset_plot =  "rbp_region_occupancies.upset_plot.png"
-        rbp_reg_occ_upset_plot_out = plots_out_folder + "/" + rbp_reg_occ_upset_plot
+        if len(search_rbps_dic) > 1:
 
-        upset_plot_nr_included_rbps = len(rbp2regidx_dic)
-        if args.upset_plot_max_rbp_rank is not None:
-            if args.upset_plot_max_rbp_rank < upset_plot_nr_included_rbps:
-                upset_plot_nr_included_rbps = args.upset_plot_max_rbp_rank
+            rbp_reg_occ_upset_plot =  "rbp_region_occupancies.upset_plot.png"
+            rbp_reg_occ_upset_plot_out = os.path.join(plots_out_folder, rbp_reg_occ_upset_plot)
 
-        plotted, reason, count = create_rbp_reg_occ_upset_plot_incl(rbp2regidx_dic, reg_ids_list,
-                                    reg2annot_dic=reg2annot_dic,
-                                    min_degree=args.upset_plot_min_degree,
-                                    max_degree=args.upset_plot_max_degree,
-                                    min_subset_size=args.upset_plot_min_subset_size,
-                                    max_subset_rank=args.upset_plot_max_subset_rank,
-                                    min_rbp_count=args.upset_plot_min_rbp_count,
-                                    max_rbp_rank=args.upset_plot_max_rbp_rank,
-                                    annot2color_dic=annot2color_dic,
-                                    plot_pdf=args.plot_pdf,
-                                    plot_out=rbp_reg_occ_upset_plot_out)
+            upset_plot_nr_included_rbps = len(rbp2regidx_dic)
+            if args.upset_plot_max_rbp_rank is not None:
+                if args.upset_plot_max_rbp_rank < upset_plot_nr_included_rbps:
+                    upset_plot_nr_included_rbps = args.upset_plot_max_rbp_rank
+
+            plotted, reason, count = create_rbp_reg_occ_upset_plot_incl(rbp2regidx_dic, reg_ids_list,
+                                        reg2annot_dic=reg2annot_dic,
+                                        min_degree=args.upset_plot_min_degree,
+                                        max_degree=args.upset_plot_max_degree,
+                                        min_subset_size=args.upset_plot_min_subset_size,
+                                        max_subset_rank=args.upset_plot_max_subset_rank,
+                                        min_rbp_count=args.upset_plot_min_rbp_count,
+                                        max_rbp_rank=args.upset_plot_max_rbp_rank,
+                                        annot2color_dic=annot2color_dic,
+                                        plot_pdf=args.plot_pdf,
+                                        plot_out=rbp_reg_occ_upset_plot_out)
 
 
-        plot_path = plots_folder + "/" + rbp_reg_occ_upset_plot
+            plot_path = os.path.join(plots_folder, rbp_reg_occ_upset_plot)
 
-        if plotted:
-            mdtext += '<img src="' + plot_path + '" alt="RBP region occupancies upset plot"' + "\n"
-            mdtext += 'title="RBP region occupancies upset plot" />' + "\n"
-            mdtext += """
+            if plotted:
+                mdtext += '<img src="' + plot_path + '" alt="RBP region occupancies upset plot"' + "\n"
+                mdtext += 'title="RBP region occupancies upset plot" />' + "\n"
+                mdtext += """
 
 **Figure:** Upset plot of RBP combinations found in the given set of %s regions (# of regions = %i). 
 Hit regions for RBP combination: number of input regions with motif hits for the respective RBP combination (== occurrence number).
 Hit regions: number of input regions with motif hits for the listed RBP. 
-**Note** that this upset plot shows only inclusive intersections, i.e., each reported combination means 
+**NOTE** that this upset plot shows only inclusive intersections, i.e., each reported combination means 
 *"regions containing motif hits for at least these RBPs"*, not *"regions containing motif hits for exactly these RBPs"*.
 Plot produced with the current command line parameter settings:
 Minimum occurrence number for a combination to be reported = %i (--upset-plot-min-subset-size). 
@@ -22078,11 +25718,11 @@ If a GTF file was given, bar charts become stacked bar charts, showing what GTF 
 
 """ %(site_type, c_regions, args.upset_plot_min_subset_size, args.upset_plot_min_degree, args.upset_plot_max_degree, args.upset_plot_max_subset_rank, upset_plot_nr_included_rbps, args.upset_plot_min_rbp_count)
 
-        else:
+            else:
 
-            if reason == "min_degree":
+                if reason == "min_degree":
 
-                mdtext += """
+                    mdtext += """
 
 No upset plot generated since set --upset-plot-min-degree > maximum degree found in the RBP combination set. Please use lower number for --upset-plot-min-degree parameter.
 
@@ -22090,9 +25730,9 @@ No upset plot generated since set --upset-plot-min-degree > maximum degree found
 
 """
 
-            elif reason == "min_subset_size":
+                elif reason == "min_subset_size":
 
-                mdtext += """
+                    mdtext += """
 
 No upset plot generated since set --upset-plot-min-subset-size (%i) > maximum subset size (%i) found in the RBP combination set. Please use lower number for --upset-plot-min-subset-size parameter.
 
@@ -22100,9 +25740,9 @@ No upset plot generated since set --upset-plot-min-subset-size (%i) > maximum su
 
 """ %(args.upset_plot_min_subset_size, count)
 
-            elif reason == "len(rbp_id_list) == 1":
+                elif reason == "len(rbp_id_list) == 1":
 
-                mdtext += """
+                    mdtext += """
 
 No plot generated since number of selected RBPs == 1.
 
@@ -22110,9 +25750,9 @@ No plot generated since number of selected RBPs == 1.
 
 """
 
-            elif reason == "no_region_hits":
+                elif reason == "no_region_hits":
 
-                mdtext += """
+                    mdtext += """
 
 No plot generated since no motif hits found in input regions.
 
@@ -22120,9 +25760,9 @@ No plot generated since no motif hits found in input regions.
 
 """
 
-            elif reason == "min_rbp_count":
+                elif reason == "min_rbp_count":
 
-                mdtext += """
+                    mdtext += """
 
 No plot generated since set --upset-plot-min-rbp-count (i.e., filtering by minimum amount of motif hit regions an RBP needs to have) results in no RBPs remaining for upset plot.
 
@@ -22130,9 +25770,18 @@ No plot generated since set --upset-plot-min-rbp-count (i.e., filtering by minim
 
 """
 
-            else:
-                assert False, "invalid reason given for not plotting upset plot"
+                else:
+                    assert False, "invalid reason given for not plotting upset plot"
 
+        else:
+
+            mdtext += """
+
+No plot generated since # of specified RBPs for search (including regex) < 2.
+
+&nbsp;
+
+"""
 
 
     """
@@ -22226,7 +25875,7 @@ been removed already. Number of considered input regions = %i.
         mdtext += '</tbody>' + "\n"
         mdtext += '</table>' + "\n"
 
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
         mdtext += "\nColumn IDs have the following meanings: "
         mdtext += "**Region annotation** &rarr; Type of genomic regions overlapping or not overlapping (depending on specified setting) with input regions, "
         mdtext += "**# input regions** &rarr; number of input regions overlapping or not overlapping with region annotations, "
@@ -22245,7 +25894,7 @@ been removed already. Number of considered input regions = %i.
 
 """
         mrna_prof_plot =  "mRNA_region_plot.png"
-        mrna_prof_plot_out = plots_out_folder + "/" + mrna_prof_plot
+        mrna_prof_plot_out = os.path.join(plots_out_folder, mrna_prof_plot)
 
         dataset_id = "rbpbench_search"
         plot_id = "Input region coverage"
@@ -22271,7 +25920,7 @@ been removed already. Number of considered input regions = %i.
                                     plot_pdf=args.plot_pdf,
                                     rbp_id=False)
 
-        plots_path = plots_folder + "/" + mrna_prof_plot
+        plots_path = os.path.join(plots_folder, mrna_prof_plot)
 
         mdtext += '<img src="' + plots_path + '" alt="mRNA region coverage plot"' + "\n"
         mdtext += 'title="mRNA region coverage plot" />' + "\n"
@@ -22359,8 +26008,8 @@ mRNA region lengths used for plotting are derived from the occupied mRNA regions
         plt.subplots_adjust(left=0.06, right=0.99, top=0.95, bottom=0.15)
 
         eib_stats_plot = "eib_ol_stats.bar_plot.png"
-        eib_stats_plot_out = plots_out_folder + "/" + eib_stats_plot
-        plot_path = plots_folder + "/" + eib_stats_plot
+        eib_stats_plot_out = os.path.join(plots_out_folder, eib_stats_plot)
+        plot_path = os.path.join(plots_folder, eib_stats_plot)
 
         plt.savefig(eib_stats_plot_out, dpi=150)
 
@@ -22442,9 +26091,9 @@ independent of intron length (i.e., intron length can also be < %i nt).
         if intron_regions:
 
             us_intron_border_dist_plot_plotly =  "us_intron_border_dist_plot.plotly.html"
-            us_intron_border_dist_plot_plotly_out = plots_out_folder + "/" + us_intron_border_dist_plot_plotly
+            us_intron_border_dist_plot_plotly_out = os.path.join(plots_out_folder, us_intron_border_dist_plot_plotly)
             ds_intron_border_dist_plot_plotly =  "ds_intron_border_dist_plot.plotly.html"
-            ds_intron_border_dist_plot_plotly_out = plots_out_folder + "/" + ds_intron_border_dist_plot_plotly
+            ds_intron_border_dist_plot_plotly_out = os.path.join(plots_out_folder, ds_intron_border_dist_plot_plotly)
 
             create_intron_border_dist_plot_plotly(reg2annot_dic, reg2seq_dic,
                                                   us_intron_border_dist_plot_plotly_out,
@@ -22454,8 +26103,8 @@ independent of intron length (i.e., intron length can also be < %i nt).
                                                   full_html=plotly_full_html)
 
 
-            us_plot_path = plots_folder + "/" + us_intron_border_dist_plot_plotly
-            ds_plot_path = plots_folder + "/" + ds_intron_border_dist_plot_plotly
+            us_plot_path = os.path.join(plots_folder, us_intron_border_dist_plot_plotly)
+            ds_plot_path = os.path.join(plots_folder, ds_intron_border_dist_plot_plotly)
 
             # Upstream plot.
             if args.plotly_js_mode in [5, 6, 7]:
@@ -22514,6 +26163,8 @@ No intronic regions intron border distance plot generated since there are no inp
 
 
 
+
+
     """
     Set RBP motif distance stats + plot.
 
@@ -22535,7 +26186,7 @@ No motif distance statistics and plots generated since no motif hits found in in
     if set_rbp_id is not None:
 
         rbp_motif_dist_plot_plotly =  "%s.rbp_level_dist.plotly.html" %(set_rbp_id)
-        rbp_motif_dist_plot_plotly_out = plots_out_folder + "/" + rbp_motif_dist_plot_plotly
+        rbp_motif_dist_plot_plotly_out = os.path.join(plots_out_folder, rbp_motif_dist_plot_plotly)
 
         plotted, pc_dic, in_dic, out_dic = plot_motif_dist_rbp_level(set_rbp_id,
             region_rbp_motif_pos_dic,
@@ -22591,7 +26242,7 @@ In case of an empty table, try to lower --rbp-min-pair-count (current value: %i)
         mdtext += '</tbody>' + "\n"
         mdtext += '</table>' + "\n"
 
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
         mdtext += "\nColumn IDs have the following meanings: "
         mdtext += "**Set RBP ID** &rarr; set RBP ID (specified via --set-rbp-id), "
         mdtext += "**Other RBP ID** &rarr; other RBP ID that set RBP ID is compared to, "
@@ -22615,7 +26266,7 @@ In case of an empty table, try to lower --rbp-min-pair-count (current value: %i)
 
             else:
 
-                plot_path = plots_folder + "/" + rbp_motif_dist_plot_plotly
+                plot_path = os.path.join(plots_folder, rbp_motif_dist_plot_plotly)
 
                 if plotly_embed_style == 1:
                     mdtext += "<div>\n"
@@ -22657,7 +26308,7 @@ Each RBP with a pair count (definition see table above) of >= %i is shown, and t
                 motif_id_plot_str = args.regex_id
 
             single_motif_dist_plot_plotly =  "%s.motif_level_dist.plotly.html" %(motif_id_plot_str)
-            single_motif_dist_plot_plotly_out = plots_out_folder + "/" + single_motif_dist_plot_plotly
+            single_motif_dist_plot_plotly_out = os.path.join(plots_out_folder, single_motif_dist_plot_plotly)
 
             plotted, pc_dic, in_dic, out_dic = plot_motif_dist_motif_level(motif_id,
                 region_rbp_motif_pos_dic,
@@ -22679,12 +26330,12 @@ Each RBP with a pair count (definition see table above) of >= %i is shown, and t
             if motif_id in seq_motif_blocks_dic:
 
                 motif_plot = "%s.%s.png" %(set_rbp_id, motif_id)
-                motif_plot_out = plots_out_folder + "/" + motif_plot
-                plot_path = plots_folder + "/" + motif_plot
+                motif_plot_out = os.path.join(plots_out_folder, motif_plot)
+                plot_path = os.path.join(plots_folder, motif_plot)
 
                 # Check if motif in motif database folder.
                 if args.motif_db_str:
-                    db_motif_path = benchlib_path + "/content/motif_plots/%s" %(motif_plot)
+                    db_motif_path = os.path.join(benchlib_path, "content", "motif_plots", motif_plot)
                     if os.path.exists(db_motif_path):
                         shutil.copy(db_motif_path, motif_plot_out)
                         if args.plot_pdf:
@@ -22746,12 +26397,12 @@ In case of an empty table, try to lower --motif-min-pair-count (current value: %
 
                         other_rbp_id = id2name_dic[other_motif_id]
                         motif_plot = "%s.%s.png" %(other_rbp_id, other_motif_id)
-                        motif_plot_out = plots_out_folder + "/" + motif_plot
-                        plot_path = plots_folder + "/" + motif_plot
+                        motif_plot_out = os.path.join(plots_out_folder, motif_plot)
+                        plot_path = os.path.join(plots_folder, motif_plot)
 
                         # Check if motif in motif database folder.
                         if args.motif_db_str:
-                            db_motif_path = benchlib_path + "/content/motif_plots/%s" %(motif_plot)
+                            db_motif_path = os.path.join(benchlib_path, "content", "motif_plots", motif_plot)
                             if os.path.exists(db_motif_path):
                                 shutil.copy(db_motif_path, motif_plot_out)
                                 if args.plot_pdf:
@@ -22785,7 +26436,7 @@ In case of an empty table, try to lower --motif-min-pair-count (current value: %
             mdtext += '</tbody>' + "\n"
             mdtext += '</table>' + "\n"
 
-            mdtext += "\n&nbsp;\n&nbsp;\n"
+            # mdtext += "\n&nbsp;\n&nbsp;\n"
             mdtext += "\nColumn IDs have the following meanings: "
             mdtext += "**Motif ID** &rarr; motif ID (motif belonging to set RBP), "
             mdtext += "**Other motif ID** &rarr; other motif ID that set RBP motif ID is compared to, "
@@ -22804,7 +26455,7 @@ In case of an empty table, try to lower --motif-min-pair-count (current value: %
                     mdtext += js_code + "\n"
 
                 else:
-                    plot_path = plots_folder + "/" + single_motif_dist_plot_plotly
+                    plot_path = os.path.join(plots_folder, single_motif_dist_plot_plotly)
 
                     if plotly_embed_style == 1:
                         mdtext += '<div class=class="container-fluid" style="margin-top:40px">' + "\n"
@@ -22834,6 +26485,882 @@ Only motifs with a pair count of >= %i appear in the plot.
 &nbsp;
 
 """ %(motif_id, args.motif_min_pair_count)
+
+
+
+
+    """
+    Input sequence lengths distribution violin plot.
+    
+    """
+
+    # Additional plot if GTF annotations given.
+    if seq_len_df is not None:
+
+        mdtext += """
+## Input sequence length distribution ### {#seq-len-plot}
+
+"""
+
+        seq_len_plot_plotly =  "seq_len_violin_plot.plotly.html"
+        seq_len_plot_plotly_out = os.path.join(plots_out_folder, seq_len_plot_plotly)
+
+        create_len_distr_violin_plot_plotly(seq_len_df, seq_len_plot_plotly_out,
+                                include_plotlyjs=include_plotlyjs,
+                                full_html=plotly_full_html)
+
+        plot_path = os.path.join(plots_folder, seq_len_plot_plotly)
+
+        if args.plotly_js_mode in [5, 6, 7]:
+            # Read in plotly code.
+            # mdtext += '<div style="width: 1200px; height: 1200px; align-items: center;">' + "\n"
+            js_code = read_file_content_into_str_var(seq_len_plot_plotly_out)
+            js_code = js_code.replace("height:100%; width:100%;", "height:1000px; width:1000px;")
+            mdtext += js_code + "\n"
+            # mdtext += '</div>'
+        else:
+            if plotly_embed_style == 1:
+                # mdtext += '<div class="container-fluid" style="margin-top:40px">' + "\n"
+                mdtext += "<div>\n"
+                mdtext += '<iframe src="' + plot_path + '" width="1000" height="1000"></iframe>' + "\n"
+                mdtext += '</div>'
+            elif plotly_embed_style == 2:
+                mdtext += '<object data="' + plot_path + '" width="1000" height="1000"> </object>' + "\n"
+
+        mdtext += """
+
+**Figure:** Input sequence lengths (after filtering and optional extension) violin plot.
+Hover box over data points shows sequence ID, sequence (50 nt per line), sequence length, and motif hits. 
+Motif hit format: motif ID, motif start - motif end.
+Violin plot shows density distribution of sequence lengths, including min, max, median, 
+and length quartiles (q1: 25th percentile, q3: 75th percentile).
+
+&nbsp;
+
+"""
+
+    if not disable_top_kmers_plot:
+
+        assert reg2seq_dic, "No region sequences supplied to report function"
+
+        mdtext += """
+## Input sequences top k-mers plot ### {#seqs-top-kmer-plot}
+
+"""
+
+        seqs_kmer_dic = seqs_dic_count_kmer_freqs(reg2seq_dic, args.kmer_plot_k, 
+                                                  rna=False,
+                                                  return_ratios=True,
+                                                  perc=True,
+                                                  report_key_error=False,
+                                                  skip_non_dic_keys=True,
+                                                  convert_to_uc=True)
+
+        n_top_kmers = 20
+
+        top_kmers_list = []
+        top_kmer_perc_list = []
+
+        for kmer, perc in sorted(seqs_kmer_dic.items(), key=lambda x: x[1], reverse=True)[:n_top_kmers]:
+            top_kmers_list.append(kmer)
+            top_kmer_perc_list.append(perc)
+
+        # Average percentage in seqs_kmer_dic.
+        avg_perc = sum(seqs_kmer_dic.values()) / len(seqs_kmer_dic)
+
+        fig, ax = plt.subplots(figsize=(11, 3.5))
+
+        ax.bar(top_kmers_list, top_kmer_perc_list, color='#e5ecf6', zorder=2)  # #e5ecf6 lightgray
+
+        ax.set_ylabel(str(args.kmer_plot_k) + "-mer %")
+
+        # Expected k-mer percentage.
+        exp_kmer_perc = calc_exp_kmer_perc(args.kmer_plot_k)
+
+        # Add horizontal line for expected uniform percentage.
+        ax.axhline(y=exp_kmer_perc, color='red', linestyle='--', linewidth=1, label=f'Expected uniform % ({exp_kmer_perc:.2f}%)')
+
+        # ax.set_yticks(range(0, 101, 10))
+
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+        ax.spines['bottom'].set_visible(False)
+
+        ax.grid(axis='y', color='#e5ecf6', linestyle='-', alpha=0.7, linewidth=0.7, zorder=1)
+
+        plt.xticks(rotation=-45, ha='center')
+
+        plt.subplots_adjust(left=0.06, right=0.99, top=0.95, bottom=0.20)
+        # plt.subplots_adjust(left=0.05, right=0.95, top=0.9, bottom=0.25)
+
+        top_kmers_plot = "seqs_top_kmers.bar_plot.png"
+        top_kmers_plot_out = os.path.join(plots_out_folder, top_kmers_plot)
+        plot_path = os.path.join(plots_folder, top_kmers_plot)
+
+        plt.savefig(top_kmers_plot_out, dpi=140)
+
+        if args.plot_pdf and top_kmers_plot_out.endswith('.png'):
+            pdf_out = top_kmers_plot_out[:-4] + '.pdf'
+            plt.savefig(pdf_out, dpi=140)
+
+        plt.close()
+        mdtext += '<image src = "' + plot_path + '" width="1100px"></image>'  + "\n"
+
+        mdtext += """
+**Figure:** Top %i %i-mers encountered in input sequences. 
+In case of a uniform distribution with all %i-mers present, each %i-mer would have a percentage of %s%% (marked by red line).
+Change k via --kmer-plot-k.
+
+&nbsp;
+
+""" %(n_top_kmers, args.kmer_plot_k, args.kmer_plot_k, args.kmer_plot_k, exp_kmer_perc)
+
+
+    """
+    Top vs bottom scoring regions k-mer distribution.
+
+    reg2sc_dic:
+        region ID -> score dictionary.
+
+    """
+    if not args.disable_kmer_tb_plot:
+
+        assert reg2sc_dic, "No region scores supplied (reg2sc_dic missing) for plotting top vs bottom scoring regions k-mer plot"
+
+        top_seqs_dic = {}
+        bottom_seqs_dic = {}
+
+        rev_sort = True  # True if scores (i.e. the higher the better site quality).
+        if args.bed_sc_thr_rev_filter:  # If scores are e.g. p-values, reverse filtering.
+            rev_sort = False
+
+        top_ids, bottom_ids = split_regions_by_sc(reg2sc_dic, 
+                                                  top_n=args.kmer_tb_plot_top_n, 
+                                                  bottom_n=args.kmer_tb_plot_bottom_n,
+                                                  rev_sort=rev_sort)
+
+        c_top_sites = len(top_ids)
+        c_bottom_sites = len(bottom_ids)
+
+        for reg_id in top_ids:
+            top_seqs_dic[reg_id] = reg2seq_dic[reg_id]
+        for reg_id in bottom_ids:
+            bottom_seqs_dic[reg_id] = reg2seq_dic[reg_id]
+
+        top_kmer_dic = seqs_dic_count_kmer_freqs(top_seqs_dic, args.kmer_plot_k, 
+                                                 rna=False,
+                                                 return_ratios=True,
+                                                 perc=True,
+                                                 report_key_error=False,
+                                                 skip_non_dic_keys=True,
+                                                 convert_to_uc=True)
+        bottom_kmer_dic = seqs_dic_count_kmer_freqs(bottom_seqs_dic, args.kmer_plot_k, 
+                                                    rna=False,
+                                                    return_ratios=True,
+                                                    perc=True,
+                                                    report_key_error=False,
+                                                    skip_non_dic_keys=True,
+                                                    convert_to_uc=True)
+
+
+        mdtext += """
+## Top vs bottom scoring regions k-mer distribution ### {#kmer-dist}
+
+"""
+
+        plotly_kmer_plot = "plotly_scatter_kmer.html"
+        plotly_kmer_plot_out = os.path.join(plots_out_folder, plotly_kmer_plot)
+
+        # Create k-mer plotly scatter plot.
+        create_kmer_sc_plotly_scatter_plot(top_kmer_dic, bottom_kmer_dic, args.kmer_plot_k,
+                                           plotly_kmer_plot_out,
+                                           pos_label=f"{args.kmer_plot_k}-mer % top scoring sites",
+                                           neg_label=f"{args.kmer_plot_k}-mer % bottom scoring sites",
+                                           kmer_label=f"{args.kmer_plot_k}-mer",
+                                           include_plotlyjs=include_plotlyjs,
+                                           full_html=plotly_full_html)
+
+        # Plot paths inside html report.
+        plotly_kmer_plot_path = os.path.join(plots_folder, plotly_kmer_plot)
+
+        # R2 score.
+        r2_kmer = calc_r2_corr_measure(top_kmer_dic, bottom_kmer_dic,
+                                       is_dic=True)
+
+        # Expected k-mer percentage.
+        exp_kmer_perc = calc_exp_kmer_perc(args.kmer_plot_k)
+
+        if args.plotly_js_mode in [5, 6, 7]:
+            js_code = read_file_content_into_str_var(plotly_kmer_plot_out)
+            js_code = js_code.replace("height:100%; width:100%;", "height:800px; width:800px;")
+            mdtext += js_code + "\n"
+        else:
+            mdtext += "<div>\n"
+            mdtext += '<iframe src="' + plotly_kmer_plot_path + '" width="800" height="800"></iframe>' + "\n"
+            mdtext += '</div>'
+
+        mdtext += """
+
+**Figure:** Sequence %i-mer percentages in the top %i scoring and bottom %i scoring input sites. In case of
+a uniform distribution with all %i-mers present, each %i-mer would have a percentage of %s%%. R2 = %.6f.
+By default, BED genomic regions input file column 5 is used as the score column (change with --bed-score-col).
+**NOTE** that this plot is only meaningful if the provided scores are related to binding site quality / binding affinity.
+In this case, the plot can hint at RBP binding preferences (corresponding to enriched k-mers in the top input sites). 
+Plot can be further modified by specifying top and bottom n scoring regions (--kmer-tb-plot-top-n, --kmer-tb-plot-bottom-n, 
+by default top and bottom are split in half), or change k (--kmer-plot-k).
+
+&nbsp;
+
+""" %(args.kmer_plot_k, c_top_sites, c_bottom_sites, args.kmer_plot_k, args.kmer_plot_k, str(exp_kmer_perc), r2_kmer)
+
+
+    """
+    Input sequences k-mer variation plot.
+
+    """
+
+    if reg2seq_dic and not args.disable_kmer_var_plot:
+
+        mdtext += """
+## Input sequences k-mer variation plot ### {#seq-var-plot}
+
+
+"""
+
+        if len(reg2seq_dic) > 1:
+
+            remove_zero_val = True
+
+            kmer2stats_dic = {}
+            single_cv_dic, avg_cv = calculate_k_nucleotide_cv(reg2seq_dic,
+                                                            k=args.kmer_plot_k,
+                                                            nucleotides=['A', 'C', 'G', 'T'],
+                                                            kmer2stats_dic=kmer2stats_dic,
+                                                            reg2sc_dic=reg2sc_dic,
+                                                            only_observed=True)
+
+            seq_var_plot_plotly =  "seq_kmer_var_plot.plotly.html"
+            seq_var_plot_plotly_out = os.path.join(plots_out_folder, seq_var_plot_plotly)
+
+            create_seq_var_violin_plot_plotly(kmer2stats_dic, single_cv_dic, avg_cv, 
+                                            seq_var_plot_plotly_out,
+                                            kmer_size=args.kmer_plot_k,
+                                            remove_zero_val=remove_zero_val,
+                                            color_mode=args.kmer_var_color_mode,
+                                            include_plotlyjs=include_plotlyjs,
+                                            full_html=plotly_full_html)
+
+            plot_path = os.path.join(plots_folder, seq_var_plot_plotly)
+
+            if args.plotly_js_mode in [5, 6, 7]:
+                js_code = read_file_content_into_str_var(seq_var_plot_plotly_out)
+                js_code = js_code.replace("height:100%; width:100%;", "height:1000px; width:1000px;")
+                mdtext += js_code + "\n"
+            else:
+                if plotly_embed_style == 1:
+                    mdtext += "<div>\n"
+                    mdtext += '<iframe src="' + plot_path + '" width="1000" height="1000"></iframe>' + "\n"
+                    mdtext += '</div>'
+                elif plotly_embed_style == 2:
+                    mdtext += '<object data="' + plot_path + '" width="1000" height="1000"> </object>' + "\n"
+
+            mdtext += """
+
+**Figure:** k-mer variations in input sequences. Set k-mer size = %i (change via --kmer-plot-k).
+x-axis: k-mer variation, describing the variation of the k-mer over all input sequences (see coefficient of variation (CV) in hover box description).
+y-axis: site %%, i.e., percentage of input sequences where k-mer is present.
+By default, the correlation (Spearman correlation coefficient) between k-mer ratios and input region scores is used for coloring 
+(alternatively use --kmer-var-color-mode to change to k-mer %%).
+Hover box:
+**k-mer** &rarr; observed k-mer.
+**Variation** &rarr; coefficient of variation (CV) of the k-mer ratios over all input site sequences. 
+CV is defined as the standard deviation of ratios divided by the mean ratio. 
+Thus, the lower the CV of a k-mer, the more even its ratios over the input site sequences.
+A CV of 0.0 for a given k-mer would mean that all sequences have exactly the same ratio of the k-mer.
+In general, we can assume that k-mers with high CVs are less important for the RBP binding, since
+they do not occur evenly over the dataset. In contrast, k-mers with low CVs are more 
+evenly distributed over the dataset sequences, and thus should be more important for RBP binding 
+(assuming a sufficient dataset quality + an affinity of the RBP towards specific k-mer sequences). 
+**k-mer #** &rarr; number of times k-mer appears in all input sequences.
+**k-mer %%** &rarr; percentage of k-mer over all k-mers in the input sequences.
+**Site %%** &rarr; percentage of input sequences where k-mer is present.
+**Correlation** &rarr; correlation coefficient (Spearman) between k-mer ratios and input region scores.
+
+&nbsp;
+
+""" %(args.kmer_plot_k)
+
+        else:
+            mdtext += """
+
+No input sequences k-mer variation plot generated since # input sequences < 2.
+
+&nbsp;
+
+"""
+
+    if not args.disable_kmer_pca_plot:
+
+        mdtext += """
+## Input sequences by k-mer content plot ### {#input-seqs-kmer}
+
+"""
+        seqs_kmer_k = args.kmer_pca_plot_k
+        add_seq_comp = True
+        if args.kmer_pca_plot_no_comp:
+            add_seq_comp = False
+        min_max_norm_seq_comp = False
+
+        # Get kmer -> count dictionary.
+        # kmer2c_dic = get_kmer_dic(seqs_kmer_k, rna=False)
+
+        reg2ntps_dic = {}
+        # Average mono-nucleotide percentages over whole dataset. 
+        ntps_dic = {"A" : 0.0,
+                    "C" : 0.0,
+                    "G" : 0.0,
+                    "T" : 0.0}
+
+        reg2kmer_rat_dic = seqs_dic_get_kmer_ratios(reg2seq_dic, seqs_kmer_k,
+                                                    rna=False,
+                                                    report_key_error=False,
+                                                    skip_non_dic_keys=True,
+                                                    add_seq_comp=add_seq_comp,
+                                                    add_gc_skew=False,
+                                                    add_at_skew=False,
+                                                    add_at_content=False,
+                                                    add_1nt_ratios=False,
+                                                    seq_comp_k=args.kmer_pca_plot_comp_k,
+                                                    ntps_dic=ntps_dic,
+                                                    reg2ntps_dic=reg2ntps_dic,
+                                                    convert_to_uc=True)
+
+        # Normalize sequence complexity value (min max normalization).
+        if min_max_norm_seq_comp:
+            last_values = []
+            for reg_id in sorted(reg2kmer_rat_dic):
+                last_values.append(reg2kmer_rat_dic[reg_id][-1])
+            scaled_last_values = min_max_scale(last_values)
+            i = 0
+            for reg_id in sorted(reg2kmer_rat_dic):
+                reg2kmer_rat_dic[reg_id][-1] = scaled_last_values[i]
+                i += 1
+        
+        # Ratios ready?
+        if reg2kmer_rat_dic and len(reg2seq_dic) > 1:  # PCA plot only if > 1 sequence.
+
+            seqs_kmer_plot_plotly =  "seqs_kmer_plot.plotly.html"
+            seqs_kmer_plot_plotly_out = os.path.join(plots_out_folder, seqs_kmer_plot_plotly)
+
+            create_seqs_kmer_plot_plotly(reg2seq_dic, reg2kmer_rat_dic, seqs_kmer_plot_plotly_out,
+                                         k=seqs_kmer_k,
+                                         annot2color_dic=annot2color_dic,
+                                         reg2annot_dic=reg2annot_dic,
+                                         reg2motifs_dic=reg2motifs_dic,
+                                         reg2ntps_dic=reg2ntps_dic,
+                                         include_plotlyjs=include_plotlyjs,
+                                         full_html=plotly_full_html)
+
+            plot_path = os.path.join(plots_folder, seqs_kmer_plot_plotly)
+
+            plot_width = 1000
+            if reg2annot_dic:
+                plot_width = 1200
+
+            if args.plotly_js_mode in [5, 6, 7]:
+                # Read in plotly code.
+                # mdtext += '<div style="width: 1200px; height: 1200px; align-items: center;">' + "\n"
+                js_code = read_file_content_into_str_var(seq_len_plot_plotly_out)
+                js_code = js_code.replace("height:100%; width:100%;", "height:1000px; width:%ipx;" %(plot_width))
+                mdtext += js_code + "\n"
+                # mdtext += '</div>'
+            else:
+                if plotly_embed_style == 1:
+                    # mdtext += '<div class="container-fluid" style="margin-top:40px">' + "\n"
+                    mdtext += "<div>\n"
+                    # mdtext += '<iframe src="' + plot_path + '" width="1000" height="1000"></iframe>' + "\n"
+                    mdtext += '<iframe src="' + plot_path + '" width="%i" height="1000"></iframe>' %(plot_width) + "\n"
+                    mdtext += '</div>'
+                elif plotly_embed_style == 2:
+                    # mdtext += '<object data="' + plot_path + '" width="1000" height="1000"> </object>' + "\n"
+                    mdtext += '<iframe src="' + plot_path + '" width="%i" height="1000"></iframe>' %(plot_width) + "\n"
+
+            add_info = ""
+            if add_seq_comp:
+                add_info = "Apart from the k-mer features, sequence complexity (i.e., Shannon entropy) is used as an additional feature for each sequence."
+
+            add_avg_mono_nt_perc = ""
+            if ntps_dic:
+                add_avg_mono_nt_perc = "Average mono-nucleotide percentages over all input sequences: A = %.2f%%, C = %.2f%%, G = %.2f%%, T = %.2f%%." %(ntps_dic["A"], ntps_dic["C"], ntps_dic["G"], ntps_dic["T"])
+
+            mdtext += """
+
+**Figure:** Input sequences by k-mer content plot (k = %i, change via --kmer-pca-plot-k). 
+Input sequences are represented by their k-mer content and visualized as 2D PCA plot.
+The closer two sequences are, the more similar their k-mer content.
+%s
+%s
+
+&nbsp;
+
+""" %(args.kmer_pca_plot_k, add_info, add_avg_mono_nt_perc)
+
+        else:
+            mdtext += """
+
+No sequence k-mers content plot generated since no k-mer contents extracted from input sequences (not enough sequences or sequences shorter than set --kmer-pca-plot-k?).
+
+&nbsp;
+
+"""
+
+    """
+    k-mer enrichment statistics.
+    
+    """
+
+    if isinstance(kmer_enr_df, pd.DataFrame) and not kmer_enr_df.empty:
+
+        background_source = "human (gencode v50)"
+        if args.kmer_enr_bg_source == 2:
+            background_source = "mouse (gencode vM39)"
+        if args.kmer_enr_bg_file:
+            background_source = "user provided background"
+
+        # --kmer-enr-merge-reg set ? (merging of adjacent / overlapping input regions).
+        merged_regions_used = ""
+        if args.kmer_enr_merge_reg:
+            merged_regions_used = "Adjacent and overlapping input regions have been merged prior to calculating k-mer counts (--kmer-enr-merge-reg enabled): # regions before merging = %i. # regions after merging = %i." %(args.kmer_enr_c_pre_merged_regions, args.kmer_enr_c_post_merged_regions)
+
+        mdtext += """
+## K-mer enrichment statistics ### {#kmer-enr-stats}
+
+To obtain individual k-mer enrichment statistics, observed k-mer frequencies of input regions (foreground) 
+are compared to their expected annotation-matched background frequencies.
+These are computed (see documentation for formula) by using background frequencies from reference genome annotations 
+together with the observed genomic region annotations of the input regions (defined via supplied --gtf file). 
+For example, an input region located partially in CDS and 3'UTR leads to different expected k-mer frequencies 
+compared to a region located in CDS only.
+This background correction helps to differentiate between k-mer content potentially relevant for RBP binding and
+k-mer content that is simply very common in input regions from a certain genomic annotation background. By observing 
+k-mers of different lengths, we can further check if binding depends more on low-order sequence composition 
+(1-mer and 2-mer differences foreground vs background), or also on higher-order sequence motifs (5-mer or 6-mer 
+differences). 
+Three different fold change values are used to assess k-mer enrichment:
+
+<ol>
+    <li><b>Foreground / background fold change (FG/BG):</b> Measures the overall enrichment of a k-mer in the foreground relative to the annotation-matched background.</li>
+    <li><b>Foreground / Markov model fold change (FG/MM):</b> Measures the enrichment of a k-mer beyond what is expected from foreground low-order composition (calculated by first-order Markov model using observed foreground 1-/2-mer frequencies). A high value indicates higher-order sequence enrichment that cannot be fully explained by low-order composition.</li>
+    <li><b>Markov model / background fold change (MM/BG):</b> Measures the shift in expected k-mer frequency caused by the foreground low-order composition relative to the annotation-matched background. A high value indicates that the foreground low-order composition favors the k-mer.</li>
+</ol>
+
+Fore more information on the meaning and interpretation of these values see [interpretation section](#kmer-enr-interpr) below.
+Full fold change statistics (k=1..6, for all non-zero k-mers) can be found in *kmer_enrichment_stats.tsv* output table. 
+**NOTE** that if the number of input regions is small, computed k-mer fold change values can become more inaccurate / unrealistically high due to a lack of foreground k-mer positions.
+See documentation for more details on calculation and used annotations.
+%s Selected reference genome annotation background: \"%s\".
+
+**Table:** 1-mer observed foreground vs. expected background statistics.
+
+""" %(merged_regions_used, background_source)
+
+        """
+        1-mers table.
+
+
+        kmer_enr_df columns:
+        ['kmer', 'observed_c', 'expected_c', 'bg_fc', 'bg_log2_fc',
+        'markov_expected_c', 'markov_fc', 'markov_log2_fc', 'markov_bg_log2_fc',
+        'markov_bg_fc', 'total_fg_pos', 'n_regions_with_kmer',
+        'perc_regions_with_kmer', 'max_region_count_fraction',
+        'observed_class_c', 'observed_class_totals', 'observed_classes']
+
+        """
+
+        # Select all available 1-mers, sorted alphabetically.
+        mono_df = kmer_enr_df.loc[
+            kmer_enr_df['kmer'].str.len() == 1
+        ].sort_values('kmer')
+
+        mdtext += '\n<table style="max-width: 650px; width: 100%; border-collapse: collapse; line-height: 0.8;">\n'
+        mdtext += "<thead>\n<tr>\n"
+
+        for header in (
+            "1-mer",
+            "Observed #", 
+            "Observed <i>f</i>", 
+            "Expected <i>f</i>", 
+            # "FC FG/BG", 
+            "FG/BG log2FC",
+
+        ):
+            mdtext += f"<th>{header}</th>\n"
+
+        mdtext += "</tr>\n</thead>\n<tbody>\n"
+
+        for row in mono_df.itertuples(index=False):
+            obs_freq = row.observed_c / row.total_fg_pos
+            exp_freq = row.expected_c / row.total_fg_pos
+
+            cells = [
+                escape(row.kmer),
+                format_number(row.observed_c, 0),
+                format_number(obs_freq, 4),
+                format_number(exp_freq, 4),
+                # format_number(row.bg_fc),
+                format_number(row.bg_log2_fc),
+            ]
+            mdtext += "<tr>\n"
+            mdtext += "".join(f"<td>{cell}</td>\n" for cell in cells)
+            mdtext += "</tr>\n"
+
+        mdtext += "</tbody>\n</table>\n\n"
+
+
+        """
+        2-mers table.
+        
+        """
+
+        mdtext += """
+
+**Table:** 2-mer observed foreground vs. expected background statistics.
+
+"""
+
+        # Select all available 2-mers, sorted alphabetically.
+        di_df = kmer_enr_df.loc[
+            kmer_enr_df['kmer'].str.len() == 2
+        ].sort_values('kmer')
+
+        mdtext += '\n<table style="max-width: 650px; width: 100%; border-collapse: collapse; line-height: 0.8;">\n'
+        mdtext += "<thead>\n<tr>\n"
+
+        for header in (
+            "2-mer",
+            "Observed #", 
+            "Observed <i>f</i>", 
+            "Expected <i>f</i>", 
+            # "FC FG/BG", 
+            "FG/BG log2 FC",
+
+        ):
+            mdtext += f"<th>{header}</th>\n"
+
+        mdtext += "</tr>\n</thead>\n<tbody>\n"
+
+        for row in di_df.itertuples(index=False):
+            obs_freq = row.observed_c / row.total_fg_pos
+            exp_freq = row.expected_c / row.total_fg_pos
+
+            cells = [
+                escape(row.kmer),
+                format_number(row.observed_c, 0),
+                format_number(obs_freq, 4),
+                format_number(exp_freq, 4),
+                # format_number(row.bg_fc),
+                format_number(row.bg_log2_fc),
+            ]
+            mdtext += "<tr>\n"
+            mdtext += "".join(f"<td>{cell}</td>\n" for cell in cells)
+            mdtext += "</tr>\n"
+
+        mdtext += "</tbody>\n</table>\n\n"
+
+
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
+        mdtext += "\nColumn IDs have the following meanings: "
+        mdtext += "**Observed #** &rarr; observed count for k-mer in foreground (input regions), "
+        mdtext += '**Observed <i>f</i>** &rarr; observed k-mer frequency in foreground (input regions), '
+        mdtext += '**Expected <i>f</i>** &rarr; expected k-mer frequency based on length and identity of genomic region annotations in input regions and respective reference annotation background frequencies, '
+        mdtext += '**FG/BG log2FC** &rarr; log2 fold change for k-mer in foreground (FG) over background (BG) (log2 (observed <i>f</i> / expected <i>f</i>)). A value of 0.0 means that the k-mer frequency observed in input regions (FG) matches the one expected based on their genomic region annotations (BG, taking frequencies from reference annotation background). A value of 1.0 means that the k-mer occurs twice as often as expected in the input regions based on their genomic region annotations.' + "\n"
+        mdtext += "\n&nbsp;\n"
+
+        """
+        Higher k-mers
+        
+        """
+
+        add_k = False
+        for fc_k in args.kmer_enr_k:
+            if fc_k in [1, 2]:
+                continue
+
+            add_k = True
+
+            mdtext += """
+
+**Table:** %i-mer observed foreground vs. expected background statistics.
+
+""" %(fc_k)
+
+            # Select all available k-mers, sorted alphabetically.
+            kmer_df = kmer_enr_df.loc[
+                kmer_enr_df['kmer'].str.len() == fc_k
+            ].sort_values('bg_fc', ascending=False)
+
+
+            mdtext += '\n<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.8;">\n'
+            mdtext += "<thead>\n<tr>\n"
+
+            for header in (
+                "%i-mer" %(fc_k),
+                "Observed #", 
+                "Expected #",
+                "Expected # MM",
+                "FG/BG log2FC",
+                "FG/MM log2FC",
+                "MM/BG log2FC",
+                "# regions k-mer",
+                "% regions k-mer",
+            ):
+                mdtext += f"<th>{header}</th>\n"
+
+            mdtext += "</tr>\n</thead>\n<tbody>\n"
+
+            for row in kmer_df.itertuples(index=False):
+
+                if row.observed_c < args.kmer_enr_min_obs_c:
+                    continue
+                if row.bg_log2_fc < args.kmer_enr_bg_log2_thr:
+                    continue
+                if row.perc_regions_with_kmer < args.kmer_enr_min_reg_perc:
+                    continue
+
+                cells = [
+                    escape(row.kmer),
+                    format_number(row.observed_c, 0),
+                    format_number(row.expected_c, 2),
+                    format_number(row.markov_expected_c, 2),
+                    format_number(row.bg_log2_fc),
+                    format_number(row.markov_log2_fc),
+                    format_number(row.markov_bg_log2_fc),
+                    format_number(row.n_regions_with_kmer, 0),
+                    format_number(row.perc_regions_with_kmer, 2),
+                ]
+                mdtext += "<tr>\n"
+                mdtext += "".join(f"<td>{cell}</td>\n" for cell in cells)
+                mdtext += "</tr>\n"
+
+            mdtext += "</tbody>\n</table>\n\n"
+
+        if add_k:
+
+            # mdtext += "\n&nbsp;\n&nbsp;\n"
+            mdtext += "\nColumn IDs have the following meanings: "
+            mdtext += "**Observed #** &rarr; observed count for k-mer in foreground (input regions). "
+            mdtext += "**Expected #** &rarr; expected count for k-mer based on genomic region annotations of input regions and reference annotation background. "
+            mdtext += "**Expected # MM** &rarr; expected count for k-mer obtained from Markov model (MM) based on 1-/2-mer frequencies in input regions (i.e., count expected based on foreground low-order (1-/2-mer) sequence composition). "
+            mdtext += '**FG/BG log2FC** &rarr; log2 fold change for k-mer in foreground (FG) over background (BG) (= Observed # / Expected #). A value of 1.0 means that the k-mer occurs 2x as often as expected in the input regions based on their genomic region annotations. '
+            mdtext += '**FG/MM log2FC** &rarr; log2 fold change for k-mer in foreground (FG) over Markov model based on 1-/2-mer frequencies in input regions (= Observed # / Expected # MM). A value > 0.0 means that the k-mer is observed more frequently than expected based on the 1-/2-mer composition of the input regions, which can hint at the presence of higher-order sequence preferences / motifs important for binding. In other words, 1-/2-mer sequence composition alone cannot explain the observed k-mer count. '
+            mdtext += '**MM/BG log2FC** &rarr; log2 fold change for k-mer based on Markov model (MM) over background (BG) (= Expected # MM1 / Expected #). '
+            mdtext += 'Values > 0.0 mean foreground low-order (1-/2-mer) composition favors the k-mer compared to the annotation-matched background. '
+            # mdtext += 'On the other hand, if LOC shift value around 1 (or relatively low), and **FC FG/MM** as well as **FC FG/BG** both >> 1.0, k-mer is likely a higher-order binding associated sequence motif (or part of it). '
+            mdtext += '**# regions k-mer** &rarr; Number of input regions containing >1 instance of k-mer. '
+            mdtext += '**% regions k-mer** &rarr; Percentage of input regions containing >1 instance of k-mer. ' + "\n"
+            mdtext += "Minimum FG/BG log2FC to include a k-mer = %s (--kmer-enr-bg-log2-thr). Minimum observed count to include a k-mer = %s (--kmer-enr-min-obs-c). Minimum percentage of input regions with k-mer to include k-mer = %s %%(--kmer-enr-min-reg-perc).\n" %(str(args.kmer_enr_bg_log2_thr), str(args.kmer_enr_min_obs_c), str(args.kmer_enr_min_reg_perc))
+            mdtext += "\n&nbsp;\n"
+
+
+        """
+        k-mer enrichment plots.
+        
+        """
+
+        # Normalize highest k-mer tracks to same scale.
+        # I.e. share y limits for FG/BG, FG/MM and MM/BG at the highest plotted k (not k=2).
+        plot_equal_scale = True
+        # Add genomic annotation track to k-mer enrichment tracks plot.
+        add_region_annot = True
+        # For which k to plot tracks (typically 2, plus 5 or 6).
+        kmer_enr_plot_k = [2]
+        kmer_enr_plot_k.append(args.kmer_enr_plot_k)
+        kmer_enr_plot_max_k = max(kmer_enr_plot_k)
+
+        # Get mapping: k-mer -> bg_log2_fc.
+        bg_log2_fc_dic = kmer_enr_df.set_index('kmer')['bg_log2_fc'].to_dict()
+
+        # Get mapping: k-mer -> perc_regions_with_kmer (for k = kmer_enr_plot_max_k).
+        max_k_kmer_df = kmer_enr_df.loc[kmer_enr_df['kmer'].str.len() == kmer_enr_plot_max_k]
+        kmer2perc_dic = max_k_kmer_df.set_index('kmer')['perc_regions_with_kmer'].to_dict()
+        # Get mapping: k-mer -> observed_c_per_100k (for k = kmer_enr_plot_max_k).
+        kmer2per100k_dic = max_k_kmer_df.set_index('kmer')['observed_c_per_100k'].to_dict()
+
+        # Get other mappings: markov_log2_fc, markov_bg_log2_fc.
+        other_log2_fc_dic = {
+            'markov_log2_fc': kmer_enr_df.set_index('kmer')['markov_log2_fc'].to_dict(),
+            'markov_bg_log2_fc': kmer_enr_df.set_index('kmer')['markov_bg_log2_fc'].to_dict(),
+        }
+
+        # For average_mode 1, get region sequences extended by k-1 (lowercase flanks) for accurate track ends.
+        reg2extseq_dic = None
+        track_seqs_dic = reg2seq_dic
+        if args.kmer_enr_plot_avg_mode == 1:
+            # print("Extend input regions (--kmer-enr-plot-mode 1) ...")
+            ext_reg_bed = os.path.join(out_folder, "kmer_enr_plot_ext_regions.tmp.bed")
+            ext_reg_fa = os.path.join(out_folder, "kmer_enr_plot_ext_regions.tmp.fa")
+            reg2extseq_dic = get_ext_reg2seq_dic(reg2seq_dic, args.in_genome, ext_reg_bed, ext_reg_fa,
+                                                 k=6)  # k=6 is the highest k used for tracks.
+            track_seqs_dic = reg2extseq_dic
+            for tmp_file in [ext_reg_bed, ext_reg_fa]:
+                if os.path.exists(tmp_file):
+                    os.remove(tmp_file)
+            # print("Done extending ... ")
+
+        # tracks_dic mapping: reg_id -> k -> [pos1_val, pos2_val, ...]
+        tracks_dic = create_kmer_fc_tracks(track_seqs_dic, bg_log2_fc_dic, average_mode=args.kmer_enr_plot_avg_mode)
+
+        # Which region IDs to plot.
+        plot_reg_ids_list = []
+
+        # Region ID -> highest position score (bg_log2_fc) for k=kmer_enr_plot_max_k.
+        reg2hps_dic = extract_highest_pos_sc(tracks_dic, kmer_enr_plot_max_k)
+
+        mode_str = ""
+        max_reg_id = False
+
+        if args.kmer_enr_plot_mode == 1:  # select n random input region IDs.
+
+            # Highest scoring position containing region should be included, rest random.
+            max_reg_id = get_highest_scoring_region(reg2hps_dic)
+
+            if args.kmer_enr_plot_n > 1 and len(reg2sc_dic) > 1:
+
+                plot_reg_ids_list = select_random_keys(reg2sc_dic, 
+                                                    args.kmer_enr_plot_n-1,
+                                                    seed=args.kmer_enr_random_seed,
+                                                    exclude_keys=[max_reg_id])
+                
+                plot_reg_ids_list.append(max_reg_id)
+
+                c_sel_reg_ids = len(plot_reg_ids_list)
+
+                mode_str = f'{c_sel_reg_ids} input regions were selected for plotting, the region "{max_reg_id}" (shown by default) with highest position score out of all input regions (FG/BG log2FC, k={kmer_enr_plot_max_k} track), and the remaining randomly (--kmer-enr-plot-mode 1).'
+
+            else:
+                plot_reg_ids_list = [max_reg_id]
+
+        elif args.kmer_enr_plot_mode == 2:  # select input region IDs with top n position scores.
+
+            plot_reg_ids_list = get_top_scoring_ids(reg2hps_dic, args.kmer_enr_plot_n,
+                                                    no_overlap=True)
+
+            c_sel_reg_ids = len(plot_reg_ids_list)
+
+            mode_str = f'{c_sel_reg_ids} non-overlapping input regions with highest position scores (FG/BG log2FC, k={kmer_enr_plot_max_k} track) were selected for plotting (--kmer-enr-plot-mode 2).'
+
+        elif args.kmer_enr_plot_mode == 3:  # select evenly space based on top position scores.
+
+            plot_reg_ids_list = select_evenly_scoring_keys(reg2hps_dic, 
+                                       args.kmer_enr_plot_n, 
+                                       seed=args.kmer_enr_random_seed)
+
+            c_sel_reg_ids = len(plot_reg_ids_list)
+
+            mode_str = f"{c_sel_reg_ids} input regions were selected for plotting by sampling evenly over distribution of region top position scores (FG/BG log2FC, k={kmer_enr_plot_max_k} track, --kmer-enr-plot-mode 2, number of plots to generate: --kmer-enr-plot-n {args.kmer_enr_plot_n})."
+
+
+        elif args.kmer_enr_plot_mode == 4:  # select top n scoring input region IDs.
+
+            plot_reg_ids_list = select_top_scoring_keys(reg2sc_dic, 
+                                                        args.kmer_enr_plot_n, 
+                                                        seed=args.kmer_enr_random_seed, 
+                                                        reverse=args.bed_sc_thr_rev_filter)
+
+            c_sel_reg_ids = len(plot_reg_ids_list)
+
+            mode_str = f"{c_sel_reg_ids} input regions with highest input region scores (stored in --in BED column {args.bed_score_col}) were selected for plotting (--kmer-enr-plot-mode 3, number of plots to generate: --kmer-enr-plot-n {args.kmer_enr_plot_n})."
+
+
+        # Averaging track values info (controlled with -kmer-enr-plot-avg-mode).
+        avg_mode_str = "displaying the averaged log2FC values"
+
+        if args.kmer_enr_plot_avg_mode == 1:
+            avg_mode_str = "displaying the averaged log2FC values (--kmer-enr-plot-avg-mode 1)"
+
+        elif args.kmer_enr_plot_avg_mode == 2:
+            avg_mode_str = "displaying the averaged log2FC values (--kmer-enr-plot-avg-mode 2)"
+        else:
+            avg_mode_str = "displaying the summed up log2FC values (--kmer-enr-plot-avg-mode 3)"
+
+        # Region annotations.
+        region_annotations, annotation_metadata = (None, None)
+        if add_region_annot:
+            reg_annot_file = os.path.join(out_folder, reg_annot_fn)
+            assert os.path.exists(reg_annot_file), "region annotations file \"%s\" not found" % (reg_annot_file)
+            region_annotations, annotation_metadata = (
+                read_region_annotations(reg_annot_file, return_metadata=True)
+            )
+
+        # Small hairpins (stem-loops) for plotted regions, scanned with genomic flanks.
+        hp_flank = 30  # Flank length added on both sides for hairpin scanning.
+        hp_max_energy = -5.0  # Maximum hairpin energy (kcal/mol) to report.
+        hp_ext_bed = os.path.join(out_folder, "kmer_enr_plot_hp_ext_regions.tmp.bed")
+        hp_ext_fa = os.path.join(out_folder, "kmer_enr_plot_hp_ext_regions.tmp.fa")
+        reg2hpseq_dic = get_ext_reg2seq_dic(reg2seq_dic, args.in_genome, hp_ext_bed, hp_ext_fa,
+                                            region_ids_list=plot_reg_ids_list,
+                                            k=hp_flank + 1)  # k-1 = flank length.
+        for tmp_file in [hp_ext_bed, hp_ext_fa]:
+            if os.path.exists(tmp_file):
+                os.remove(tmp_file)
+        reg2hairpins_dic = {reg_id: get_region_hairpins(ext_seq, max_energy=hp_max_energy)
+                            for reg_id, ext_seq in reg2hpseq_dic.items()}
+
+        report_plots_dic = plot_all_kmer_enr_tracks(reg2seq_dic, plot_reg_ids_list, tracks_dic,
+                                            out_folder, plot_pdf=args.plot_pdf,
+                                            plot_k=kmer_enr_plot_k,
+                                            genomic_coords=True,
+                                            plots_subfolder=plots_subfolder,
+                                            region_annotations=region_annotations,
+                                            extra_kmer_scores=other_log2_fc_dic,
+                                            annotation_metadata=annotation_metadata,
+                                            plot_abs_paths=args.plot_abs_paths,
+                                            average_mode=args.kmer_enr_plot_avg_mode,
+                                            reg2extseq_dic=reg2extseq_dic,
+                                            kmer2perc_dic=kmer2perc_dic,
+                                            kmer2per100k_dic=kmer2per100k_dic,
+                                            reg2hairpins_dic=reg2hairpins_dic,
+                                            hp_max_energy=hp_max_energy,
+                                            equal_scale=plot_equal_scale)
+
+        kmer_enr_style_html, kmer_enr_body_html, kmer_enr_script_html = get_plot_html_parts(report_plots_dic,
+                                                                                            selected_reg_id=max_reg_id)
+
+        # Plotted regions string.
+        plotted_regions_str = ", ".join(plot_reg_ids_list)
+
+        mdtext += """
+## K-mer enrichment plots ### {#kmer-enr-plots}
+
+Select input region for which to display k-mer enrichment plot:
+
+"""
+
+        mdtext += kmer_enr_body_html + "\n"
+
+
+        mdtext += """
+**Figure:** K-mer enrichment plots for selected input regions.
+%s
+Plotted regions: %s.
+The following k-mer tracks are displayed: FG/BG log2FC track for k=2 (for low-order composition), 
+as well as FG/BG log2FC, FG/MM log2FC and MM/BG log2FC tracks for k=%i (for higher-order k).
+Each track is produced with a sliding window of k, step size 1, %s.
+All k=%i tracks have same scale, to make them easily comparable (see [section](#kmer-enr-interpr) below for interpretation of log2FC values and their combinations).
+A high value in a log2FC track means that the k-mers overlapping with the position have high log2FC values themselves (see above 
+background statistics tables for exact values). Next we can check how the underlying k-mers rank in these tables. High ranking longer
+k-mers (ranked by FG/BG log2FC value, k>=5 tables) are especially interesting, since they can hint at higher-order 
+motifs important for RBP binding. To further validate this, we can compare the positional values in the FG/BG log2FC track with the 
+FG/MM log2FC and MM/BG log2FC values in the respective tracks. The [tables](#kmer-enr-interpr) below help with the interpretation of the three values 
+(i.e., if the k-mer is rather explained by low-order composition of the input regions or indeed exhibits a higher-order enrichment).
+
+&nbsp;
+
+""" %(mode_str, plotted_regions_str, kmer_enr_plot_max_k, avg_mode_str, kmer_enr_plot_max_k)
+
+        mdtext += get_kmer_enr_interpretation_md()
+
+        mdtext += "\n&nbsp;\n"
 
 
 
@@ -22937,7 +27464,7 @@ Only motifs with a pair count of >= %i appear in the plot.
             mdtext += '</tbody>' + "\n"
             mdtext += '</table>' + "\n"
             
-            mdtext += "\n&nbsp;\n&nbsp;\n"
+            # mdtext += "\n&nbsp;\n&nbsp;\n"
             mdtext += "\nColumn IDs have the following meanings: "
             mdtext += "**GO** &rarr; gene ontology (GO) ID, "
             mdtext += "**Term** &rarr; GO term / name, "
@@ -22981,11 +27508,1259 @@ No significant GO terms found due to no GO IDs associated with target genes. # o
     # OUTMD.write("%s\n" %(mdtext))
     # OUTMD.close()
 
+    # HTML head section.
+    html_head = """<!DOCTYPE html>
+<html>
+<head>
+<title>RBPBench - Search Report</title>
+%s
+
+<style>
+    body {
+        font-family: sans-serif;
+    }
+    .kmer {
+        font-family: monospace;
+    }
+    th, td {
+        border: 1px solid black;
+        padding: 8px;
+        text-align: center;
+    }
+    th {
+        background-color: #f2f2f2;
+    }
+    .page {
+        page-break-after: always;
+    }
+
+    .title-container {
+        display: flex;
+        align-items: center;
+    }
+    .title-container img {
+        margin-right: 10px;
+    }
+
+%s
+
+</style>
+
+%s
+
+</head>
+
+<div class="title-container">
+    <img src="%s" alt="Logo" width="175">
+    <h1>Search Report</h1>
+</div>
+
+
+<body>
+%s
+""" %(plotly_js_html, REPORT_LINK_CSS + toc_style_html, kmer_enr_style_html, logo_path_html, toc_panel_html)
+
+    # HTML tail section.
+    html_tail = """
+%s
+
+%s
+
+</body>
+
+</html>
+""" %(sorttable_js_html, kmer_enr_script_html)
+
+
     html_content = html_head + md2html + html_tail
 
     OUTHTML = open(html_out,"w")
     OUTHTML.write("%s\n" %(html_content))
     OUTHTML.close()
+
+
+################################################################################
+
+def get_highest_scoring_region(region_scores):
+    """
+    Return the region ID with the highest signed score.
+
+    Ties select the first ID in dictionary order. Empty input raises ValueError.
+
+    >>> get_highest_scoring_region({'r1': 1.0, 'r2': 3.0, 'r3': -2.0})
+    'r2'
+    >>> get_highest_scoring_region({'r1': -4.0, 'r2': -1.0})
+    'r2'
+    >>> get_highest_scoring_region({'r1': 2.0, 'r2': 2.0})
+    'r1'
+    >>> get_highest_scoring_region({})
+    Traceback (most recent call last):
+        ...
+    ValueError: region_scores must not be empty
+
+    """
+    if not region_scores:
+        raise ValueError('region_scores must not be empty')
+    return max(region_scores, key=region_scores.__getitem__)
+
+
+################################################################################
+
+def select_evenly_scoring_keys(region_scores, n, seed=None):
+    """
+    Select up to n unique IDs near evenly spaced max-to-min score targets.
+
+    For n=1, select a maximum-scoring ID. For larger n, visit targets from
+    maximum to minimum and choose the closest unused ID. Seeded random
+    tie-breaking is reproducible for the same dictionary key order. Scores
+    must be finite. Runtime is O(n * len(region_scores)).
+
+    >>> scores = {'low': -2.0, 'middle': 4.0, 'high': 10.0, 'other': 5.0}
+    >>> select_evenly_scoring_keys(scores, 1, seed=42)
+    ['high']
+    >>> select_evenly_scoring_keys(scores, 2, seed=42)
+    ['high', 'low']
+    >>> select_evenly_scoring_keys(scores, 3, seed=42)
+    ['high', 'middle', 'low']
+    >>> sorted(select_evenly_scoring_keys(scores, 10, seed=42))
+    ['high', 'low', 'middle', 'other']
+    >>> select_evenly_scoring_keys({}, 3)
+    []
+    >>> select_evenly_scoring_keys(scores, 0)
+    []
+    >>> ties = {'a': 1.0, 'b': 1.0, 'c': 1.0}
+    >>> selected = select_evenly_scoring_keys(ties, 2, seed=42)
+    >>> selected == select_evenly_scoring_keys(ties, 2, seed=42)
+    True
+    >>> len(selected) == len(set(selected)) == 2
+    True
+    >>> select_evenly_scoring_keys(scores, -1)
+    Traceback (most recent call last):
+        ...
+    ValueError: n must be non-negative
+    >>> select_evenly_scoring_keys({'bad': float('nan')}, 1)
+    Traceback (most recent call last):
+        ...
+    ValueError: Scores must be finite
+
+    """
+    if n < 0:
+        raise ValueError('n must be non-negative')
+    count = min(n, len(region_scores))
+    if count == 0:
+        return []
+    if any(not isfinite(score) for score in region_scores.values()):
+        raise ValueError('Scores must be finite')
+    highest = max(region_scores.values())
+    lowest = min(region_scores.values())
+    remaining = list(region_scores)
+    # Stable min() chooses the first tied key in this randomized order.
+    random.Random(seed).shuffle(remaining)
+    selected = []
+    for index in range(count):
+        fraction = index / (count - 1) if count > 1 else 0.0
+        target = highest * (1.0 - fraction) + lowest * fraction
+        key = min(remaining, key=lambda key: abs(region_scores[key] - target))
+        selected.append(key)
+        remaining.remove(key)
+    return selected
+
+
+################################################################################
+
+def get_top_scoring_ids(scores_dic, top_n,
+                        no_overlap=True):
+    """
+    Return IDs with the highest scores, in descending score order.
+
+    Ties preserve dictionary insertion order. If top_n exceeds the
+    dictionary size, return all IDs.
+
+    no_overlap:
+        If True, go through IDs in descending score order and skip IDs 
+        whose regions overlap with an already selected region (same 
+        chromosome, same strand, overlapping coordinates). Region ID 
+        format: chr1:42176864-42176948(-) (0-based start, see 
+        parse_region_string()). Fewer than top_n IDs are returned if 
+        not enough non-overlapping regions exist. IDs not in region
+        format are never treated as overlapping.
+
+    >>> get_top_scoring_ids({'a': 2.5, 'b': 5.0, 'c': 1.0}, 2)
+    ['b', 'a']
+    >>> get_top_scoring_ids({'a': 2, 'b': 2}, 1)
+    ['a']
+    >>> get_top_scoring_ids({}, 3)
+    []
+    >>> get_top_scoring_ids({'a': 2}, 0)
+    []
+    >>> d = {'chr1:100-200(+)': 9, 'chr1:150-250(+)': 8, 'chr1:150-250(-)': 7, 'chr1:200-300(+)': 6, 'chr2:100-200(+)': 5}
+    >>> get_top_scoring_ids(d, 3)
+    ['chr1:100-200(+)', 'chr1:150-250(-)', 'chr1:200-300(+)']
+    >>> get_top_scoring_ids(d, 10)
+    ['chr1:100-200(+)', 'chr1:150-250(-)', 'chr1:200-300(+)', 'chr2:100-200(+)']
+    >>> get_top_scoring_ids(d, 2, no_overlap=False)
+    ['chr1:100-200(+)', 'chr1:150-250(+)']
+
+    """
+    if top_n < 0:
+        raise ValueError('top_n must be non-negative')
+    sorted_ids = sorted(scores_dic, key=scores_dic.get, reverse=True)
+    if not no_overlap:
+        return sorted_ids[:top_n]
+
+    selected_ids = []
+    # (chr_id, strand) -> list of selected (start, end) intervals.
+    selected_regs_dic = defaultdict(list)
+    for reg_id in sorted_ids:
+        if len(selected_ids) >= top_n:
+            break
+        try:
+            chr_id, start, end, strand = parse_region_string(reg_id)
+        except ValueError:
+            selected_ids.append(reg_id)
+            continue
+        # Half-open BED intervals: overlap if start < other_end and other_start < end.
+        if any(start < sel_e and sel_s < end for sel_s, sel_e in selected_regs_dic[(chr_id, strand)]):
+            continue
+        selected_regs_dic[(chr_id, strand)].append((start, end))
+        selected_ids.append(reg_id)
+    return selected_ids
+
+
+################################################################################
+
+def extract_highest_pos_sc(tracks_dic, k):
+    """
+    Return region ID -> highest signed position score for the specified k.
+
+    Empty tracks raise ValueError; missing k tracks raise KeyError.
+
+    >>> tracks = {'r1': {5: [1.0, -2.0, 3.0]},
+    ...           'r2': {5: [-4.0, -1.0, -2.0]}}
+    >>> extract_highest_pos_sc(tracks, 5)
+    {'r1': 3.0, 'r2': -1.0}
+    >>> extract_highest_pos_sc({}, 5)
+    {}
+    >>> extract_highest_pos_sc({'empty': {5: []}}, 5)
+    Traceback (most recent call last):
+        ...
+    ValueError: Empty track for region 'empty', k=5
+
+    """
+    scores = {}
+    for region_id, tracks in tracks_dic.items():
+        track = tracks[k]
+        if not track:
+            raise ValueError(f'Empty track for region {region_id!r}, k={k}')
+        scores[region_id] = max(track)
+    return scores
+
+
+################################################################################
+
+def get_plot_html_parts(plots_dic,
+                        selected_reg_id=False):
+    """
+    
+    Return (style_html, body_html, script_html) for an embeddable viewer.
+
+    Supply (display label, PNG path) pairs with paths relative to the final
+    report. Insert style in the head, body in the page, and script after body.
+    Element IDs must be unique: include this viewer once per HTML page.
+    No headings or descriptive text are included. Empty plots give an empty body.
+    """
+
+    first_reg_id = False
+    if selected_reg_id:
+        assert selected_reg_id in plots_dic, f"selected_reg_id {selected_reg_id} not in plots_dic!"
+        first_reg_id = selected_reg_id
+    else:
+        for reg_id in plots_dic:
+            first_reg_id = reg_id
+            break
+    first_src = plots_dic[first_reg_id]
+    first_label = first_reg_id
+
+    options = f'<option value="{first_src}">{first_label}</option>'
+    for reg_id in plots_dic:
+        if reg_id == first_label:
+            continue
+        options += f'<option value="{plots_dic[reg_id]}">{reg_id}</option>'
+
+    body_html = f'''<select id="plot-select" aria-label="Select plot">{options}</select>
+<div id="plot-window"><img id="plot-image" src="{first_src}" alt="{first_label}"
+ tabindex="0" role="button" aria-label="Toggle plot resolution" aria-pressed="false"></div>
+''' if plots_dic else ''
+    style_html = '''<style>
+#plot-select { max-width: 100%; padding: 6px; }
+#plot-window { width: fit-content; max-width: 100%; overflow: auto; border: 1px solid #aaa; }
+#plot-image { display: block; width: auto; height: auto; cursor: zoom-in;
+ max-width: min(1200px, calc(100vw - 60px)); max-height: 85vh; }
+#plot-window.native { width: 1200px; height: 900px; height: min(900px, 80vh); }
+#plot-window.native #plot-image { max-width: none; max-height: none; cursor: zoom-out; }
+#plot-image:focus-visible { outline: 2px solid #2459b3; outline-offset: -2px; }
+</style>'''
+    script_html = '''<script>
+(() => {
+const select = document.getElementById('plot-select');
+const image = document.getElementById('plot-image');
+const viewer = document.getElementById('plot-window');
+if (image) {
+  function setNative(native) {
+    viewer.classList.toggle('native', native);
+    image.setAttribute('aria-pressed', String(native));
+    viewer.scrollTop = 0;
+    viewer.scrollLeft = 0;
+  }
+  function toggleResolution() { setNative(!viewer.classList.contains('native')); }
+  image.addEventListener('click', toggleResolution);
+  image.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      toggleResolution();
+    }
+  });
+  function showSelectedPlot() {
+    setNative(false);
+    image.src = select.value;
+    image.alt = select.selectedOptions[0].textContent;
+  }
+  select.addEventListener('change', showSelectedPlot);
+  function resetPlotSelection() {
+    select.selectedIndex = 0;
+    showSelectedPlot();
+  }
+  resetPlotSelection();
+  window.addEventListener('pageshow', resetPlotSelection);
+}
+})();
+</script>
+'''
+    return style_html, body_html, script_html
+
+
+################################################################################
+
+def plot_all_kmer_enr_tracks(in_seqs_dic, plot_reg_ids_list, tracks_dic, out_folder, 
+                             plot_pdf=False,
+                             plot_k=None,
+                             genomic_coords=True,
+                             plots_subfolder="html_report_plots",
+                             region_annotations=None,
+                             extra_kmer_scores=None, 
+                             annotation_metadata=None,
+                             plot_abs_paths=False,
+                             average_mode=3,
+                             reg2extseq_dic=None,
+                             kmer2perc_dic=None,
+                             kmer2per100k_dic=None,
+                             reg2hairpins_dic=None,
+                             hp_max_energy=None,
+                             equal_scale=False):
+    """
+    Save one PNG per sequence, plus PDFs when requested.
+
+    kmer2perc_dic:
+        k-mer -> percentage of input regions containing k-mer. If given,
+        add "% regions k-mer" track (for highest plot k) below sequence track.
+    reg2hairpins_dic:
+        Region ID -> list of hairpins in region coordinates (from 
+        get_region_hairpins()). If given, add "Hairpins" track.
+    hp_max_energy:
+        Energy cutoff used for hairpins (only for track title).
+
+    reg2extseq_dic:
+        Region ID -> extended sequence (lowercase flanks) mapping, from 
+        get_ext_reg2seq_dic(). Used instead of in_seqs_dic sequences to 
+        calculate extra_kmer_scores tracks if average_mode=1.
+
+    Numbered, sanitized filenames avoid collisions and paths in sequence IDs.
+
+    plot_abs_paths:
+        Store absolute plot paths in HTML.
+
+    genomic_coords=True,
+    if not in_regs_dic is None.
+
+
+    """
+
+    plots_folder = plots_subfolder  # Plot path stored in HTML.
+    plots_out_folder = os.path.join(out_folder, plots_folder)  # Plot path.
+    if plot_abs_paths:
+        plots_folder = plots_out_folder
+
+
+    # plot_path = plots_folder + "/" + cooc_plot_plotly
+
+    # plots_folder = os.path.join(out_folder, 'plots')
+    # if os.path.islink(plots_folder):
+    #     os.unlink(plots_folder)
+    # elif os.path.isdir(plots_folder):
+    #     shutil.rmtree(plots_folder)
+    # os.makedirs(plots_folder, exist_ok=True)
+
+    reg_coords = None
+    # plot_path = plots_folder + "/" + cooc_plot_plotly
+    report_plots_dic = {}
+
+    for idx, reg_id in enumerate(plot_reg_ids_list):
+
+        if genomic_coords:
+            # Based on reg_id format (e.g. chr1:42176864-42176948(-)) return list: [chr_id, start, end, strand].
+            reg_coords = parse_region_string(reg_id)
+
+        reg_seq = in_seqs_dic[reg_id]
+
+        png_file_plot = os.path.join(plots_out_folder, "kmer_enrichment_plot_%i.png" %(idx+1))
+        png_file_html = os.path.join(plots_folder, "kmer_enrichment_plot_%i.png" %(idx+1))
+
+        pdf_file_plot = None
+        if plot_pdf:
+            pdf_file_plot = os.path.join(plots_out_folder, "kmer_enrichment_plot_%i.pdf" %(idx+1))
+
+        report_plots_dic[reg_id] = png_file_html
+
+        annotation_df = None
+        extra_tracks = None
+
+        if extra_kmer_scores is not None:
+            highest_k = max(range(2, 7) if plot_k is None else plot_k)
+            track_seq = reg_seq
+            if average_mode == 1 and reg2extseq_dic is not None:
+                track_seq = reg2extseq_dic[reg_id]
+            extra_tracks = {name: create_kmer_fc_track(track_seq, scores, highest_k, average_mode=average_mode)
+                            for name, scores in extra_kmer_scores.items()}
+        
+        if region_annotations is not None and reg_coords is not None:
+            annotation_df = region_annotations_to_df(len(reg_seq), region_annotations.get(reg_id, []))
+        
+        plot_kmer_enr_tracks(reg_id, reg_seq, tracks_dic[reg_id], png_file_plot,
+                             pdf_file_plot, plot_k=plot_k,
+                             region=reg_coords,
+                             annotation_df=annotation_df, extra_tracks=extra_tracks,
+                             annotation_metadata=(annotation_metadata or {}).get(reg_id),
+                             equal_scale=equal_scale,
+                             kmer2perc_dic=kmer2perc_dic,
+                             kmer2per100k_dic=kmer2per100k_dic,
+                             kmer_perc_seq=(reg2extseq_dic or {}).get(reg_id),
+                             hairpins=None if reg2hairpins_dic is None else reg2hairpins_dic.get(reg_id, []),
+                             hp_max_energy=hp_max_energy)
+
+    return report_plots_dic
+
+
+################################################################################
+
+def plot_kmer_enr_tracks(seq_id, seq, tracks, out_png, out_pdf=None,
+                         plot_k=None, region=None, annotation_df=None,
+                         extra_tracks=None, annotation_metadata=None,
+                         equal_scale=False,
+                         kmer2perc_dic=None,
+                         kmer2per100k_dic=None,
+                         kmer_perc_seq=None,
+                         hairpins=None,
+                         hp_max_energy=None):
+    """
+    Plot a unit-height sequence logo above selected signed k-mer logos.
+
+    Positions are 1-based and follow input sequence orientation. BED region
+    metadata enables genomic labels, descending for minus-strand sequences. Negative
+    scores appear below zero, with the default Logomaker glyph orientation.
+
+    region:
+        List with format: [chr_id, start_0, end_0, strand]
+    kmer2perc_dic:
+        k-mer -> percentage of input regions containing k-mer (0-100).
+        If given, add "% regions k-mer" track below the sequence track,
+        showing one semi-transparent rectangle per k-mer (k = highest 
+        selected plot k) over the positions it covers.
+    kmer2per100k_dic:
+        k-mer -> k-mer occurrences per 100 k-mer positions (observed_c_per_100k).
+        If given, add "# matches / 100" track (same style as "% regions k-mer"
+        track) below the "% regions k-mer" track (or the sequence track).
+    kmer_perc_seq:
+        Optional sequence used to get the k-mers for the "% regions k-mer"
+        (and "# matches / 100") track, with leading / trailing lowercase flanks (e.g. from 
+        get_ext_reg2seq_dic()), so k-mers overlapping region ends are 
+        also shown (clipped at region ends). Uppercase part must equal seq.
+        If None, use seq.
+    hairpins:
+        List of hairpins in sequence coordinates (from get_region_hairpins()).
+        If given (also if empty), add "Hairpins" track (base pair arcs) below
+        the rectangle tracks.
+    hp_max_energy:
+        Energy cutoff used for hairpins (only for track title).
+
+    """
+    if not seq:
+        raise ValueError(f'Cannot plot an empty sequence: {seq_id}')
+    selected_k = list(dict.fromkeys(range(2, 7) if plot_k is None else plot_k))
+    if not selected_k or any(k not in range(2, 7) for k in selected_k):
+        raise ValueError('Select at least one plot k from 2 through 6')
+    score_rows = [(k, 'bg_log2_fc', tracks[k]) for k in selected_k]
+    highest_k = max(selected_k)
+    if extra_tracks:
+        insertion = selected_k.index(highest_k) + 1
+        score_rows[insertion:insertion] = [
+            (highest_k, name, extra_tracks[name])
+            for name in ('markov_log2_fc', 'markov_bg_log2_fc')
+        ]
+    shared_limits = None
+    if equal_scale:
+        same_k_scores = [scores for k, _, scores in score_rows if k == highest_k]
+        ymin = min(0.0, min(min(scores) for scores in same_k_scores))
+        ymax = max(0.0, max(max(scores) for scores in same_k_scores))
+        if ymin == ymax:
+            ymin -= 1.0
+            ymax += 1.0
+        pad = 0.1 * max(abs(ymin), abs(ymax), 1e-8)
+        shared_limits = (ymin - pad, ymax + pad)
+    # Rectangle (k-mer value) tracks below sequence track: (dic, ylabel, title).
+    rect_tracks = []
+    if kmer2perc_dic is not None:
+        rect_tracks.append((kmer2perc_dic, '% regions\nk-mer',
+                            f'% regions k-mer | k={highest_k} | Percentage of input regions containing k-mer'))
+    if kmer2per100k_dic is not None:
+        rect_tracks.append((kmer2per100k_dic, '# matches\n/ 100',
+                            f'# matches / 100 | k={highest_k} | K-mer occurrences per 100 k-mer positions in input regions'))
+    n_rect = len(rect_tracks)
+    has_hp = hairpins is not None
+    height_ratios = [0.35] + [0.6] * n_rect + ([0.48] if has_hp else []) + [1] * len(score_rows)
+    has_annotation = annotation_df is not None and region is not None
+    if has_annotation:
+        height_ratios.append(0.35)
+    fig, axes = plt.subplots(
+        len(height_ratios), 1, figsize=(18, 2.4 * sum(height_ratios)), sharex=True,
+        gridspec_kw={'height_ratios': height_ratios},
+    )
+    colors = {'A': 'green', 'C': 'blue', 'G': 'orange', 'T': 'red', 'N': 'gray'}
+    # Sequence + k-mer score logo axes (skipping rectangle + hairpin track axes).
+    n_extra = n_rect + has_hp
+    logo_axes = [axes[0]] + list(axes[1 + n_extra:1 + n_extra + len(score_rows)])
+    try:
+        for idx, (rect_dic, ylabel, title) in enumerate(rect_tracks):
+            plot_kmer_perc_track(axes[1 + idx], seq, rect_dic, highest_k,
+                                 perc_seq=kmer_perc_seq,
+                                 ylabel=ylabel, title=title)
+        if has_hp:
+            plot_hairpin_track(axes[1 + n_rect], hairpins, len(seq),
+                               max_energy=hp_max_energy)
+        for row, ax in enumerate(logo_axes):
+            k, metric, scores = (None, None, None) if row == 0 else score_rows[row - 1]
+            df = sequence_scores_to_logo_df(seq, scores)
+            Logo(df, ax=ax, baseline_width=0.5, color_scheme=colors)
+            ax.axhline(0.0, color='black', linewidth=0.5)
+            ymin = float(df.clip(upper=0).sum(axis=1).min())
+            ymax = float(df.clip(lower=0).sum(axis=1).max())
+            if ymin == ymax:
+                ymin -= 1.0
+                ymax += 1.0
+            pad = 0.1 * max(abs(ymin), abs(ymax), 1e-8)
+            ax.set_ylim(ymin - pad, ymax + pad)
+            if k == highest_k and shared_limits is not None:
+                ax.set_ylim(*shared_limits)
+            ax.spines['right'].set_visible(False)
+            ax.spines['top'].set_visible(False)
+            if row == 0:
+                ax.set_title(f'Sequence track | Sequence ID: {seq_id}', fontsize=9)
+                ax.set_ylabel('sequence')
+                ax.set_yticks([])
+            else:
+                metric_label = {
+                    'bg_log2_fc': 'FG/BG log2FC',
+                    'markov_log2_fc': 'FG/MM log2FC',
+                    'markov_bg_log2_fc': 'MM/BG log2FC',
+                }[metric]
+                ax.set_title(f'K-mer fold change track | k={k} | {metric_label}', fontsize=9)
+                ax.set_ylabel(metric_label)
+        if has_annotation:
+            ax = axes[-1]
+            Logo(annotation_df, ax=ax, baseline_width=0.0)
+            ax.set_ylim(0.0, 1.05)
+            ax.set_yticks([])
+            ax.set_ylabel('annotation')
+            ax.set_title(annotation_track_title(annotation_metadata or {}), fontsize=9)
+            ax.spines['right'].set_visible(False)
+            ax.spines['top'].set_visible(False)
+        axes[-1].set_xlim(0.5, len(seq) + 0.5)
+        # Align labels to multiples of 10 in the displayed coordinate system.
+        ticks = [position for position in range(1, len(seq) + 1)
+                 if (position if region is None else
+                     sequence_position_to_genomic_1based(position - 1, region)) % 10 == 0]
+        if not ticks:
+            ticks = [1]  # Keep short sequences/regions labeled.
+        axes[-1].set_xticks(ticks)
+        if region is None:
+            axes[-1].set_xlabel('Sequence position (1-based)')
+        else:
+            axes[-1].set_xticklabels([
+                str(sequence_position_to_genomic_1based(position - 1, region))
+                for position in ticks
+            ])
+            axes[-1].set_xlabel(f'Genomic position (1-based) | {region[0]} ({region[3]})')
+        fig.tight_layout()
+        fig.savefig(out_png, dpi=100, bbox_inches='tight')
+        if out_pdf is not None:
+            fig.savefig(out_pdf, bbox_inches='tight')
+    finally:
+        plt.close(fig)
+
+
+################################################################################
+
+def plot_kmer_perc_track(ax, seq, kmer2perc_dic, k,
+                         perc_seq=None,
+                         color="steelblue",
+                         alpha=0.2,
+                         ylabel="% regions k-mer",
+                         title=None):
+    """
+    Plot "% regions k-mer" track into ax: one rectangle per k-mer of length k
+    in seq, spanning the k positions the k-mer covers (x-axis: 1-based 
+    positions, as in plot_kmer_enr_tracks()), with height = percentage of 
+    input regions containing the k-mer (from kmer2perc_dic). Low alpha 
+    keeps overlapping rectangles visible. K-mers with non-ACGT bases or 
+    not in kmer2perc_dic are skipped.
+
+    perc_seq:
+        Optional sequence with leading / trailing lowercase flanks (uppercase
+        part = seq). If given, k-mers are taken from perc_seq, so k-mers 
+        overlapping region ends are also drawn (clipped at region ends).
+    ylabel, title:
+        Track y-axis label and title. Track can thus also be used for other 
+        k-mer values (e.g. "# matches / 100" track). If title is None, use 
+        default "% regions k-mer" title.
+
+    Return list of (start_0, perc) for plotted k-mers (start_0 relative to seq).
+
+    >>> fig, ax = plt.subplots()
+    >>> plot_kmer_perc_track(ax, "ACGTA", {"ACG": 10.0, "CGT": 5.0}, 3)
+    [(0, 10.0), (1, 5.0)]
+    >>> plot_kmer_perc_track(ax, "ACGTA", {"AAC": 20.0, "TAG": 1.0}, 3, perc_seq="aACGTAg")
+    [(-1, 20.0), (3, 1.0)]
+    >>> plt.close(fig)
+
+    """
+    offset = 0
+    kmer_seq = seq.upper()
+    if perc_seq is not None:
+        offset = len(perc_seq) - len(perc_seq.lstrip("acgtun"))
+        kmer_seq = perc_seq.upper()
+    kmer_seq = kmer_seq.replace("U", "T")
+
+    plotted = []
+    for i in range(len(kmer_seq) - k + 1):
+        kmer = kmer_seq[i:i + k]
+        if any(base not in "ACGT" for base in kmer):
+            continue
+        perc = kmer2perc_dic.get(kmer)
+        if not perc:
+            continue
+        start = i - offset  # 0-based start relative to seq.
+        ax.add_patch(Rectangle((start + 0.5, 0), width=k, height=perc,
+                               facecolor=color, edgecolor=color,
+                               linewidth=0.8, alpha=alpha))
+        plotted.append((start, perc))
+
+    ymax = max([perc for _, perc in plotted], default=0.0)
+    ax.set_ylim(0, ymax * 1.1 if ymax > 0 else 1.0)
+    ax.spines["right"].set_visible(False)
+    ax.spines["top"].set_visible(False)
+    if title is None:
+        title = f"% regions k-mer | k={k} | Percentage of input regions containing k-mer"
+    ax.set_ylabel(ylabel, fontsize=9)
+    ax.set_title(title, fontsize=9)
+    return plotted
+
+
+################################################################################
+
+def get_region_hairpins(ext_seq, **kwargs):
+    """
+    Find small hairpins (find_small_hairpins()) in sequence ext_seq, which 
+    can contain leading / trailing lowercase flanks (e.g. from 
+    get_ext_reg2seq_dic()), and return hairpins overlapping the uppercase 
+    region part, with coordinates relative to the region (i.e., coordinates
+    can be negative or >= region length for hairpins extending into flanks).
+    Hairpins located completely inside flanks are not returned.
+
+    kwargs:
+        Passed to find_small_hairpins() (e.g. max_energy).
+
+    Histone stem-loop, with stem extended by one A-U pair into the flanks:
+
+    >>> hps = get_region_hairpins("aaaatGGCCCTTTTCAGGGCCaaaaa")
+    >>> [(h["start"], h["end"], h["loop_start"], h["loop_end"], h["energy"]) for h in hps]
+    [(-1, 17, 6, 10, -11.5)]
+    >>> hps[0]["pairs"][:2]
+    [(-1, 16), (0, 15)]
+
+    Hairpin only in flank is not returned:
+
+    >>> get_region_hairpins("ggccctttttcagggccTTTTTTTTTTTT")
+    []
+
+    """
+    offset = len(ext_seq) - len(ext_seq.lstrip("acgtun"))
+    reg_len = len(ext_seq.strip("acgtun"))
+    region_hps = []
+    for h in find_small_hairpins(ext_seq, **kwargs):
+        start = h["start"] - offset
+        end = h["end"] - offset
+        if end <= 0 or start >= reg_len:
+            continue
+        hp = dict(h)
+        hp["start"], hp["end"] = start, end
+        hp["loop_start"] = h["loop_start"] - offset
+        hp["loop_end"] = h["loop_end"] - offset
+        hp["pairs"] = [(i - offset, j - offset) for i, j in h["pairs"]]
+        region_hps.append(hp)
+    return region_hps
+
+
+################################################################################
+
+def plot_hairpin_track(ax, hairpins, seq_len,
+                       color="#76a2c7",
+                       max_energy=None):
+    """
+    Plot "Hairpins" track into ax: for each hairpin, one arc per base pair
+    (nested arcs = stem), plus hairpin energy (kcal/mol) above the hairpin.
+    x-axis: 1-based sequence positions (as in plot_kmer_enr_tracks()). 
+    Hairpins (arcs) extending beyond the sequence are clipped at sequence ends.
+
+    hairpins:
+        List of hairpins in sequence coordinates (from get_region_hairpins()).
+    seq_len:
+        Sequence length (for placing "no hairpins" note).
+    max_energy:
+        Energy cutoff used for finding hairpins (only for title / note).
+
+    Return number of plotted hairpins.
+
+    >>> fig, ax = plt.subplots()
+    >>> plot_hairpin_track(ax, get_region_hairpins("aaaatGGCCCTTTTCAGGGCCaaaaa"), 16)
+    1
+    >>> plot_hairpin_track(ax, [], 16)
+    0
+    >>> plt.close(fig)
+
+    """
+    max_height = 0.0
+    for h in hairpins:
+        for i, j in h["pairs"]:
+            span = j - i
+            # Semi-ellipse arc between paired positions (1-based x = 0-based + 1).
+            ax.add_patch(Arc(((i + j) / 2 + 1, 0), width=span, height=2 * span,
+                             theta1=0, theta2=180, color=color, linewidth=1.2))
+            max_height = max(max_height, span)
+        outer_i, outer_j = h["pairs"][0]
+        loop_center = (h["loop_start"] + h["loop_end"] - 1) / 2 + 1
+        ax.text(loop_center, (outer_j - outer_i) * 1.05, f'{h["energy"]:.1f}',
+                ha="center", va="bottom", fontsize=8, color=color, clip_on=True)
+
+    ax.set_ylim(0, max_height * 1.35 if max_height > 0 else 1.0)
+    ax.set_yticks([])
+    ax.spines["right"].set_visible(False)
+    ax.spines["top"].set_visible(False)
+    ax.set_ylabel("hairpins", fontsize=9)
+    energy_str = f"dG <= {max_energy} kcal/mol | " if max_energy is not None else ""
+    ax.set_title(f"Hairpins | {energy_str}Simplified Turner 2004 energies | Stem-loop arcs, label = dG (kcal/mol)", fontsize=9)
+    if not hairpins:
+        ax.text((seq_len + 1) / 2, 0.5, "No hairpins found", ha="center", va="center",
+                fontsize=8, color="gray")
+    return len(hairpins)
+
+
+################################################################################
+
+def annotation_track_title(metadata):
+    """
+    Format distinct annotation metadata values in encounter order.
+    """
+    fields = [('Transcript ID', 'tr_id'), ('Transcript biotype', 'tr_biotype'),
+              ('Gene name', 'gene_name')]
+    return 'Genome annotation track' + ''.join(
+        f" | {label}: {', '.join(metadata.get(key, [])) or 'N/A'}"
+        for label, key in fields)
+
+
+################################################################################
+
+def sequence_position_to_genomic_1based(seq_pos, region):
+    """
+    Map a zero-based sequence position using BED start/end and strand.
+
+    >>> sequence_position_to_genomic_1based(0, ['chr1', 100, 104, '+'])
+    101
+    >>> sequence_position_to_genomic_1based(3, ['chr1', 100, 104, '+'])
+    104
+    >>> sequence_position_to_genomic_1based(0, ['chr1', 100, 104, '-'])
+    104
+    >>> sequence_position_to_genomic_1based(3, ['chr1', 100, 104, '-'])
+    101
+
+    """
+    if region[3] == '+':
+        return int(region[1]) + int(seq_pos) + 1
+    if region[3] == '-':
+        return int(region[2]) - int(seq_pos)
+    raise ValueError(f'Invalid strand in BED region: {region[3]!r}')
+
+
+################################################################################
+
+def sequence_scores_to_logo_df(seq, scores=None):
+    """
+    Assign each position's signed score to its nucleotide column.
+
+    With no scores, use unit heights for the sequence track. Include N so
+    ambiguous positions remain visible in that track.
+
+    >>> df = sequence_scores_to_logo_df('aUN', [2.0, -1.0, 0.0])
+    >>> float(df.loc[1, 'A']), float(df.loc[2, 'T']), float(df.loc[3, 'N'])
+    (2.0, -1.0, 0.0)
+    >>> sequence_scores_to_logo_df('AN').sum(axis=1).tolist()
+    [1.0, 1.0]
+
+    """
+    seq = seq.upper().replace('U', 'T')
+    if scores is None:
+        scores = [1.0] * len(seq)
+    if len(scores) != len(seq):
+        raise ValueError('Sequence and score track lengths must match')
+    columns = list('ACGT')
+    if any(base not in 'ACGT' for base in seq):
+        columns.append('N')
+    df = pd.DataFrame(0.0, index=range(1, len(seq) + 1), columns=columns)
+    for position, (base, score) in enumerate(zip(seq, scores), start=1):
+        df.loc[position, base if base in 'ACGT' else 'N'] = score
+    return df
+
+
+################################################################################
+
+def region_annotations_to_df(length, intervals):
+    """
+    Build a logo matrix from sequence-oriented offsets; gaps receive X.
+
+    Overlapping distinct codes share unit height equally.
+
+    >>> df = region_annotations_to_df(4, [(0, 2, 'T'), (1, 3, 'G')])
+    >>> df['X'].tolist()
+    [0.0, 0.0, 0.0, 1.0]
+    >>> float(df.loc[2, 'T']), float(df.loc[2, 'G'])
+    (0.5, 0.5)
+
+    """
+    labels = [set() for _ in range(length)]
+    for start, end, code in intervals:
+        if start < 0 or end > length or end <= start:
+            raise ValueError(f'Annotation interval [{start}, {end}) outside sequence length {length}')
+        for position in range(start, end):
+            labels[position].add(code)
+    df = pd.DataFrame(0.0, index=range(1, length + 1), columns=list('XIEFTCG'))
+    for position, codes in enumerate(labels, start=1):
+        codes = codes or {'X'}
+        for code in codes:
+            df.loc[position, code] = 1.0 / len(codes)
+    return df
+
+
+################################################################################
+
+def read_region_annotations(path, return_metadata=False):
+    """
+    Read offsets and optionally distinct transcript/gene metadata per region.
+
+    Missing metadata columns in older tables are supported.
+
+    """
+    regions = {}
+    metadata = {}
+    with open(path, newline='') as handle:
+        reader = csv.DictReader(handle, delimiter='\t')
+        required = {'region_id', 'start_offset', 'end_offset', 'annotations'}
+        if not required.issubset(reader.fieldnames or []):
+            raise ValueError('--region-annot is missing required columns')
+        for row in reader:
+            try:
+                start, end = int(row['start_offset']), int(row['end_offset'])
+            except (TypeError, ValueError) as error:
+                raise ValueError(f'Invalid annotation offsets at line {reader.line_num}') from error
+            if start < 0 or end <= start:
+                raise ValueError(f'Invalid annotation interval at line {reader.line_num}')
+            label = row['annotations']
+            if label not in annot2olc_dic:  # Should be non-coding RNA exon annotations.
+                label = "exon"
+                # raise ValueError(f'Unknown annotation label at line {reader.line_num}: {label!r}')
+            regions.setdefault(row['region_id'], []).append((start, end, annot2olc_dic[label]))
+            details = metadata.setdefault(row['region_id'],
+                                          {key: [] for key in ('tr_id', 'tr_biotype', 'gene_name')})
+            for key, values in details.items():
+                value = (row.get(key) or '').strip()
+                if value and value not in ('.', 'NA') and value not in values:
+                    values.append(value)
+    return (regions, metadata) if return_metadata else regions
+
+
+################################################################################
+
+def parse_region_string(region_str):
+    """
+    Extract [chromosome, start, end, strand] from region ID string.
+
+    >>> parse_region_string('chr1:42176864-42176948(-)')
+    ['chr1', 42176864, 42176948, '-']
+    >>> parse_region_string('chr5:0-73(+)')
+    ['chr5', 0, 73, '+']
+    >>> parse_region_string('chrUn_GL000220v1:10-20(-)')
+    ['chrUn_GL000220v1', 10, 20, '-']
+    >>> parse_region_string('chr1:20-10(+)')
+    Traceback (most recent call last):
+        ...
+    ValueError: Region end must be greater than or equal to start
+    >>> parse_region_string('chr1:10-20')
+    Traceback (most recent call last):
+        ...
+    ValueError: Invalid region string: 'chr1:10-20'
+
+    """
+
+    match = re.fullmatch(r'([^\s:]+):(\d+)-(\d+)\(([+-])\)', region_str)
+    if match is None:
+        raise ValueError(f'Invalid region string: {region_str!r}')
+    chromosome, start, end, strand = match.groups()
+    start, end = int(start), int(end)
+    if end < start:
+        raise ValueError('Region end must be greater than or equal to start')
+    return [chromosome, start, end, strand]
+
+
+################################################################################
+
+def create_kmer_fc_tracks(in_seqs_dic, kmer_fc_dic, average_mode=3):
+    """
+    Return tracks indexed by sequence ID, then k (2 through 6).
+
+    Creates mapping: 
+    region_id -> k -> [pos1_val, pos2_val, ...] 
+
+    """
+    return {
+        seq_id: {k: create_kmer_fc_track(seq, kmer_fc_dic, k, average_mode=average_mode)
+                 for k in range(2, 7)}
+        for seq_id, seq in in_seqs_dic.items()
+    }
+
+
+################################################################################
+
+def create_kmer_fc_track(seq, kmer_fc_dic, k, upper_dna=False,
+                         average_mode=3):
+    """
+    Sum each window's signed score over all k positions it covers,
+    optionally averaged.
+
+    Missing k-mers and windows containing non-ACGT bases contribute zero.
+    Optionally normalize case and U without removing bases, preserving
+    sequence positions (typically not needed since sequences already upper DNA).
+
+    average_mode:
+        1: Averaged track with accurate ends. Leading and trailing lowercase
+           parts of seq are treated as flanking context (e.g. from 
+           get_ext_reg2seq_dic(), extended by k-1): they are used for scoring 
+           (case-insensitive), and then removed from the returned track, 
+           so the track covers only the uppercase part. Each position's 
+           sum is divided by k. If seq has no lowercase flanks, this 
+           is identical to average_mode=2.
+        2: Each position's sum is divided by k (no flank removal, lowercase
+           bases are treated as non-ACGT unless upper_dna=True). Interior
+           positions get the window average, while edge positions (and
+           positions next to non-ACGT bases) are shrunk toward 0.
+        3: No averaging, only summing.
+
+    >>> create_kmer_fc_track('ACGT', {'AC': 1.0, 'CG': -2.0, 'GT': 3.0}, 2)
+    [1.0, -1.0, 1.0, 3.0]
+    >>> create_kmer_fc_track('AAAA', {'AAA': -0.5}, 3)
+    [-0.5, -1.0, -1.0, -0.5]
+    >>> create_kmer_fc_track('ACNAC', {'AC': 2.0}, 2)
+    [2.0, 2.0, 0.0, 2.0, 2.0]
+    >>> create_kmer_fc_track('au', {'AT': 1.5}, 2, upper_dna=True)
+    [1.5, 1.5]
+    >>> create_kmer_fc_track('AC', {'ACG': 1.0}, 3)
+    [0.0, 0.0]
+    >>> create_kmer_fc_track('', {}, 2)
+    []
+    >>> create_kmer_fc_track('ACGT', {'AC': 1.0, 'CG': -2.0, 'GT': 3.0}, 2, average_mode=2)
+    [0.5, -0.5, 0.5, 1.5]
+    >>> create_kmer_fc_track('AAAA', {'AA': 1.0}, 2, average_mode=2)
+    [0.5, 1.0, 1.0, 0.5]
+    >>> create_kmer_fc_track('ACNAC', {'AC': 2.0}, 2, average_mode=2)
+    [1.0, 1.0, 0.0, 1.0, 1.0]
+    >>> create_kmer_fc_track('aAAAAa', {'AA': 1.0}, 2, average_mode=1)
+    [1.0, 1.0, 1.0, 1.0]
+    >>> create_kmer_fc_track('acGTac', {'AC': 1.0, 'CG': -2.0, 'GT': 3.0}, 2, average_mode=1)
+    [0.5, 1.5]
+    >>> create_kmer_fc_track('AAAA', {'AA': 1.0}, 2, average_mode=1)
+    [0.5, 1.0, 1.0, 0.5]
+    >>> create_kmer_fc_track('ggAAAAt', {'AA': 1.0}, 3, average_mode=1)
+    [0.0, 0.0, 0.0, 0.0]
+    >>> create_kmer_fc_track('ggAAAAt', {'AAA': 1.0}, 3, average_mode=1)
+    [0.3333333333333333, 0.6666666666666666, 0.6666666666666666, 0.3333333333333333]
+
+    """
+    if k < 1:
+        raise ValueError('k must be positive')
+    assert average_mode in [1, 2, 3], "invalid average_mode %s (should be 1, 2 or 3)" %(str(average_mode))
+
+    # Flank (leading / trailing lowercase) lengths for average_mode=1.
+    up_len = 0
+    down_len = 0
+    if average_mode == 1:
+        up_len = len(seq) - len(seq.lstrip('acgtun'))
+        if up_len < len(seq):
+            down_len = len(seq) - len(seq.rstrip('acgtun'))
+        seq = seq.upper()
+
+    if upper_dna:
+        seq = seq.upper().replace('U', 'T')
+    track = [0.0] * len(seq)
+    for start in range(len(seq) - k + 1):
+        kmer = seq[start:start + k]
+        if any(base not in 'ACGT' for base in kmer):
+            continue
+        value = kmer_fc_dic.get(kmer, 0.0)
+        for position in range(start, start + k):
+            track[position] += value
+    if average_mode in [1, 2]:
+        track = [s / k for s in track]
+    if average_mode == 1:
+        track = track[up_len:len(track) - down_len]
+    return track
+
+
+################################################################################
+
+def get_ext_reg2seq_dic(reg2seq_dic, in_genome_fa, out_bed, out_fa,
+                        region_ids_list=None,
+                        k=6,
+                        print_warnings=True):
+    """
+    Extend regions in region_ids_list by k-1 nt on both sides, write them
+    to out_bed, extract the extended sequences from in_genome_fa into out_fa,
+    and read them back in.
+
+    reg2seq_dic:
+        region ID -> region sequence mapping.
+    region_ids_list:
+        regions to extend out of reg2seq_dic. If None, extend all regions
+        in reg2seq_dic. Region ID format:
+        chr:start-end(strand), e.g. chr9:127813735-127813833(+)
+    k:
+        k-1 extension applied on both sides.
+
+    Return reg2extseq_dic, with mapping:
+    region ID (not extended ID!) -> extended sequence, with lowercase
+    letters marking the flanks (uppercase middle part = region sequence).
+
+    Output BED format example (k=6):
+    chr9	127813730	127813838	chr9:127813735-127813833(+)	0	+
+
+    >>> reg2seq_dic = {"chr1:5-10(+)": "GGGTT", "chr2:5-10(-)": "AACCC"}
+    >>> region_ids_list = ["chr1:5-10(+)", "chr2:5-10(-)"]
+    >>> get_ext_reg2seq_dic(reg2seq_dic, "test_data/test2.fa", "test_data/test2.ext.tmp.bed", "test_data/test2.ext.tmp.fa", k=3)
+    {'chr1:5-10(+)': 'aaGGGTTcc', 'chr2:5-10(-)': 'ggAACCCtt'}
+    >>> get_ext_reg2seq_dic(reg2seq_dic, "test_data/test2.fa", "test_data/test2.ext.tmp.bed", "test_data/test2.ext.tmp.fa", region_ids_list=["chr2:5-10(-)"], k=3)
+    {'chr2:5-10(-)': 'ggAACCCtt'}
+
+    """
+    assert k >= 1, "k must be positive"
+    ext = k - 1
+    if region_ids_list is None:
+        region_ids_list = list(reg2seq_dic)
+
+    with open(out_bed, "w") as OUTBED:
+        for reg_id in dict.fromkeys(region_ids_list):  # Remove duplicates, keep order.
+            assert reg_id in reg2seq_dic, "region ID \"%s\" not in reg2seq_dic" %(reg_id)
+            chr_id, reg_s, reg_e, strand = parse_region_string(reg_id)
+            ext_s = max(0, reg_s - ext)
+            ext_e = reg_e + ext
+            OUTBED.write("%s\t%i\t%i\t%s\t0\t%s\n" %(chr_id, ext_s, ext_e, reg_id, strand))
+
+    bed_extract_sequences_from_fasta(out_bed, in_genome_fa, out_fa,
+                                     add_param="-name",
+                                     print_warnings=print_warnings,
+                                     ignore_errors=True)  # Regions beyond chromosome ends handled below.
+
+    return bed_read_in_ext_reg2seq_dic(out_bed, out_fa, reg2seq_dic,
+                                       k=k, print_warnings=print_warnings)
+
+
+################################################################################
+
+def bed_read_in_ext_reg2seq_dic(ext_bed, ext_fa, reg2seq_dic,
+                                k=6,
+                                print_warnings=True):
+    """
+    Read in extended region sequences (ext_fa, extracted from ext_bed via
+    bedtools getfasta -name -s), and return reg2extseq_dic, with mapping:
+    original region ID (BED column 4) -> extended sequence, with lowercase
+    flanks and uppercase middle part.
+
+    Checks (warnings printed if print_warnings):
+    - middle part identical to region sequence in reg2seq_dic.
+    - flanks have length k-1 (can be shorter at chromosome starts).
+    - extended region could be extracted at all (bedtools getfasta skips
+      regions extending beyond chromosome ends). If not, the uppercase
+      region sequence from reg2seq_dic is stored (i.e., no flanks).
+
+    >>> reg2seq_dic = {"chr1:1-5(+)": "AAAA", "chr2:1-5(-)": "TTTT", "chr1:12-16(+)": "CCCC"}
+    >>> region_ids_list = ["chr1:1-5(+)", "chr2:1-5(-)", "chr1:12-16(+)"]
+    >>> get_ext_reg2seq_dic(reg2seq_dic, "test_data/test2.fa", "test_data/test2.ext.tmp.bed", "test_data/test2.ext.tmp.fa", region_ids_list=region_ids_list, k=3, print_warnings=False)
+    {'chr1:1-5(+)': 'aAAAAgg', 'chr2:1-5(-)': 'ccTTTTt', 'chr1:12-16(+)': 'CCCC'}
+
+    """
+    assert os.path.exists(ext_bed), "ext_bed %s does not exist" %(ext_bed)
+    assert os.path.exists(ext_fa), "ext_fa %s does not exist" %(ext_fa)
+    ext = k - 1
+
+    extseqs_dic = read_fasta_into_dic_fast(ext_fa,
+                                           convert_seq_mode=2,
+                                           name_bed=True)
+
+    reg2extseq_dic = {}
+
+    with open(ext_bed) as f:
+        for line in f:
+            cols = line.strip().split("\t")
+            if len(cols) < 6:
+                continue
+            ext_s = int(cols[1])
+            ext_e = int(cols[2])
+            reg_id = cols[3]
+            strand = cols[5]
+            _, reg_s, reg_e, _ = parse_region_string(reg_id)
+            assert reg_id in reg2seq_dic, "region ID \"%s\" not in reg2seq_dic" %(reg_id)
+            reg_seq = reg2seq_dic[reg_id].upper().replace("U", "T")
+
+            if reg_id not in extseqs_dic:
+                if print_warnings:
+                    print("WARNING: no extended sequence extracted for region %s (extension beyond chromosome end?). Using region sequence without flanks" %(reg_id))
+                reg2extseq_dic[reg_id] = reg_seq
+                continue
+
+            ext_seq = extseqs_dic[reg_id]
+            assert len(ext_seq) == ext_e - ext_s, "extended sequence length mismatch for region %s (%i != %i)" %(reg_id, len(ext_seq), ext_e - ext_s)
+
+            # Flank lengths in genomic orientation, then in strand orientation.
+            left_len = reg_s - ext_s
+            right_len = ext_e - reg_e
+            if strand == "+":
+                up_len, down_len = left_len, right_len
+            else:
+                up_len, down_len = right_len, left_len
+
+            mid_seq = ext_seq[up_len:len(ext_seq) - down_len]
+            up_seq = ext_seq[:up_len]
+            down_seq = ext_seq[len(ext_seq) - down_len:]
+
+            if print_warnings:
+                if mid_seq != reg_seq:
+                    print("WARNING: middle part of extended sequence differs from region sequence for region %s:\n%s\n%s" %(reg_id, mid_seq, reg_seq))
+                if up_len < ext or down_len < ext:
+                    print("WARNING: insufficient flank lengths for region %s (upstream: %i, downstream: %i, expected: %i)" %(reg_id, up_len, down_len, ext))
+
+            reg2extseq_dic[reg_id] = up_seq.lower() + mid_seq.upper() + down_seq.lower()
+
+    return reg2extseq_dic
+
+
+################################################################################
+
+def select_random_keys(dictionary, n, seed=None, exclude_keys=None):
+    """
+    Return up to n distinct dictionary keys in random order.
+
+    A seed makes selection reproducible for the same dictionary key order.
+    Use a local random generator to preserve the global random state.
+    Excluded keys are removed before sampling; unknown keys are ignored.
+
+    >>> data = {'a': 1, 'b': 2, 'c': 3}
+    >>> selected = select_random_keys(data, 2, seed=42)
+    >>> len(selected) == 2 and len(set(selected)) == 2
+    True
+    >>> selected == select_random_keys(data, 2, seed=42)
+    True
+    >>> sorted(select_random_keys(data, 10, seed=42))
+    ['a', 'b', 'c']
+    >>> select_random_keys({}, 3, seed=42)
+    []
+    >>> select_random_keys(data, 0)
+    []
+    >>> sorted(select_random_keys(data, 10, seed=42, exclude_keys=['b']))
+    ['a', 'c']
+    >>> select_random_keys(data, 2, seed=42, exclude_keys=['a', 'b', 'c'])
+    []
+    >>> select_random_keys(data, 2, seed=42, exclude_keys=['missing']) == selected
+    True
+    >>> select_random_keys(data, -1)
+    Traceback (most recent call last):
+        ...
+    ValueError: n must be non-negative
+    >>> data = {'a': 1}
+    >>> select_random_keys(data, 1)
+    ['a']
+    >>> select_random_keys(data, 3)
+    ['a']
+    
+    """
+    if n < 0:
+        raise ValueError('n must be non-negative')
+    excluded = set(exclude_keys) if exclude_keys is not None else set()
+    candidates = [key for key in dictionary if key not in excluded]
+    return random.Random(seed).sample(candidates, min(n, len(candidates)))
+
+
+################################################################################
+
+def select_top_scoring_keys(dictionary, n, seed=None, reverse=True):
+    """Return up to n keys sorted by score, highest first by default.
+
+    Set reverse=False to select the lowest scores instead. Randomize ties
+    using a local generator; a seed gives reproducible tie-breaking for the
+    same dictionary key order without changing the global random state.
+
+    >>> scores = {'a': 1.5, 'b': -2.0, 'c': 3.0}
+    >>> select_top_scoring_keys(scores, 2, seed=42)
+    ['c', 'a']
+    >>> select_top_scoring_keys(scores, 2, seed=42, reverse=False)
+    ['b', 'a']
+    >>> select_top_scoring_keys(scores, 10, seed=42)
+    ['c', 'a', 'b']
+    >>> ties = {'a': 1.0, 'b': 1.0, 'c': 1.0}
+    >>> selected = select_top_scoring_keys(ties, 2, seed=42)
+    >>> selected == select_top_scoring_keys(ties, 2, seed=42)
+    True
+    >>> len(selected) == 2 and len(set(selected)) == 2
+    True
+    >>> select_top_scoring_keys({}, 3, seed=42)
+    []
+    >>> select_top_scoring_keys(scores, 0)
+    []
+    >>> select_top_scoring_keys(scores, -1)
+    Traceback (most recent call last):
+        ...
+    ValueError: n must be non-negative
+
+    """
+    if n < 0:
+        raise ValueError('n must be non-negative')
+    keys = list(dictionary)
+    random.Random(seed).shuffle(keys)
+    keys.sort(key=dictionary.__getitem__, reverse=reverse)
+    return keys[:n]
 
 
 ################################################################################
@@ -23541,7 +29316,9 @@ def create_rbp_reg_occ_upset_plot_incl(
 
             bottom += np.array(vals)
 
-        ax_bar.legend(bbox_to_anchor=(1.02, 1), loc="upper left")
+        ax_bar.legend(bbox_to_anchor=(1.02, 1), 
+                      loc="upper left",
+                      fontsize=9)
 
     else:
         ax_bar.bar(
@@ -23703,32 +29480,120 @@ def get_basic_annot_dic():
     Get basic annotation labels dictionary.
 
     """
-    annot_dic = {"3'UTR" : 0, "5'UTR" : 0, "CDS" : 0, "lncRNA" : 0, "intron" : 0}
+    annot_dic = {"3'UTR" : 0, "5'UTR" : 0, "CDS" : 0, "intron" : 0, "lncRNA" : 0}
 
     return annot_dic
 
 
 ################################################################################
 
+def get_hex_colors_list(min_len=0,
+                        fix_stock_label_cols=True):
+    """
+    Get list of distinct hex color values for plotting.
+
+    matplotlib color maps:
+    https://matplotlib.org/stable/gallery/color/colormap_reference.html
+
+    How to get from colormap to hex colors:
+
+    import matplotlib.pyplot as plt
+    import matplotlib
+    import numpy as np
+
+    cmap = plt.cm.get_cmap('tab20b') # colormap tab20b
+    colors = cmap(np.linspace(0,1,cmap.N))
+
+    hex_colors = []
+    for color in colors:
+        hex_color = matplotlib.colors.rgb2hex(color)
+        hex_colors.append(hex_color)
+
+    fix_stock_label_cols:
+        If a few standard labels should have fixed colors.
+
+    """
+
+    assert min_len < 1000, "provide reasonable min_len"
+
+    hex_colors_tab20_list = ['#1f77b4', '#aec7e8', '#ff7f0e', '#ffbb78', '#2ca02c', '#98df8a', '#d62728', '#ff9896', '#9467bd', '#c5b0d5', '#c49c94', '#e377c2',  '#f7b6d2', '#7f7f7f', '#c7c7c7', '#bcbd22', '#dbdb8d', '#17becf', '#9edae5', '#8c564b']
+    if fix_stock_label_cols:
+        hex_colors_tab20_list = ['#f7b6d2', '#7f7f7f', '#c7c7c7', '#bcbd22', '#dbdb8d', '#17becf', '#9edae5', '#8c564b']
+
+    # hex_colors_tab20_list = ['#1f77b4', '#aec7e8', '#ff7f0e', '#ffbb78', '#2ca02c', '#98df8a', '#d62728', '#ff9896', '#9467bd', '#c5b0d5', '#c49c94', '#e377c2',  '#f7b6d2', '#7f7f7f', '#c7c7c7', '#bcbd22', '#dbdb8d', '#17becf', '#9edae5', '#8c564b']
+    hex_colors_tab20b_list = ['#393b79', '#5254a3', '#6b6ecf', '#9c9ede', '#637939', '#8ca252', '#b5cf6b', '#cedb9c', '#8c6d31', '#bd9e39', '#e7ba52', '#e7cb94', '#843c39', '#ad494a', '#d6616b', '#e7969c', '#7b4173', '#a55194', '#ce6dbd', '#de9ed6']
+    hex_colors_Pastel1_list = ['#fbb4ae', '#b3cde3', '#ccebc5', '#decbe4', '#fed9a6', '#ffffcc', '#e5d8bd', '#fddaec', '#f2f2f2']
+
+    hex_colors_list = []
+    for hc in hex_colors_tab20_list:
+        hex_colors_list.append(hc)
+    for hc in hex_colors_tab20b_list:
+        hex_colors_list.append(hc)
+    for hc in hex_colors_Pastel1_list:
+        hex_colors_list.append(hc)
+
+    while len(hex_colors_list) < min_len:
+        hex_colors_list = hex_colors_list*2
+
+    return hex_colors_list
+
+
+################################################################################
+
 def get_annot2color_dic(annot_dic,
                         hex_unassigned_genic="#aaaaaa",
-                        hex_intergenic="#cecece"):
+                        hex_intergenic="#cecece",
+                        fix_stock_label_cols=True):
     """
     Based on annotation labels dictionary, get annotation label -> hex color mapping.
 
+    annot_dic:
+        Annotations overlapping with input regions / motif hit regions.
+
+    fix_stock_label_cols:
+        If a few standard labels should have fixed colors.
+
     """
+
+    filtered_annot_dic = {}
+
+    stock_annot_dic = {
+        "3'UTR": '#1f77b4',
+        "5'UTR": '#aec7e8',
+        "CDS": '#ff7f0e',
+        "lncRNA": '#ffbb78',
+        "intron": '#2ca02c',
+        "rRNA": '#98df8a',
+        "miRNA": '#d62728',
+        "other (nc)RNA": '#ff9896',
+        "snRNA": '#e377c2',
+        "snoRNA": '#c5b0d5',
+        "scaRNA": '#c49c94',
+        "scaRNA": '#c49c94',
+        "pseudogene": '#9467bd',
+        "unassigned genic": hex_unassigned_genic,
+        "intergenic": hex_intergenic,
+    }
+
+    if fix_stock_label_cols:
+        for annot_id in annot_dic:
+            if annot_id not in stock_annot_dic:
+                filtered_annot_dic[annot_id] = 1
+    else:
+        filtered_annot_dic = annot_dic
 
     annot2color_dic = {}
     
-    hex_colors = get_hex_colors_list(min_len=len(annot_dic))
+    hex_colors = get_hex_colors_list(min_len=len(filtered_annot_dic), fix_stock_label_cols=fix_stock_label_cols)
 
     idx = 0
-    for annot in sorted(annot_dic, reverse=False):
+    for annot in sorted(filtered_annot_dic, reverse=False):
         annot2color_dic[annot] = hex_colors[idx]
         idx += 1
 
-    annot2color_dic["unassigned genic"] = hex_unassigned_genic
-    annot2color_dic["intergenic"] = hex_intergenic
+    if fix_stock_label_cols:
+        for annot_id in stock_annot_dic:
+            annot2color_dic[annot_id] = stock_annot_dic[annot_id]
 
     return annot2color_dic
 
@@ -24555,6 +30420,8 @@ def seqs_dic_get_kmer_ratios(seqs_dic, k,
 
     reg2kmer_rat_dic = {}
 
+    total_eff_seq_l = 0
+
     for seq_id in seqs_dic:
 
         seq = seqs_dic[seq_id]
@@ -24600,15 +30467,18 @@ def seqs_dic_get_kmer_ratios(seqs_dic, k,
 
         assert eff_seq_l, "effective sequence length is 0 for sequence %s" %(seq_id)
 
+        total_eff_seq_l += eff_seq_l
+
         # region ID -> nucleotide percentages string.
         if reg2ntps_dic is not None:
             ntps_list = []
             for nt in ntc_dic:
                 nt_perc = (ntc_dic[nt] / eff_seq_l) * 100
-                if ntps_dic:
-                    ntps_dic[nt] += nt_perc
                 ntps = "%s: %.2f%%" %(nt, nt_perc)
                 ntps_list.append(ntps)
+                if ntps_dic:
+                    ntps_dic[nt] += ntc_dic[nt]
+
             reg2ntps_dic[seq_id] = ", ".join(ntps_list)
 
         if add_seq_comp:
@@ -24637,7 +30507,8 @@ def seqs_dic_get_kmer_ratios(seqs_dic, k,
 
     if ntps_dic:
         for nt in ntps_dic:
-            ntps_dic[nt] = ntps_dic[nt] / len(seqs_dic)
+            # ntps_dic[nt] = ntps_dic[nt] / len(seqs_dic)
+            ntps_dic[nt] = (ntps_dic[nt] / total_eff_seq_l) * 100
 
     return reg2kmer_rat_dic
 
@@ -25506,7 +31377,8 @@ def search_generate_html_motif_plots(args, search_rbps_dic,
                                      id2exp_dic=False,
                                      match_c_dic=False,
                                      match_c_total_dic=False,
-                                     plots_subfolder="html_motif_plots"):
+                                     plots_subfolder="html_motif_plots",
+                                     float_toc=True):
     """
     Create motif plots for selected RBPs.
 
@@ -25521,7 +31393,7 @@ def search_generate_html_motif_plots(args, search_rbps_dic,
     version_str = "v" + args.version
 
     plots_folder = plots_subfolder
-    plots_out_folder = out_folder + "/" + plots_folder
+    plots_out_folder = os.path.join(out_folder, plots_folder)
     if args.plot_abs_paths:
         plots_folder = plots_out_folder
 
@@ -25530,8 +31402,8 @@ def search_generate_html_motif_plots(args, search_rbps_dic,
         shutil.rmtree(plots_out_folder)
     os.makedirs(plots_out_folder)
 
-    html_out = out_folder + "/" + "motif_plots.rbpbench_search.html"
-    md_out = out_folder + "/" + "motif_plots.rbpbench_search.md"
+    html_out = os.path.join(out_folder, "motif_plots.rbpbench_search.html")
+    md_out = os.path.join(out_folder, "motif_plots.rbpbench_search.md")
     if html_report_out:
         html_out = html_report_out
 
@@ -25551,21 +31423,21 @@ def search_generate_html_motif_plots(args, search_rbps_dic,
     Setup sorttable.js to make tables in HTML sortable.
 
     """
-    sorttable_js_path = benchlib_path + "/content/sorttable.js"
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
     assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
     sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     if args.sort_js_mode == 2:
         shutil.copy(sorttable_js_path, plots_out_folder)
-        sorttable_js_path = plots_folder + "/sorttable.js"
+        sorttable_js_path = os.path.join(plots_folder, "sorttable.js")
         sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     elif args.sort_js_mode == 3:
         js_code = read_file_content_into_str_var(sorttable_js_path)
         sorttable_js_html = "<script>\n" + js_code + "\n</script>\n"
 
     # Logo path.
-    logo_path_html = plots_folder + "/logo.png"
+    logo_path_html = os.path.join(plots_folder, "logo.png")
     if not os.path.exists(logo_path_html):
-        logo_path = benchlib_path + "/content/logo.png"
+        logo_path = os.path.join(benchlib_path, "content", "logo.png")
         assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
         shutil.copy(logo_path, plots_out_folder)
 
@@ -25576,6 +31448,9 @@ def search_generate_html_motif_plots(args, search_rbps_dic,
 <title>RBPBench - Motif Plots and Hit Statistics</title>
 
 <style>
+    body {
+        font-family: sans-serif;
+    }
     th, td {
         border: 1px solid black;
         padding: 8px;
@@ -25592,8 +31467,9 @@ def search_generate_html_motif_plots(args, search_rbps_dic,
         align-items: center;
     }
     .title-container img {
-        margin-right: 10px; /* Adjust the spacing as needed */
+        margin-right: 10px;
     }
+<!-- toc-style -->
 </style>
 
 </head>
@@ -25605,6 +31481,7 @@ def search_generate_html_motif_plots(args, search_rbps_dic,
 
 
 <body>
+<!-- toc-panel -->
 """ %(logo_path_html)
 
 
@@ -25634,6 +31511,12 @@ by RBPBench (%s, rbpbench %s):
         tab_id = "plot-%i" %(idx)
         motif_plot_ids_dic[rbp_id] = tab_id
         mdtext += "- [%s motifs](#%s)\n" %(rbp_id, tab_id)
+
+    # Floating table of contents (based on above table of contents entries).
+    toc_style_html = ""
+    toc_panel_html = ""
+    if float_toc:
+        toc_style_html, toc_panel_html = get_floating_toc_html(mdtext)
 
     add_head_info = ""
     if args.bed_sc_thr is not None:
@@ -25709,7 +31592,7 @@ and respective number of motif hits found in supplied %s regions.
     mdtext += "</tbody>\n"
     mdtext += "</table>\n"
 
-    mdtext += "\n&nbsp;\n&nbsp;\n"
+    # mdtext += "\n&nbsp;\n&nbsp;\n"
     mdtext += "\nColumn IDs have the following meanings: "
     mdtext += "**RBP ID** &rarr; RBP ID from database or user-defined (typically RBP name), "
     mdtext += "**Motif ID** &rarr; Motif ID from database or user-defined, "
@@ -25829,7 +31712,7 @@ and respective number of motif hits found in supplied %s regions.
             mdtext += '</tbody>' + "\n"
             mdtext += '</table>' + "\n"
             
-            mdtext += "\n&nbsp;\n&nbsp;\n"
+            # mdtext += "\n&nbsp;\n&nbsp;\n"
             mdtext += "\nColumn IDs have the following meanings: "
             mdtext += "**GO** &rarr; gene ontology (GO) ID, "
             mdtext += "**Term** &rarr; GO term / name, "
@@ -25927,14 +31810,14 @@ RBP "%s" only contains structure motifs, which are currently not available for p
             assert annot2color_dic, "given mrna_reg_occ_dic but annot2color_dic is empty"
 
             mrna_occ_stacked_plot =  "mRNA_region_occ_stacked_plot.%s.png" %(rbp_id)
-            mrna_occ_stacked_plot_out = plots_out_folder + "/" + mrna_occ_stacked_plot
+            mrna_occ_stacked_plot_out = os.path.join(plots_out_folder, mrna_occ_stacked_plot)
 
             create_mrna_region_occ_plot(motif_ids_list, mrna_reg_occ_dic, 
                                         annot2color_dic, mrna_occ_stacked_plot_out,
                                         plot_pdf=args.plot_pdf,
                                         rbp_id=rbp_id)
 
-            plots_path = plots_folder + "/" + mrna_occ_stacked_plot
+            plots_path = os.path.join(plots_folder, mrna_occ_stacked_plot)
 
             mdtext += '<img src="' + plots_path + '" alt="mRNA region occupancy stacked plot"' + "\n"
             mdtext += 'title="mRNA region occupancy stacked plot" />' + "\n"
@@ -25956,14 +31839,14 @@ Number of mRNA sequences used for prediction and plot generation: %i.
             assert annot2color_dic, "given rbp2motif2annot2c_dic but annot2color_dic is empty"
 
             annot_stacked_bars_plot =  "annotation_stacked_bars_plot.%s.png" %(rbp_id)
-            annot_stacked_bars_plot_out = plots_out_folder + "/" + annot_stacked_bars_plot
+            annot_stacked_bars_plot_out = os.path.join(plots_out_folder, annot_stacked_bars_plot)
 
             create_annotation_stacked_bars_plot(rbp_id, rbp2motif2annot2c_dic, annot2color_dic,
                                                 annot_stacked_bars_plot_out,
                                                 plot_pdf=args.plot_pdf,
                                                 x_label="Annotation overlap")
 
-            plot_path = plots_folder + "/" + annot_stacked_bars_plot
+            plot_path = os.path.join(plots_folder, annot_stacked_bars_plot)
 
             mdtext += '<img src="' + plot_path + '" alt="Region annotations plot"' + "\n"
             # mdtext += 'title="Annotation stacked bars plot" width="800" />' + "\n"
@@ -25987,7 +31870,7 @@ Genomic annotations are shown for all motifs of RBP "%s" combined, as well as fo
             assert annot2color_dic, "given rbp2motif2annot2normc_dic but annot2color_dic is empty"
 
             annot_stacked_bars_plot =  "annotation_stacked_bars_plo.normc.%s.png" %(rbp_id)
-            annot_stacked_bars_plot_out = plots_out_folder + "/" + annot_stacked_bars_plot
+            annot_stacked_bars_plot_out = os.path.join(plots_out_folder, annot_stacked_bars_plot)
 
             create_annotation_stacked_bars_plot(rbp_id, rbp2motif2annot2normc_dic, annot2color_dic,
                                                 annot_stacked_bars_plot_out,
@@ -25995,7 +31878,7 @@ Genomic annotations are shown for all motifs of RBP "%s" combined, as well as fo
                                                 plot_pdf=args.plot_pdf,
                                                 x_label="Normalized annotation overlap")
 
-            plot_path = plots_folder + "/" + annot_stacked_bars_plot
+            plot_path = os.path.join(plots_folder, annot_stacked_bars_plot)
 
             mdtext += '<img src="' + plot_path + '" alt="Region annotations normalized counts plot"' + "\n"
             # mdtext += 'title="Annotation stacked bars plot" width="800" />' + "\n"
@@ -26032,12 +31915,12 @@ more often in intron, 3'UTR etc.). Unique input regions size (nt): %i (i.e., ove
             c_motif_hits = rbp.seq_motif_hits[idx]
             motif_db = motif2db_dic[motif_id]
             motif_plot = "%s.%s.png" %(rbp_id, motif_id)
-            motif_plot_out = plots_out_folder + "/" + motif_plot
-            plot_path = plots_folder + "/" + motif_plot
+            motif_plot_out = os.path.join(plots_out_folder, motif_plot)
+            plot_path = os.path.join(plots_folder, motif_plot)
 
             # Check if motif in motif database folder.
             if args.motif_db_str:
-                db_motif_path = benchlib_path + "/content/motif_plots/%s" %(motif_plot)
+                db_motif_path = os.path.join(benchlib_path, "content", "motif_plots", motif_plot)
                 if os.path.exists(db_motif_path):
                     shutil.copy(db_motif_path, motif_plot_out)
                     if args.plot_pdf:
@@ -26111,6 +31994,9 @@ Motif references (PubMed, DOI): %s. Motif source database / experiments: %s.
     # OUTMD = open(md_out,"w")
     # OUTMD.write("%s\n" %(mdtext))
     # OUTMD.close()
+
+    # Add report link style + floating table of contents (if float_toc).
+    html_head = html_head.replace("<!-- toc-style -->", REPORT_LINK_CSS + toc_style_html).replace("<!-- toc-panel -->", toc_panel_html)
 
     html_content = html_head + md2html + html_tail
     OUTHTML = open(html_out,"w")
@@ -26298,7 +32184,8 @@ def compare_generate_html_report(args,
                                  rbp_stats_dic, motif_stats_dic,
                                  benchlib_path,
                                  html_report_out="report.rbpbench_compare.html",
-                                 plots_subfolder="html_plots"):
+                                 plots_subfolder="html_plots",
+                                 float_toc=True):
     """
     Create comparison statistics and HTML report.
 
@@ -26315,14 +32202,14 @@ def compare_generate_html_report(args,
         out_folder = os.path.abspath(out_folder)
 
     plots_folder = plots_subfolder
-    plots_out_folder = out_folder + "/" + plots_folder
+    plots_out_folder = os.path.join(out_folder, plots_folder)
     if plot_abs_paths:
         plots_folder = plots_out_folder
 
     if not os.path.exists(plots_out_folder):
         os.makedirs(plots_out_folder)
-    html_out = out_folder + "/" + "report.rbpbench_compare.html"
-    md_out = out_folder + "/" + "report.rbpbench_compare.md"
+    html_out = os.path.join(out_folder, "report.rbpbench_compare.html")
+    md_out = os.path.join(out_folder, "report.rbpbench_compare.md")
     if html_report_out:
         html_out = html_report_out
 
@@ -26330,21 +32217,21 @@ def compare_generate_html_report(args,
     Setup sorttable.js to make tables in HTML sortable.
 
     """
-    sorttable_js_path = benchlib_path + "/content/sorttable.js"
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
     assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
     sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     if sort_js_mode == 2:
         shutil.copy(sorttable_js_path, plots_out_folder)
-        sorttable_js_path = plots_folder + "/sorttable.js"
+        sorttable_js_path = os.path.join(plots_folder, "sorttable.js")
         sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     elif sort_js_mode == 3:
         js_code = read_file_content_into_str_var(sorttable_js_path)
         sorttable_js_html = "<script>\n" + js_code + "\n</script>\n"
 
     # Logo path.
-    logo_path_html = plots_folder + "/logo.png"
+    logo_path_html = os.path.join(plots_folder, "logo.png")
     if not os.path.exists(logo_path_html):
-        logo_path = benchlib_path + "/content/logo.png"
+        logo_path = os.path.join(benchlib_path, "content", "logo.png")
         assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
         shutil.copy(logo_path, plots_out_folder)
 
@@ -26355,6 +32242,9 @@ def compare_generate_html_report(args,
 <title>RBPBench - Motif Search Comparison Report</title>
 
 <style>
+    body {
+        font-family: sans-serif;
+    }
     th, td {
         border: 1px solid black;
         padding: 8px;
@@ -26371,8 +32261,9 @@ def compare_generate_html_report(args,
         align-items: center;
     }
     .title-container img {
-        margin-right: 10px; /* Adjust the spacing as needed */
+        margin-right: 10px;
     }
+<!-- toc-style -->
 </style>
 
 </head>
@@ -26383,6 +32274,7 @@ def compare_generate_html_report(args,
 </div>
 
 <body>
+<!-- toc-panel -->
 """ %(logo_path_html)
 
     # HTML tail section.
@@ -26423,6 +32315,12 @@ by RBPBench (%s, rbpbench compare):
         tab_id = "data-%i" %(idx)
         data_ids_dic[comp_id] = tab_id
         mdtext += "- [%s data ID comparison](#%s)\n" %(comp_id, tab_id)
+
+    # Floating table of contents (based on above table of contents entries).
+    toc_style_html = ""
+    toc_panel_html = ""
+    if float_toc:
+        toc_style_html, toc_panel_html = get_floating_toc_html(mdtext)
 
     mdtext += "\n&nbsp;\n"
 
@@ -26479,7 +32377,7 @@ by RBPBench (%s, rbpbench compare):
         mdtext += "</tbody>\n"
         mdtext += "</table>\n"
 
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
         mdtext += "\nColumn IDs have the following meanings: "
         mdtext += "**Method ID** &rarr; method ID set for dataset (typically peak calling method ID), "
         mdtext += '**# regions** &rarr; number of peak regions used for motif search, '
@@ -26501,8 +32399,8 @@ by RBPBench (%s, rbpbench compare):
             method_ids.append(method_id)
 
         venn_plot = "venn_diagram.method_comp.%s.png" %(comp_id)
-        venn_plot_out = plots_out_folder + "/" + venn_plot
-        plot_path = plots_folder + "/" + venn_plot
+        venn_plot_out = os.path.join(plots_out_folder, venn_plot)
+        plot_path = os.path.join(plots_folder, venn_plot)
 
         c_methods = len(method_ids)
         method_ids_str = ",".join(method_ids)
@@ -26593,7 +32491,7 @@ Any given motif hit can either be found only by one method, or be identified by 
         mdtext += "</tbody>\n"
         mdtext += "</table>\n"
 
-        mdtext += "\n&nbsp;\n&nbsp;\n"
+        # mdtext += "\n&nbsp;\n&nbsp;\n"
         mdtext += "\nColumn IDs have the following meanings: "
         mdtext += "**Data ID** &rarr; data ID set for dataset (typically describing CLIP data, e.g. CLIP method + cell type combination), "
         mdtext += '**# regions** &rarr; number of peak regions used for motif search, '
@@ -26615,8 +32513,8 @@ Any given motif hit can either be found only by one method, or be identified by 
             data_ids.append(data_id)
 
         venn_plot = "venn_diagram.data_comp.%s.png" %(comp_id)
-        venn_plot_out = plots_out_folder + "/" + venn_plot
-        plot_path = plots_folder + "/" + venn_plot
+        venn_plot_out = os.path.join(plots_out_folder, venn_plot)
+        plot_path = os.path.join(plots_folder, venn_plot)
 
         c_data_ids = len(data_ids)
         data_ids_str = ",".join(data_ids)
@@ -26679,6 +32577,9 @@ Any given motif hit can either be found only in one dataset, or be common to any
     # OUTMD = open(md_out,"w")
     # OUTMD.write("%s\n" %(mdtext))
     # OUTMD.close()
+
+    # Add report link style + floating table of contents (if float_toc).
+    html_head = html_head.replace("<!-- toc-style -->", REPORT_LINK_CSS + toc_style_html).replace("<!-- toc-panel -->", toc_panel_html)
 
     html_content = html_head + md2html + html_tail
     OUTHTML = open(html_out,"w")

@@ -148,6 +148,7 @@ if __name__ == '__main__':
     utr3_seqs_fa = os.path.join(args.out_folder, "transcript_seqs.utr3.fa")  # 3'UTR sequences.
     cds_seqs_fa = os.path.join(args.out_folder, "transcript_seqs.cds.fa")  # CDS sequences.
     out_tr_list = os.path.join(args.out_folder, "transcript_infos.tsv")  # Transcript infos table.
+    out_tr_tc_bed = os.path.join(args.out_folder, "transcripts.bed")  # BED6 transcripts (TIDs are chrIDs).
     promoter_regions_bed = os.path.join(args.out_folder, "promoter_regions.bed")
     settings_file = os.path.join(args.out_folder, "settings.gtf_extract_transcript_data.out")
 
@@ -539,6 +540,7 @@ if __name__ == '__main__':
     print("Output transcript infos to TSV file ... ")
 
     OUT = open(out_tr_list, "w")
+    OUTBED = open(out_tr_tc_bed, "w")
     OUT.write("transcript_id\ttranscript_biotype\ttranscript_length\texon_count\tgene_name\tgene_id\tgene_biotype\tbasic_tag\tensembl_canonical\tmane_select\tprimary_tag\ttsl_id\n")
 
     for tid in tr_ids_dic:
@@ -556,8 +558,11 @@ if __name__ == '__main__':
         tsl_id = tid2tio_dic[tid].tsl_id
 
         OUT.write("%s\t%s\t%i\t%i\t%s\t%s\t%s\t%i\t%i\t%i\t%i\t%s\n" % (tid, tr_biotype, tr_length, exon_c, gene_name, gene_id, gene_biotype, basic_tag, ensembl_canonical, mane_select, primary_tag, tsl_id))
-
+    
+        OUTBED.write("%s\t0\t%i\t%s;%s;%s;%s\t0\t+\n" %(tid, tr_length, tid, tr_biotype, gene_id, gene_name))
+        
     OUT.close()
+    OUTBED.close()
 
     # Output mode settings.
     print("Output parameter settings ... ")

@@ -103,10 +103,13 @@ if __name__ == '__main__':
     # Get most prominent transcripts from gene infos.
     print("Select most prominent transcript (MPT) for each gene ... ")
     tr_ids_dic = benchlib.select_mpts_from_gene_infos(gid2gio_dic,
-                            basic_tag=False,  # do not be strict (only_tsl=False too).
-                            ensembl_canonical_tag=False,
-                            prior_basic_tag=True,  # Prioritize basic tag transcript.
-                            only_tsl=False)
+                                basic_tag=False,  # do not be strict (only_tsl=False too).
+                                ensembl_canonical_tag=False,
+                                prior_basic_tag=True,  # Prioritize basic tag transcript.
+                                prior_mane_select=True,  # mane select if set trumps all.
+                                prior_lncrna_primary_tag=True,
+                                only_tsl=False)
+    
     assert tr_ids_dic, "most prominent transcript selection from gene infos failed. Please contact developers"
     print("# of transcript IDs (most prominent transcripts): ", len(tr_ids_dic))
 
