@@ -1,0 +1,7 @@
+tr1	0	100	UTR5	0	+
+tr1	100	500	CDS	0	+
+tr1	500	700	UTR3	0	+
+tr2	0	200	UTR5	0	+
+tr2	200	600	CDS	0	+
+tr2	600	800	UTR3	0	+
+tr3	0	300	CDS	0	+

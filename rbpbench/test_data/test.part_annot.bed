@@ -1,0 +1,5 @@
+chr1	1000	2000	lncRNA	0	+
+chr1	3000	3500	lncRNA	0	-
+chr1	4000	4100	intron_3SS_100	0	-
+chr1	4100	24100	intron_10001-plus	0	-
+chr1	24100	24200	intron_5SS_100	0	-

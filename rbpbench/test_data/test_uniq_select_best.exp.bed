@@ -1,0 +1,4 @@
+chr1	1000	1100	lncRNA;tr1	0	+
+chr1	1100	1200	miRNA;tr2	0	+
+chr1	1200	2000	lncRNA;tr1	0	+
+chr1	1000	1200	antisense;tr3	0	-
