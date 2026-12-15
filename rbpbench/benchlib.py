@@ -1417,7 +1417,7 @@ def select_single_region_id(reg2annot_dic, merged2single_reg_ids_dic, tid2tio_di
 
 def select_most_frequent_tid(ids, tid2tio_dic):
     """
-    Select most frequenct transcript ID from a transcript IDs list.
+    Select most frequent transcript ID from a transcript IDs list.
     If several have same frequency, select the most prominent ID.
     
     >>> tid2tio_dic = {"tr1":TranscriptInfo("tr1", "lncRNA", "chr1", 1000, 2000, "+", "gene1", mane_select=0, basic_tag=1, ensembl_canonical=1, tsl_id="1"),
@@ -1469,7 +1469,7 @@ def output_annotation_runs_tsv(regions, overlaps, annotation_runs_tsv_path,
         out.write('region_id\tstart_offset\tend_offset\tannotations\ttr_id\ttr_biotype\tgene_id\tgene_name\n')
         for rid, (_, start, end, _) in regions.items():
             labels = position_annotations(end-start, overlaps[rid])
-            # Get one tr_id and corresonding data for rid (input region ID).
+            # Get one tr_id and corresponding data for rid (input region ID).
             tr_id = "-"
             tr_biotype = "-"
             gene_id = "-"
@@ -1804,7 +1804,7 @@ def check_convert_chr_id(chr_id,
     Check and convert chromosome IDs to format:
     chr1, chr2, chrX, ...
     If chromosome IDs like 1,2,X, .. given, convert to chr1, chr2, chrX ..
-    Return False if given chr_id not standard and not convertable.
+    Return False if given chr_id not standard and not convertible.
 
     Filter out scaffold IDs like:
     GL000009.2, KI270442.1, chr14_GL000009v2_random
@@ -2373,7 +2373,7 @@ def check_format_str_pattern(pattern: str) -> str:
     allowed_chars = set(IUPAC.keys()) | {"(", ")", "[", "]", "."}
     for ch in pat:
         if ch not in allowed_chars:
-            assert False, "invalid character found in provided stucture pattern (string: \"%s\", character: \"%s\"). Please provide a valid structure pattern string via --regex!" %(pat, ch)
+            assert False, "invalid character found in provided structure pattern (string: \"%s\", character: \"%s\"). Please provide a valid structure pattern string via --regex!" %(pat, ch)
 
     # Check for spacers (single dot runs). Only one spacer allowed, but not at string ends.
     assert check_single_internal_dot_run(pat), "given structure pattern string (\"%s\") contains multiple spacers (== sets of consecutive dots), or a spacer at start/end. Please provide a valid structure pattern string via --regex!" %(pat)
@@ -6815,7 +6815,7 @@ def read_fasta_into_dic_fast(fasta_file,
                 # Remove certain specified parts from header ID.
                 if remove_regex:
                     seq_id = re.sub(remove_regex, "", seq_id)
-                    assert seq_id, "filtering FASTA sequence header ID \"%s\" by regex \"%s\" resulted in string" %(seq_id, remove_regex)
+                    assert seq_id, "filtering FASTA sequence header ID \"%s\" by regex \"%s\" resulted in empty string" %(seq_id, remove_regex)
 
                 # Optionally force make unique headers.
                 if make_uniq_headers:
@@ -6904,7 +6904,7 @@ def read_fasta_into_dic(fasta_file,
 
             if remove_regex:
                 seq_id = re.sub(remove_regex, "", seq_id)
-                assert seq_id, "filtering FASTA sequence header ID \"%s\" by regex \"%s\" resulted in string" %(seq_id, remove_regex)
+                assert seq_id, "filtering FASTA sequence header ID \"%s\" by regex \"%s\" resulted in empty string" %(seq_id, remove_regex)
 
             # If name_bed, get first part of ID (before "::").
             if name_bed:
@@ -8771,7 +8771,7 @@ def exon_intron_border_regions_to_bed(tid2tio_dic, out_bed,
     to out_bed. 
     and exon border regions to BED.
 
-    These can then be used to determin what regions are covered by
+    These can then be used to determine what regions are covered by
     input sites.
 
     Correct exon_coords order expected (i.e. exon 1 on - most downstream, and most upstream on +).
@@ -9958,7 +9958,7 @@ def get_transcript_sequences_from_gtf(tid2tio_dic, in_genome_fasta,
         tids_to_extract = list(tr_ids_dic.keys())
     else:
         for tid in tid2tio_dic:
-            tids_to_extract.append(tr_id)
+            tids_to_extract.append(tid)
     
 
     # Generate .tmp files.
@@ -10139,7 +10139,7 @@ def get_mrna_region_lengths(tid2tio_dic,
     For Ensembl GTF, however, the 3'UTR does NOT include the stop codon, and 
     the CDS also does not.
     Therefore, in RBPBench, include stop_codon in CDS.
-    Conventiently, tio.cds_s, tio.cds_e already include it.
+    Conveniently, tio.cds_s, tio.cds_e already include it.
     
     NOTE if tio.cds_s is not None check also includes transcript types not 
     labeled "protein_coding", in gencode v50 e.g. there are:
@@ -10233,6 +10233,69 @@ def bed_filter_by_seqs_dic(seqs_dic, in_bed, out_bed,
 
 ################################################################################
 
+"""
+Valid non-coding RNA exon annotations (to assign annotations to input regions + for plotting labels).
+
+If annotation not in dictionary, and it is not an mRNA, output_exon_annotations() assigns 
+other_annot_label to the region.
+
+Labels not in dictionary / not needed (these get other_annot_label label):
+
+"retained_intron": "other long RNA",
+"TEC": "other long RNA",
+"processed_transcript": "other long RNA",
+"sRNA" : "other small RNA",
+"ribozyme" : "other small RNA",
+"misc_RNA" : "other small RNA",
+"vault_RNA" : "other small RNA",
+"artifact" : "artifact",
+...
+
+"""
+
+valid_annot_dic = {
+    "lncRNA" : "lncRNA",
+    "snRNA" : "snRNA",
+    "miRNA" : "miRNA",
+    "snoRNA" : "snoRNA",
+    "rRNA" : "rRNA",
+    "Mt_rRNA" : "rRNA",
+    "scaRNA" : "scaRNA",
+    "tRNA": "tRNA",
+    "Mt_tRNA": "tRNA",
+    "sRNA": "sRNA",
+    "ribozyme": "ribozyme",
+    "processed_pseudogene" : "pseudogene",
+    "unprocessed_pseudogene" : "pseudogene",
+    "transcribed_unprocessed_pseudogene" : "pseudogene",
+    "transcribed_processed_pseudogene" : "pseudogene",
+    "rRNA_pseudogene" : "pseudogene",
+    "transcribed_unitary_pseudogene" : "pseudogene",
+    "unitary_pseudogene" : "pseudogene",
+    "polymorphic_pseudogene" : "pseudogene",
+    "pseudogene" : "pseudogene",
+    "translated_processed_pseudogene" : "pseudogene",
+    "translated_unprocessed_pseudogene" : "pseudogene",
+    "IG_pseudogene" : "pseudogene",
+    "IG_D_pseudogene" : "pseudogene",
+    "IG_C_pseudogene" : "pseudogene",
+    "IG_J_pseudogene": "pseudogene",
+    "IG_V_pseudogene" : "pseudogene",
+    "TR_J_pseudogene" : "pseudogene",
+    "TR_V_pseudogene" : "pseudogene",
+    "IG_C_gene" : "IG gene",
+    "IG_D_gene" : "IG gene",
+    "IG_J_gene" : "IG gene",
+    "IG_V_gene" : "IG gene",
+    "TR_C_gene" : "TR gene",
+    "TR_D_gene" : "TR gene",
+    "TR_J_gene" : "TR gene",
+    "TR_V_gene" : "TR gene",
+}
+
+
+################################################################################
+
 def output_exon_annotations(tid2tio_dic, out_bed,
                             custom_annot_dic=None,
                             add_numbers=False,
@@ -10260,61 +10323,10 @@ def output_exon_annotations(tid2tio_dic, out_bed,
 
     """
 
-    # Valid RNA annotations (to assign annotations to input regions + for plotting labels).
-    valid_annot_dic = {
-        "lncRNA" : "lncRNA",
-        "snRNA" : "snRNA",
-        "miRNA" : "miRNA",
-        "snoRNA" : "snoRNA",
-        "rRNA" : "rRNA",
-        "Mt_rRNA" : "rRNA",
-        "scaRNA" : "scaRNA",
-        "tRNA": "tRNA",
-        "Mt_tRNA": "tRNA",
-        "sRNA": "sRNA",
-        "ribozyme": "ribozyme",
-        "processed_pseudogene" : "pseudogene",
-        "unprocessed_pseudogene" : "pseudogene",
-        "transcribed_unprocessed_pseudogene" : "pseudogene",
-        "transcribed_processed_pseudogene" : "pseudogene",
-        "rRNA_pseudogene" : "pseudogene",
-        "transcribed_unitary_pseudogene" : "pseudogene",
-        "unitary_pseudogene" : "pseudogene",
-        "polymorphic_pseudogene" : "pseudogene",
-        "pseudogene" : "pseudogene",
-        "translated_processed_pseudogene" : "pseudogene",
-        "translated_unprocessed_pseudogene" : "pseudogene",
-        "IG_pseudogene" : "pseudogene",
-        "IG_D_pseudogene" : "pseudogene",
-        "IG_C_pseudogene" : "pseudogene",
-        "IG_J_pseudogene": "pseudogene",
-        "IG_V_pseudogene" : "pseudogene",
-        "TR_J_pseudogene" : "pseudogene",
-        "TR_V_pseudogene" : "pseudogene",
-        "IG_C_gene" : "IG gene",
-        "IG_D_gene" : "IG gene",
-        "IG_J_gene" : "IG gene",
-        "IG_V_gene" : "IG gene",
-        "TR_C_gene" : "TR gene",
-        "TR_D_gene" : "TR gene",
-        "TR_J_gene" : "TR gene",
-        "TR_V_gene" : "TR gene",
-    }
-
-    """
-        "retained_intron": "other long RNA",
-        "TEC": "other long RNA",
-        "processed_transcript": "other long RNA",
-        "sRNA" : "other small RNA",
-        "ribozyme" : "other small RNA",
-        "misc_RNA" : "other small RNA",
-        "vault_RNA" : "other small RNA",
-        "artifact" : "artifact",
-    """
-
+    used_annot_dic = valid_annot_dic
 
     if custom_annot_dic is not None:
-        valid_annot_dic = custom_annot_dic
+        used_annot_dic = custom_annot_dic
 
     write_op = "w"
     if append:
@@ -10347,8 +10359,8 @@ def output_exon_annotations(tid2tio_dic, out_bed,
         else:
 
             label = other_annot_label
-            if tio.tr_biotype in valid_annot_dic:
-                label = valid_annot_dic[tio.tr_biotype]
+            if tio.tr_biotype in used_annot_dic:
+                label = used_annot_dic[tio.tr_biotype]
             else:
                 if add_other_annot:
                     label = tio.tr_biotype
@@ -10365,6 +10377,173 @@ def output_exon_annotations(tid2tio_dic, out_bed,
                 OUTEXAN.write("%s\t%i\t%i\t%s%s\t0\t%s\n" %(tio.chr_id, exon[0]-1, exon[1], label, exon_nr_label, tio.tr_pol))
 
     OUTEXAN.close()
+
+
+################################################################################
+
+def output_rna_regions_to_bed(tid2tio_dic, tid2regl_dic, rna_regions_bed,
+                              add_other_annot=False,
+                              other_annot_label="other (nc)RNA"):
+    """
+    Output spliced ncRNA and mRNA regions to BED (i.e. in transcript context).
+
+    tid2regl_dic:
+        mRNA transcript ID -> [5'UTR length, CDS length, 3'UTR length]
+        (see get_mrna_region_lengths()). Transcripts not in tid2regl_dic
+        are output as ncRNA (whole transcript, label from valid_annot_dic).
+    add_other_annot:
+        If True, use transcript biotype as label for ncRNA biotypes not in
+        valid_annot_dic, otherwise use other_annot_label.
+
+    BED column 4 format: transcript_id;annotation_label
+
+    >>> tid2tio_dic = {
+    ...     "ENST01": TranscriptInfo("ENST01", "protein_coding", "chr1", 1, 1000, "+", "G1", tr_length=100),
+    ...     "ENST02": TranscriptInfo("ENST02", "protein_coding", "chr1", 1, 1000, "-", "G2", tr_length=50),
+    ...     "ENST03": TranscriptInfo("ENST03", "lncRNA", "chr2", 1, 1000, "+", "G3", tr_length=80),
+    ...     "ENST04": TranscriptInfo("ENST04", "some_biotype", "chr2", 1, 1000, "+", "G4", tr_length=30)}
+    >>> tid2regl_dic = {"ENST01": [20, 60, 20], "ENST02": [0, 40, 10]}
+    >>> out_bed = "test_data/test.rna_regions.tmp.bed"
+    >>> output_rna_regions_to_bed(tid2tio_dic, tid2regl_dic, out_bed)
+    >>> print(open(out_bed).read().replace("\\t", " "), end="")
+    ENST01 0 20 ENST01;5'UTR 0 +
+    ENST01 20 80 ENST01;CDS 0 +
+    ENST01 80 100 ENST01;3'UTR 0 +
+    ENST02 0 40 ENST02;CDS 0 +
+    ENST02 40 50 ENST02;3'UTR 0 +
+    ENST03 0 80 ENST03;lncRNA 0 +
+    ENST04 0 30 ENST04;other (nc)RNA 0 +
+    >>> output_rna_regions_to_bed(tid2tio_dic, tid2regl_dic, out_bed, add_other_annot=True)
+    >>> open(out_bed).readlines()[-1].strip().split("\\t")[3]
+    'ENST04;some_biotype'
+
+    """
+
+    assert tid2tio_dic, "tid2tio_dic empty!"
+
+    OUTREGBED = open(rna_regions_bed, "w")
+
+    for tid in tid2tio_dic:
+        tio = tid2tio_dic[tid]
+
+        # mRNA?
+        if tid in tid2regl_dic:
+            trl = tid2regl_dic[tid]
+            utr5_s = 0
+            utr5_e = trl[0]
+            cds_s = utr5_e
+            cds_e = cds_s + trl[1]
+            utr3_s = cds_e
+            utr3_e = utr3_s + trl[2]
+
+            utr5l = utr5_e - utr5_s
+            cds_l = cds_e - cds_s
+            utr3_l = utr3_e - utr3_s
+
+            if utr5l > 0:
+                OUTREGBED.write("%s\t%i\t%i\t%s;5'UTR\t0\t+\n" % (tid, utr5_s, utr5_e, tid))
+            if cds_l > 0:
+                OUTREGBED.write("%s\t%i\t%i\t%s;CDS\t0\t+\n" % (tid, cds_s, cds_e, tid))
+            if utr3_l > 0:
+                OUTREGBED.write("%s\t%i\t%i\t%s;3'UTR\t0\t+\n" % (tid, utr3_s, utr3_e, tid))
+
+        else:  # ncRNA.
+
+            label = other_annot_label
+            if tio.tr_biotype in valid_annot_dic:
+                label = valid_annot_dic[tio.tr_biotype]
+            else:
+                if add_other_annot:
+                    label = tio.tr_biotype
+
+            OUTREGBED.write("%s\t0\t%i\t%s;%s\t0\t+\n" % (tid, tio.tr_length, tid, label))
+
+    OUTREGBED.close()
+
+
+################################################################################
+
+def get_rna_region_annotations(overlap_annotations_bed,
+                               motif_hits=False):
+    """
+    Get spliced RNA region annotations, i.e. sites are on transcripts and were overlapped
+    with 5'UTR CDS 3'UTR or ncRNA regions.
+
+    Function for rbpbench searchrna.
+
+    motif_hits:
+        If True, the -a file is the motif hits BED file. In this case, the region ID
+        has to be reconstructed from the BED region info.
+        Format of reg_ids_dic key if motif_hits=True:
+        "chr1:10-15(+)motif_id"
+
+    Input: bedtools intersect -s -wo output of regions BED6 (or motif hits
+    BED10 if motif_hits=True) with output_rna_regions_to_bed() BED.
+    If a region overlaps several annotations, the one with the largest
+    overlap is chosen (first one on ties).
+
+    Return reg2annot_dic with format:
+    region_id -> [annot_id, tr_id, -1, "-", -1, "0-0"]
+
+    >>> ol_bed = "test_data/test.rna_region_annot_ol.tmp.bed"
+    >>> with open(ol_bed, "w") as f:
+    ...     _ = f.write("ENST01\\t10\\t40\\tENST01:10-40(+)\\t0\\t+\\tENST01\\t0\\t20\\tENST01;5'UTR\\t0\\t+\\t10\\n")
+    ...     _ = f.write("ENST01\\t10\\t40\\tENST01:10-40(+)\\t0\\t+\\tENST01\\t20\\t80\\tENST01;CDS\\t0\\t+\\t20\\n")
+    ...     _ = f.write("ENST03.2\\t0\\t50\\tENST03.2:0-50(+)\\t0\\t+\\tENST03.2\\t0\\t80\\tENST03.2;lncRNA\\t0\\t+\\t50\\n")
+    >>> get_rna_region_annotations(ol_bed)
+    {'ENST01:10-40(+)': ['CDS', 'ENST01', -1, '-', -1, '0-0'], 'ENST03.2:0-50(+)': ['lncRNA', 'ENST03.2', -1, '-', -1, '0-0']}
+    >>> with open(ol_bed, "w") as f:
+    ...     _ = f.write("ENST01\\t17\\t24\\tPUM1:PUM1_1;1;method_id:data_id\\t0\\t+\\t9.18\\t0.0003\\t-1.0\\t-1.0\\tENST01\\t0\\t20\\tENST01;5'UTR\\t0\\t+\\t3\\n")
+    ...     _ = f.write("ENST01\\t17\\t24\\tPUM1:PUM1_1;1;method_id:data_id\\t0\\t+\\t9.18\\t0.0003\\t-1.0\\t-1.0\\tENST01\\t20\\t80\\tENST01;CDS\\t0\\t+\\t4\\n")
+    >>> get_rna_region_annotations(ol_bed, motif_hits=True)
+    {'ENST01:18-24(+)PUM1_1': ['CDS', 'ENST01', -1, '-', -1, '0-0']}
+
+    """
+    assert os.path.exists(overlap_annotations_bed), "file %s does not exist" %(overlap_annotations_bed)
+
+    reg2maxol_dic = {}
+    reg2annot_dic = {}
+    annot_col = 9
+    c_ol_nt_col = 12
+
+    motif_id_pattern = re.compile(r"^.+?:(.+?);")
+
+    with open(overlap_annotations_bed) as f:
+        for line in f:
+            cols = line.strip().split("\t")
+            reg_id = cols[3]  # reg_id format: ENST00000663363:36-136(+)
+            reg_strand = cols[5]
+            reg_s = int(cols[1])
+            reg_e = int(cols[2])
+
+            # If motif_ids, construct new unique region_id from BED region info.
+            if motif_hits:
+                tr_id = cols[0]
+                m = motif_id_pattern.search(reg_id)
+                assert m is not None, "Motif ID extraction failed for region ID \"%s\"" %(reg_id)
+                motif_id = m.group(1)
+                reg_id = tr_id + ":" + str(reg_s+1) + "-" + str(reg_e) + "(" + reg_strand + ")" + motif_id
+                annot_col = 13  # These shift since motif hits BED contains additional (4) p-value and score columns.
+                c_ol_nt_col = 16
+
+            annot_ids = cols[annot_col].split(";")  # annot_col format: ENST00000663363;5'UTR
+            assert len(annot_ids) == 2, "len(annot_ids) != 2 (expected ; separated string, but got: \"%s\")" %(cols[9])
+            tr_id = annot_ids[0]
+            annot_id = annot_ids[1]
+
+            c_overlap_nts = int(cols[c_ol_nt_col])
+
+            if reg_id not in reg2maxol_dic:
+                reg2maxol_dic[reg_id] = c_overlap_nts
+                reg2annot_dic[reg_id] = [annot_id, tr_id, -1, "-", -1, "0-0"]
+            else:
+                if c_overlap_nts > reg2maxol_dic[reg_id]:
+                    reg2maxol_dic[reg_id] = c_overlap_nts
+                    reg2annot_dic[reg_id][0] = annot_id
+                    reg2annot_dic[reg_id][1] = tr_id
+    f.closed
+
+    return reg2annot_dic
 
 
 ################################################################################
@@ -12019,7 +12198,7 @@ def get_matched_annotations(overlap_annotations_bed,
                             check_uniq_ids=False):
     """
     Get col9 annotation IDs (and how many times they appear),
-    i.e. annoation ID -> count mapping,
+    i.e. annotation ID -> count mapping,
     + region ID -> overlapping annotation ID mapping.
     
     """
@@ -12167,7 +12346,7 @@ def sample_matched_annotation_random_regions(
         # Read annotations.
         with open(annot_matched_bg_bed) as source:
             events = read_events(source)
-        # Write paritioned annotations (keeping one label in column 4 selected based on defined priority).
+        # Write partitioned annotations (keeping one label in column 4 selected based on defined priority).
         with open(annot_matched_bg_part_bed, 'w') as out:
             write_partitions(events, out, label_priority=priority)
 
@@ -12202,7 +12381,7 @@ def sample_matched_annotation_random_regions(
 
     assert Counter(pos_id2annot_id_dic.values()) == annot_c_dic, "Counter(pos_id2annot_id_dic.values()) == annot_c_dic! Please contact developers"
     if len(pos_id2annot_id_dic) != len(pos_seq_len_dic):
-        print("WARNING: positive sites (center positioned) without partitioned annoation overlap!")
+        print("WARNING: positive sites (center positioned) without partitioned annotation overlap!")
         print("Assigning annotation ID \"%s\" to these sites ... " %(max_annot_id))
 
     # Deal with filtered_sites_cp_bed regions not overlapping with annot_matched_bg_part_bed annotations.
@@ -12531,8 +12710,8 @@ def get_mrna_region_annotations(overlap_annotations_bed,
             # m = re.search("^.+?:(.+?);", reg_id)
             # assert m is not None, "Motif ID extraction failed for region ID \"%s\"" %(motif_hit_id)
             # motif_id = m.group(1)
-            m = motif_id_pattern.search(reg_id)
-            assert m is not None, "Motif ID extraction failed for region ID \"%s\"" %(reg_id)
+            m = motif_id_pattern.search(motif_hit_id)
+            assert m is not None, "Motif ID extraction failed for region ID \"%s\"" %(motif_hit_id)
             motif_id = m.group(1)
 
             # motif_id = reg_id.split(":")[1].split(";")[0]
@@ -13959,7 +14138,7 @@ def merge_files(files_list, out_file):
         os.remove(out_file)
     for f in files_list:
         assert os.path.isfile(f), "list file \"%s\" not found" % (f)
-        assert f != out_file, "cat does not like to cat file into same file (%s)" %(check_cmd)
+        assert f != out_file, "cat does not like to cat file into same file (%s)" %(out_file)
         check_cmd = "cat " + f + " >> " + out_file
         output = subprocess.getoutput(check_cmd)
         error = False
@@ -13995,8 +14174,8 @@ def bed_generate_random_negatives(in_bed, chr_sizes_file, out_bed,
         Allow random negatives to overlap with each other
 
     Returns:
-    Function returns True if no error occured.
-    If loci error occured, function returns False.
+    Function returns True if no error occurred.
+    If loci error occurred, function returns False.
     Any other error will throw an assertion error.
     If it is not possible to get the number of random negatives with the given
     restrictions, bedtools shuffle will throw the following error:
@@ -14277,7 +14456,7 @@ def bed_filter_extend_bed(in_bed, out_bed,
     reg2sc_dic:
         region ID -> polarity/strand of region
     transcript_sites:
-        If transcript sites, just use first three columns.
+        If transcript sites, set this to just use first three columns as region ID.
     chr_len_dic:
         Provide transcript lengths for each chromosome, to extend not beyond ends.
     core_reg_dic:
@@ -14435,6 +14614,8 @@ def get_genomic_coords_from_seq_name(seq_name, motif_s, motif_e,
     """
     Get genomic coordinates for FIMO motif hit, with seq_name format:
     chr6:35575787-35575923(-)
+    or transcript-based (searchrna), e.g.:
+    ENST00000408346.1:0-102(+)
     as well as motif start (0-based), end (1-based) and strand info.
     seq_name coordinates BED format, i.e. start 0-based, end 1-based.
 
@@ -14453,11 +14634,16 @@ def get_genomic_coords_from_seq_name(seq_name, motif_s, motif_e,
     ['chr1', 180, 190, '-']
     >>> get_genomic_coords_from_seq_name(seq_name, motif_s, motif_e, one_based_start=True)
     ['chr1', 181, 190, '-']
-    
+    >>> get_genomic_coords_from_seq_name("ENST00000408346.1:0-102(+)", 10, 20)
+    ['ENST00000408346.1', 10, 20, '+']
+    >>> get_genomic_coords_from_seq_name("chr14_GL000009v2_random:100-200(-)", 10, 20)
+    ['chr14_GL000009v2_random', 180, 190, '-']
+
     """
 
-    if re.search(r"\w+:\d+-\d+\([+|-]\)", seq_name):
-        m = re.search(r"(\w+):(\d+)-(\d+)\(([+|-])\)", seq_name)
+    # Sequence ID part can contain dots etc. (e.g. ENST00000408346.1:0-102(+)).
+    m = re.search(r"([^\s:]+):(\d+)-(\d+)\(([+-])\)", seq_name)
+    if m:
         chr_id = m.group(1)
         reg_s = int(m.group(2))
         reg_e = int(m.group(3))
@@ -14997,7 +15183,7 @@ def read_in_rbp_stats(in_file,
                     rbp_stats.str_motif_ids.append(motif_id)
                 for hit_c in str_motif_hits.split(","):
                     rbp_stats.str_motif_hits.append(int(hit_c))
-            assert internal_id not in rbp_stats_dic, "internal_id %s appears > 1 in provided input files. Please provide input files with unique internal IDs"
+            assert internal_id not in rbp_stats_dic, "internal_id %s appears > 1 in provided input files. Please provide input files with unique internal IDs" %(internal_id)
             rbp_stats_dic[internal_id] = rbp_stats
     f.closed
 
@@ -16018,9 +16204,9 @@ def read_in_cmsearch_results(in_tab,
     
     Output columns:
     1 target name
-    2 accession (taget)
+    2 accession (target)
     3 query name
-    4 accession (query) -> RFAM ID, use this as motif identifer.
+    4 accession (query) -> RFAM ID, use this as motif identifier.
     5 mdl
     6 mdl from
     7 mdl to
@@ -20053,21 +20239,6 @@ No plot generated since < 4 datasets were provided.
 
     if isinstance(kmer_enr_df, pd.DataFrame) and not kmer_enr_df.empty:
 
-        """
-                kmer_enr_df_col = [
-                    'dataset_id', 'k', 'kmer', 'observed_c', 'expected_c', 'bg_log2_fc',
-                    'markov_expected_c', 'markov_log2_fc', 'markov_bg_log2_fc',
-                    'total_fg_pos', 'n_regions_with_kmer', 'perc_regions_with_kmer',
-                ]
-
-            kmer_enr_df
-
-            CONT: kmer_enr_df to batch_generate_html_report, 
-            create plots ala create_kmer_comp_plot_plotly
-            first with k=2 and 3d PCA, then with bg_log2_fc markov_log2_fc markov_bg_log2_fc as 3 axes, coloring: perc_regions_with_kmer
-
-        """
-
 
         mdtext += """
 ## K-mer enrichment compositional preference plot ### {#kmer-enr-comp-plot}
@@ -22043,7 +22214,7 @@ For full motif results list regardless of significance, see *motif_enrichment_st
         mdtext += """
 
 **Figure:** Heat map of co-occurrences (Fisher's exact test p-values) between motifs. 
-Only significantly %s motifs (listed in upper table) are used in checking for siginificant co-occurrences.
+Only significantly %s motifs (listed in upper table) are used in checking for significant co-occurrences.
 Motif hit co-occurrences that are not significant are colored white, while
 significant co-occurrences are colored according to their -log10 p-value (used as legend color, i.e., the higher the more significant).
 %s
@@ -22053,8 +22224,8 @@ Hover box:
 **2)** Motif2 in pair.
 **3)** p-value: Fisher's exact test p-value (calculated based on contingency table (6) between Motif1 and Motif2). 
 **4)** p-value after filtering: p-value after filtering, i.e., p-value is kept if significant (< %s), otherwise it is set to 1.0.
-**5)** Motifs compaired.
-**6)** Counts[]: contingency table of co-occurrence counts (i.e., number of %s regions with/without shared motif hits) between compaired motifs, 
+**5)** Motifs compared.
+**6)** Counts[]: contingency table of co-occurrence counts (i.e., number of %s regions with/without shared motif hits) between compared motifs, 
 with format [[A, B], [C, D]], where 
 A: Motif1 AND Motif2, 
 B: NOT Motif1 AND Motif2,
@@ -22935,7 +23106,7 @@ Wilcoxon rank-sum (WRS) test is applied.
         mdtext += """
 
 **Figure:** Heat map of co-occurrences (Fisher's exact test p-values) between motifs. 
-Only significantly %s context region motifs (listed in upper table) are used in checking for siginificant co-occurrences.
+Only significantly %s context region motifs (listed in upper table) are used in checking for significant co-occurrences.
 Motif hit co-occurrences that are not significant are colored white, while
 significant co-occurrences are colored according to their -log10 p-value (used as legend color, i.e., the higher the more significant).
 %s
@@ -22945,8 +23116,8 @@ Hover box:
 **2)** Motif2 in pair.
 **3)** p-value: Fisher's exact test p-value (calculated based on contingency table (6) between Motif1 and Motif2). 
 **4)** p-value after filtering: p-value after filtering, i.e., p-value is kept if significant (< %s), otherwise it is set to 1.0.
-**5)** Motifs compaired.
-**6)** Counts[]: contingency table of co-occurrence counts (i.e., number of %s regions with/without shared motif hits) between compaired motifs, 
+**5)** Motifs compared.
+**6)** Counts[]: contingency table of co-occurrence counts (i.e., number of %s regions with/without shared motif hits) between compared motifs, 
 with format [[A, B], [C, D]], where 
 A: Motif1 AND Motif2, 
 B: NOT Motif1 AND Motif2,
@@ -25442,7 +25613,7 @@ by RBPBench (%s, rbpbench %s):
     if ei_ol_stats_dic:
         mdtext += "- [Exon-intron overlap statistics](#ei-ol-stats)\n"
 
-    if reg2annot_dic:
+    if reg2annot_dic and rbpbench_mode == "search":
         mdtext += "- [Intronic regions intron border distances](#intron-border-dist)\n"
 
     # If --set-rbp-id given.
@@ -25668,8 +25839,8 @@ Hover box:
 **2)** RBP2.
 **3)** p-value: Fisher's exact test p-value (calculated based on contingency table (6) between RBP1 and RBP2). 
 **4)** p-value after filtering: p-value after filtering, i.e., p-value is kept if significant (< %s), otherwise it is set to 1.0.
-**5)** RBPs compaired. 
-**6)** Counts[]: contingency table of co-occurrence counts (i.e., number of %s regions with/without shared motif hits) between compaired RBPs, 
+**5)** RBPs compared. 
+**6)** Counts[]: contingency table of co-occurrence counts (i.e., number of %s regions with/without shared motif hits) between compared RBPs, 
 with format [[A, B], [C, D]], where 
 A: RBP1 AND RBP2, 
 B: NOT RBP1 AND RBP2
@@ -25749,20 +25920,27 @@ No plot generated since no motif hits found in input regions.
             mdtext += '<img src="' + plot_path + '" alt="Annotation stacked bars plot"' + "\n"
             # mdtext += 'title="Annotation stacked bars plot" width="800" />' + "\n"
             mdtext += 'title="Annotation stacked bars plot" />' + "\n"
-            mdtext += """
-**Figure:** For each RBP, a stacked bar shows the corresponding region annotations 
-(from --gtf GTF file, see legend for region types) for the genomic regions 
-with motif hits for the respective RBP. 
-Total bar height equals to the number of genomic regions with >= 1 motif hit for the RBP.
-%s
+
+            mpt_info = """
 By default, RBPBench for each gene in the GTF file selects the most prominent transcript (see manual for details).
 Input regions not overlapping with selected transcript region features but still within gene regions are annotated 
 as "unassigned genic", while input regions outside gene regions are annotated as "intergenic".
+"""
+            if rbpbench_mode == "searchrna":
+                mpt_info = ""
+
+            mdtext += """
+**Figure:** For each RBP, a stacked bar shows the corresponding region annotations 
+(from --gtf GTF file, see legend for region types) for the %s regions 
+with motif hits for the respective RBP. 
+Total bar height equals to the number of %s regions with >= 1 motif hit for the RBP.
+%s
+%s
 
 
 &nbsp;
 
-""" %(more_infos)
+""" %(site_type, site_type, more_infos, mpt_info)
 
 
     """
@@ -26161,7 +26339,7 @@ independent of intron length (i.e., intron length can also be < %i nt).
 
     """
 
-    if reg2annot_dic:
+    if reg2annot_dic and rbpbench_mode == "search":
 
         assert reg2seq_dic, "reg2seq_dic for intronic regions intron border distance plots"
 
@@ -27302,11 +27480,21 @@ See documentation for more details on calculation and used annotations.
         # For average_mode 1, get region sequences extended by k-1 (lowercase flanks) for accurate track ends.
         reg2extseq_dic = None
         track_seqs_dic = reg2seq_dic
+
+        in_genome = args.in_genome
+        # Insufficient flank warnings for extended regions (off for searchrna, since
+        # regions at transcript ends are common there, i.e. only partial extension).
+        ext_print_warnings = True
+        if rbpbench_mode == "searchrna":
+            in_genome = args.tr_seqs_fa
+            ext_print_warnings = False
+
         if args.kmer_enr_plot_avg_mode == 1:
             # print("Extend input regions (--kmer-enr-plot-mode 1) ...")
             ext_reg_bed = os.path.join(out_folder, "kmer_enr_plot_ext_regions.tmp.bed")
             ext_reg_fa = os.path.join(out_folder, "kmer_enr_plot_ext_regions.tmp.fa")
-            reg2extseq_dic = get_ext_reg2seq_dic(reg2seq_dic, args.in_genome, ext_reg_bed, ext_reg_fa,
+            reg2extseq_dic = get_ext_reg2seq_dic(reg2seq_dic, in_genome, ext_reg_bed, ext_reg_fa,
+                                                 print_warnings=ext_print_warnings,
                                                  k=6)  # k=6 is the highest k used for tracks.
             track_seqs_dic = reg2extseq_dic
             for tmp_file in [ext_reg_bed, ext_reg_fa]:
@@ -27404,8 +27592,9 @@ See documentation for more details on calculation and used annotations.
         hp_max_energy = -5.0  # Maximum hairpin energy (kcal/mol) to report.
         hp_ext_bed = os.path.join(out_folder, "kmer_enr_plot_hp_ext_regions.tmp.bed")
         hp_ext_fa = os.path.join(out_folder, "kmer_enr_plot_hp_ext_regions.tmp.fa")
-        reg2hpseq_dic = get_ext_reg2seq_dic(reg2seq_dic, args.in_genome, hp_ext_bed, hp_ext_fa,
+        reg2hpseq_dic = get_ext_reg2seq_dic(reg2seq_dic, in_genome, hp_ext_bed, hp_ext_fa,
                                             region_ids_list=plot_reg_ids_list,
+                                            print_warnings=ext_print_warnings,
                                             k=hp_flank + 1)  # k-1 = flank length.
         for tmp_file in [hp_ext_bed, hp_ext_fa]:
             if os.path.exists(tmp_file):
@@ -28650,6 +28839,43 @@ def create_kmer_fc_track(seq, kmer_fc_dic, k, upper_dna=False,
 
 ################################################################################
 
+def get_fasta_seq_lengths(in_fa):
+    """
+    Get sequence ID -> sequence length mapping for FASTA file in_fa.
+    Read from in_fa + ".fai" index if present and up to date (e.g. created
+    by bedtools getfasta or samtools faidx), otherwise read lengths from
+    in_fa (sequence ID = header up to first whitespace, as in .fai).
+
+    >>> get_fasta_seq_lengths("test_data/test2.fa")
+    {'chr1': 16, 'chr2': 16}
+
+    """
+    assert os.path.exists(in_fa), "FASTA file %s does not exist" %(in_fa)
+    seq_len_dic = {}
+    fai_file = in_fa + ".fai"
+    if os.path.exists(fai_file) and os.path.getmtime(fai_file) >= os.path.getmtime(in_fa):
+        with open(fai_file) as f:
+            for line in f:
+                cols = line.rstrip("\n").split("\t")
+                if len(cols) >= 2:
+                    seq_len_dic[cols[0]] = int(cols[1])
+        return seq_len_dic
+
+    opener = gzip.open if in_fa.endswith(".gz") else open
+    seq_id = None
+    with opener(in_fa, "rt") as f:
+        for line in f:
+            if line.startswith(">"):
+                header = line[1:].split()
+                seq_id = header[0] if header else ""
+                seq_len_dic[seq_id] = 0
+            elif seq_id is not None:
+                seq_len_dic[seq_id] += len(line.strip())
+    return seq_len_dic
+
+
+################################################################################
+
 def get_ext_reg2seq_dic(reg2seq_dic, in_genome_fa, out_bed, out_fa,
                         region_ids_list=None,
                         k=6,
@@ -28672,6 +28898,10 @@ def get_ext_reg2seq_dic(reg2seq_dic, in_genome_fa, out_bed, out_fa,
     region ID (not extended ID!) -> extended sequence, with lowercase
     letters marking the flanks (uppercase middle part = region sequence).
 
+    If the full extension is not possible (region close to sequence start
+    or end, e.g. at transcript ends in searchrna), extend as far as possible
+    (shorter flank on that side).
+
     Output BED format example (k=6):
     chr9	127813730	127813838	chr9:127813735-127813833(+)	0	+
 
@@ -28688,12 +28918,17 @@ def get_ext_reg2seq_dic(reg2seq_dic, in_genome_fa, out_bed, out_fa,
     if region_ids_list is None:
         region_ids_list = list(reg2seq_dic)
 
+    # Sequence lengths, to clip extensions at sequence ends.
+    chr_len_dic = get_fasta_seq_lengths(in_genome_fa)
+
     with open(out_bed, "w") as OUTBED:
         for reg_id in dict.fromkeys(region_ids_list):  # Remove duplicates, keep order.
             assert reg_id in reg2seq_dic, "region ID \"%s\" not in reg2seq_dic" %(reg_id)
             chr_id, reg_s, reg_e, strand = parse_region_string(reg_id)
             ext_s = max(0, reg_s - ext)
             ext_e = reg_e + ext
+            if chr_id in chr_len_dic:  # Clip at sequence end (partial extension).
+                ext_e = min(chr_len_dic[chr_id], ext_e)
             OUTBED.write("%s\t%i\t%i\t%s\t0\t%s\n" %(chr_id, ext_s, ext_e, reg_id, strand))
 
     bed_extract_sequences_from_fasta(out_bed, in_genome_fa, out_fa,
@@ -28718,7 +28953,7 @@ def bed_read_in_ext_reg2seq_dic(ext_bed, ext_fa, reg2seq_dic,
 
     Checks (warnings printed if print_warnings):
     - middle part identical to region sequence in reg2seq_dic.
-    - flanks have length k-1 (can be shorter at chromosome starts).
+    - flanks have length k-1 (can be shorter at sequence starts / ends).
     - extended region could be extracted at all (bedtools getfasta skips
       regions extending beyond chromosome ends). If not, the uppercase
       region sequence from reg2seq_dic is stored (i.e., no flanks).
@@ -28726,7 +28961,7 @@ def bed_read_in_ext_reg2seq_dic(ext_bed, ext_fa, reg2seq_dic,
     >>> reg2seq_dic = {"chr1:1-5(+)": "AAAA", "chr2:1-5(-)": "TTTT", "chr1:12-16(+)": "CCCC"}
     >>> region_ids_list = ["chr1:1-5(+)", "chr2:1-5(-)", "chr1:12-16(+)"]
     >>> get_ext_reg2seq_dic(reg2seq_dic, "test_data/test2.fa", "test_data/test2.ext.tmp.bed", "test_data/test2.ext.tmp.fa", region_ids_list=region_ids_list, k=3, print_warnings=False)
-    {'chr1:1-5(+)': 'aAAAAgg', 'chr2:1-5(-)': 'ccTTTTt', 'chr1:12-16(+)': 'CCCC'}
+    {'chr1:1-5(+)': 'aAAAAgg', 'chr2:1-5(-)': 'ccTTTTt', 'chr1:12-16(+)': 'ccCCCC'}
 
     """
     assert os.path.exists(ext_bed), "ext_bed %s does not exist" %(ext_bed)
@@ -29912,7 +30147,7 @@ def create_enmo_annotation_bar_plot(reg2annot_dic,
                                     plot_pdf=False,
                                     plot_out="enmo_annotation_bar_plot.png"):
     """
-    Plot gene region annotations bar plot for input or backgroud set.
+    Plot gene region annotations bar plot for input or background set.
 
     """
     fheight = 0.8
@@ -30521,7 +30756,7 @@ def seqs_dic_get_kmer_ratios(seqs_dic, k,
 
     """
     # Checks.
-    assert seqs_dic, "given dictinary seqs_dic empty"
+    assert seqs_dic, "given dictionary seqs_dic empty"
     assert k, "invalid k given"
     assert k > 0, "invalid k given"
 
@@ -30820,7 +31055,7 @@ def seq_count_nt_freqs(seq,
         count_dic = {'A': 0, 'C': 0, 'G': 0, 'T': 0}
         if rna:
             count_dic = {'A': 0, 'C': 0, 'G': 0, 'U': 0}
-    # Conver to list.
+    # Convert to list.
     seq_list = list(seq)
     for nt in seq_list:
         if nt in count_dic:
@@ -31109,7 +31344,7 @@ def seqs_dic_count_kmer_freqs(seqs_dic, k,
 
     """
     # Checks.
-    assert seqs_dic, "given dictinary seqs_dic empty"
+    assert seqs_dic, "given dictionary seqs_dic empty"
     assert k, "invalid k given"
     assert k > 0, "invalid k given"
     # Get k-mer dictionary.
@@ -31397,7 +31632,7 @@ def make_pos_freq_matrix(seqs_dic,
             continue
         c_full_len += 1
         for idx, nt in enumerate(seq):
-            assert nt in pos_freq_matrix, "nucleotide \"%s\" not in pos_freq_matrix. Please provide valid sequences"
+            assert nt in pos_freq_matrix, "nucleotide \"%s\" not in pos_freq_matrix. Please provide valid sequences" %(nt)
             pos_freq_matrix[nt][idx] += 1
 
     assert c_full_len, "no full-length sequences found in seqs_dic (given expected length: %i)" %(exp_len)
@@ -31958,17 +32193,24 @@ Number of mRNA sequences used for prediction and plot generation: %i.
             mdtext += '<img src="' + plot_path + '" alt="Region annotations plot"' + "\n"
             # mdtext += 'title="Annotation stacked bars plot" width="800" />' + "\n"
             mdtext += 'title="Region annotations plot" width="1050" />' + "\n"
+
+            search_info = """
+Motif hit regions not overlapping with selected transcript region features but still within gene regions are annotated as "unassigned genic", 
+while hit regions outside gene regions are annotated as "intergenic".            
+"""
+
+            if rbpbench_mode in tr_modes:
+                search_info = ""
+
             mdtext += """
 **Figure:** Genomic region annotations for RBP "%s" motif hits.
 %s motif hit regions are overlapped with genomic regions from GTF file and genomic region feature with highest overlap
-is assigned to each motif hit region. 
-Motif hit regions not overlapping with selected transcript region features but still within gene regions are annotated as "unassigned genic", 
-while hit regions outside gene regions are annotated as "intergenic".
+is assigned to each motif hit region. %s 
 Genomic annotations are shown for all motifs of RBP "%s" combined, as well as for the single motifs (unless there is only one motif).
 
 &nbsp;
 
-""" %(rbp_id, site_type_uc, rbp_id)
+""" %(rbp_id, site_type_uc, search_info, rbp_id)
 
 
         # If there are motif hit region annotations and hits for the RBP.

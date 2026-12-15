@@ -354,7 +354,7 @@ def setup_argument_parser():
                    type=int,
                    metavar='int',
                    default=0,
-                   help="Set minimum mean motif distance for an RBP pair to be reported significant in RBP co-occurrence heatmap plot. By default (value 0), all RBP pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only RBP pairs with signficiant p-values as significant if there is the specified minimum average distance between their motifs (default: 0)")
+                   help="Set minimum mean motif distance for an RBP pair to be reported significant in RBP co-occurrence heatmap plot. By default (value 0), all RBP pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only RBP pairs with significant p-values as significant if there is the specified minimum average distance between their motifs (default: 0)")
     p_s.add_argument("--max-motif-dist",
                    dest="max_motif_dist",
                    type=int,
@@ -575,7 +575,7 @@ def setup_argument_parser():
                    metavar='str',
                    nargs='+',
                    default=False,
-                   help="Provide gene biotype ID(s) to filter out. Internal default is to filter out: artifcat. Note that this overwrites internal default")
+                   help="Provide gene biotype ID(s) to filter out. Internal default is to filter out: artifact. Note that this overwrites internal default")
     p_s.add_argument("--exp-gene-list",
                    dest="exp_gene_list",
                    type=str,
@@ -721,7 +721,7 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Store plot files with absolute paths in HTML files. Default is relative paths (default: False)")
-    # Additional annoations.
+    # Additional annotations.
     p_s.add_argument("--prom-min-tr-len",
                    dest="prom_min_tr_len",
                    type=int,
@@ -824,7 +824,7 @@ def setup_argument_parser():
                    type=str,
                    metavar='str',
                    nargs='+',
-                   help="List of RBP names to define RBP motifs used for search. One --rbp-list RBP ID for each --bed BED file (NOTE: order needs to correspond to --bed-list)")
+                   help="List of RBP names to define RBP motifs used for search. One --rbp-list RBP ID for each --bed BED file (NOTE: order needs to correspond to --bed)")
     p_b.add_argument("--data-list",
                    dest="list_data_ids",
                    type=str,
@@ -1223,7 +1223,7 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Filter out GOA results labeled as purified (i.e., GO terms with significantly lower concentration) in HTML table (default: False)")
-    # Additional annoations.
+    # Additional annotations.
     p_b.add_argument("--prom-min-tr-len",
                    dest="prom_min_tr_len",
                    type=int,
@@ -2144,7 +2144,7 @@ def setup_argument_parser():
                    type=int,
                    metavar='int',
                    default=0,
-                   help="Set minimum mean motif distance for an RBP pair to be reported significant in RBP co-occurrence heatmap plot. By default (value 0), all RBP pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only RBP pairs with signficiant p-values as significant if there is the specified minimum average distance between their motifs (default: 0)")
+                   help="Set minimum mean motif distance for an RBP pair to be reported significant in RBP co-occurrence heatmap plot. By default (value 0), all RBP pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only RBP pairs with significant p-values as significant if there is the specified minimum average distance between their motifs (default: 0)")
     p_scr.add_argument("--max-motif-dist",
                    dest="max_motif_dist",
                    type=int,
@@ -2385,6 +2385,80 @@ def setup_argument_parser():
                    metavar='int',
                    default=4,
                    help="Define k for k-mer distribution plots, including top k-mers plot, top vs bottom scoring sites plot, and k-mer variation plot (default: 4)")
+    # k-mer enrichment / fold change statistics.
+    p_scr.add_argument("--kmer-enr-bg-log2-thr",
+                   dest="kmer_enr_bg_log2_thr",
+                   type=float,
+                   metavar='float',
+                   default=1.0,
+                   help="k-mer frequencies log2 fold change threshold, i.e, only report k-mers (for k>2) with >= --kmer-enr-bg-log2-thr (default: 1.0, i.e., fold enrichment of 2.0)")
+    p_scr.add_argument("--kmer-enr-min-obs-c",
+                   dest="kmer_enr_min_obs_c",
+                   type=int,
+                   metavar='int',
+                   default=10,
+                   help="Minimum observed count of a k-mer (for k>2) in input regions (foreground) in order for k-mer to be reported (default: 10)")
+    p_scr.add_argument("--kmer-enr-min-reg-perc",
+                   dest="kmer_enr_min_reg_perc",
+                   type=float,
+                   metavar='float',
+                   default=10.0,
+                   help="Minimum percentage of input regions that should contain a k-mer (for k>2) in order for k-mer to be reported (default: 10.0 %%)")
+    p_scr.add_argument("--kmer-enr-k",
+                   dest="kmer_enr_k",
+                   type=int,
+                   nargs='+',
+                   default=[1, 2, 6],
+                   choices=range(1, 7),
+                   metavar='int',
+                   help="For which k to report k-mer enrichment statistics in HTML report. Note that 1,2 are always set. I.e., --kmer-enr-k 6 will result in 1,2,6 being used. In case of low numbers of input regions, k=5 might give more realistic estimates than k=6 (default: 1,2,6)")
+    p_scr.add_argument("--kmer-enr-plot-k",
+                   dest="kmer_enr_plot_k",
+                   type=int,
+                   metavar='int',
+                   default=6,
+                   help="For which k to add enrichment tracks on top of k=2, typically 5 or 6. In case of low numbers of input regions, k=5 might give more realistic estimates than k=6 (default: 6)")
+    p_scr.add_argument("--kmer-enr-plot-n",
+                   dest="kmer_enr_plot_n",
+                   type=int,
+                   metavar='int',
+                   default=5,
+                   help="Define for how many input regions to create k-mer enrichment track plots (default: 5)")
+    p_scr.add_argument("--kmer-enr-plot-mode",
+                   dest="kmer_enr_plot_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3, 4],
+                   help="Define how input regions are selected for k-mer enrichment track plotting. 1: Include region with top position score (FG/BG log2FC, max k selected) and randomly select remaining n-1 from input regions. 2: Select n input regions with highest position scores (FG/BG log2FC, max k selected), skipping regions that overlap (same strand) with already selected regions. 3: Select n many evenly spaced over distribution of top position scores. 4: Select top n scoring input regions (using --in column 5 score) (default: 1)")
+    p_scr.add_argument("--kmer-enr-plot-avg-mode",
+                   dest="kmer_enr_plot_avg_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Define how k-mer fold change values are combined for each sequence position in k-mer enrichment track plots. 1: Average values (sum of values divided by k), using genomic flanks of length k-1 for accurate values at region ends. 2: Average values (sum of values divided by k), without flanks (region end positions are shrunk toward 0). 3: Sum of values, without averaging (default: 1)")
+    p_scr.add_argument("--kmer-enr-merge-reg",
+                   dest="kmer_enr_merge_reg",
+                   default = False,
+                   action = "store_true",
+                   help = "Merge overlapping input regions before calculating input region (foreground) k-mer frequencies for k-mer enrichment statistics (default: False)")
+    p_scr.add_argument("--kmer-enr-random-seed",
+                   dest="kmer_enr_random_seed",
+                   type=int,
+                   metavar='int',
+                   default=None,
+                   help="Set a fixed random seed number to sample same input regions repeatedly. By default random selection each call (also applies to --kmer-enr-plot-mode 3 if all regions have same score!) (default: None)")
+    p_scr.add_argument("--kmer-enr-bg-source",
+                   dest="kmer_enr_bg_source",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Select genomic annotation source from which background k-mer frequencies to calculate fold changes are taken 1: human (gencode v50) 2: mouse (gencode vM39) (default: 1)")
+    p_scr.add_argument("--kmer-enr-bg-file",
+                   dest="kmer_enr_bg_file",
+                   type=str,
+                   metavar='str',
+                   default = False,
+                   help = "Provide own genomic annotation k-mer frequencies background file (default: use built-in source, set via --kmer-enr-bg-source)")
     p_scr.add_argument("--set-rbp-id",
                    dest="set_rbp_id",
                    type=str,
@@ -2461,6 +2535,12 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help="Set to not filter out genes read in from --gtf GTF file based on their gene biotype. Currently, genes with following biotypes are filtered out: artifact (default: False)")
+    p_scr.add_argument("--keep-all-tr-types",
+                   dest="keep_all_tbt",
+                   default = False,
+                   action = "store_true",
+                   help = "Keep all transcript biotypes from --gtf for genomic region annotation plots. By default, some classes are merged into \"other (nc)RNA\" (default: False)")
+    # GOA.
     p_scr.add_argument("--goa",
                    dest="run_goa",
                    default = False,
@@ -3265,7 +3345,7 @@ def setup_argument_parser():
                    type=int,
                    metavar='int',
                    default=0,
-                   help="Set minimum mean motif distance for motif pair to be reported significant in motif co-occurrence heatmap plot. By default (value 0), all motif pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only motif pairs with signficiant p-values as significant if there is the specified minimum average distance between their motif hits (default: 0)")
+                   help="Set minimum mean motif distance for motif pair to be reported significant in motif co-occurrence heatmap plot. By default (value 0), all motif pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only motif pairs with significant p-values as significant if there is the specified minimum average distance between their motif hits (default: 0)")
     p_em.add_argument("--max-motif-dist",
                    dest="max_motif_dist",
                    type=int,
@@ -3674,7 +3754,7 @@ def setup_argument_parser():
                    type=int,
                    metavar='int',
                    default=0,
-                   help="Set minimum mean motif distance for motif pair to be reported significant in motif co-occurrence heatmap plot. By default (value 0), all motif pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only motif pairs with signficiant p-values as significant if there is the specified minimum average distance between their motif hits (default: 0)")
+                   help="Set minimum mean motif distance for motif pair to be reported significant in motif co-occurrence heatmap plot. By default (value 0), all motif pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only motif pairs with significant p-values as significant if there is the specified minimum average distance between their motif hits (default: 0)")
     p_nm.add_argument("--max-motif-dist",
                    dest="max_motif_dist",
                    type=int,
@@ -3832,7 +3912,7 @@ def setup_argument_parser():
                    type=str,
                    metavar='str',
                    default = False,
-                   help = "Input FASTA file with transcript sequences to check for --regex matches, to identifiy sponge transcripts (i.e. sequences with high amounts of regex hits per kilo base (kb) length). Note that sequence IDs have to be unique. Also note that either --fasta or --gtf + --genome need to be supplied, in order to get transcript sequences for sponge testing")
+                   help = "Input FASTA file with transcript sequences to check for --regex matches, to identify sponge transcripts (i.e. sequences with high amounts of regex hits per kilo base (kb) length). Note that sequence IDs have to be unique. Also note that either --fasta or --gtf + --genome need to be supplied, in order to get transcript sequences for sponge testing")
     p_spn.add_argument("--gtf",
                    dest="in_gtf",
                    type=str,
@@ -3867,7 +3947,7 @@ def setup_argument_parser():
                    type=int,
                    metavar='int',
                    default=0,
-                   help="Minimum spacer length between regex hits. By default 0, i.e., hits can also be adjacent. Note that setting --min-spacer to > 0 also sets --allow-overlaps (default: 0)")
+                   help="Minimum spacer length between regex hits. By default 0, i.e., hits can also be adjacent. Note that setting --min-spacer-len to > 0 also sets --allow-overlaps (default: 0)")
     p_spn.add_argument("--min-seq-len",
                    dest="min_seq_len",
                    type=int,
@@ -3978,7 +4058,7 @@ def setup_argument_parser():
                    type=int,
                    metavar='int',
                    default=0,
-                   help="Minimum spacer length between regex hits. By default 0, i.e., hits can also be adjacent. Note that setting --min-spacer to > 0 also sets --allow-overlaps (default: 0)")
+                   help="Minimum spacer length between regex hits. By default 0, i.e., hits can also be adjacent. Note that setting --min-spacer-len to > 0 also sets --allow-overlaps (default: 0)")
     p_iso.add_argument("--min-seq-len",
                    dest="min_seq_len",
                    type=int,
@@ -4560,7 +4640,7 @@ def specify_custom_motif_db(motif_db_path):
     str_motifs.cm
     
     """
-    assert os.path.isdir(motif_db_path), "given --custom-motif-db path \"%s\" is not a valid path" %(motif_db_path) 
+    assert os.path.isdir(motif_db_path), "given --custom-db path \"%s\" is not a valid path" %(motif_db_path) 
     seq_motifs_db_file = os.path.join(motif_db_path, "seq_motifs.meme")
     str_motifs_db_file = os.path.join(motif_db_path, "str_motifs.cm")
     rbp2ids_file = os.path.join(motif_db_path, "info.txt")
@@ -4592,7 +4672,7 @@ def main_search(args):
         assert args.in_gtf, "set --tr-list requires --gtf GTF file"
     assert benchlib.boundary_check(args.gtf_feat_min_overlap, 1E-9, 1.0), "set --gtf-feat-min-overlap expected to be >= 1E-9 and <= 1.0"
     assert benchlib.boundary_check(args.gtf_min_mrna_overlap, 1E-9, 1.0), "set --gtf-min-mrna-overlap expected to be >= 1E-9 and <= 1.0"
-    assert benchlib.boundary_check(args.gtf_intron_border_len, 1, 1000), "set --gtf-intron-border-eln expected to be >= 1 and <= 1000"
+    assert benchlib.boundary_check(args.gtf_intron_border_len, 1, 1000), "set --gtf-intron-border-len expected to be >= 1 and <= 1000"
     assert benchlib.boundary_check(args.min_motif_dist, 0, 1000), "set --min-motif-dist expected to be >= 0 and <= 1000"
     assert benchlib.boundary_check(args.kmer_plot_k, 1, 7), "set --kmer-plot-k expected to be >= 1 and <= 7"
     assert benchlib.boundary_check(args.kmer_pca_plot_k, 1, 7), "set --kmer-pca-plot-k expected to be >= 1 and <= 7"
@@ -4860,12 +4940,12 @@ def main_search(args):
 
     special_rbp_ids_list = ["USER", "REGEX"]
 
-    # If ALL set, load all RBPs (+ optinally USER).
+    # If ALL set, load all RBPs (+ optionally USER).
     if "ALL" in rbp_in_dic:
         if len(rbp_in_dic) == 2:
-            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         if len(rbp_in_dic) > 2:
-            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         print("--rbps ALL selected. Loading all database motifs ... ")
         for rbp_id in name2ids_dic:
             loaded_rbps_dic[rbp_id] = motif_db_str
@@ -6691,7 +6771,7 @@ def main_search(args):
     # benchlib.output_con_table_results(con_res_out_tsv, pval_ll, rbp_list)
 
     """
-    Calcuate correlations.
+    Calculate correlations.
 
     Setting add_count = True changes correlations a bit (use motif hit counts 
     instead of 1 for any number of hits)
@@ -6858,9 +6938,9 @@ def main_search(args):
 
         # (in)sanity checks.
         for tr_id in tr_ids_dic:
-            assert tr_id in tid2tio_dic, "transcript ID %s not in tid2tio_dic"
+            assert tr_id in tid2tio_dic, "transcript ID %s not in tid2tio_dic" %(tr_id)
         for tr_id in tid2tio_dic:
-            assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic"
+            assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic" %(tr_id)
 
         c_tr_infos = len(tid2tio_dic)
         print("# transcript features read in from --gtf:", c_tr_infos)
@@ -6882,7 +6962,7 @@ def main_search(args):
         custom_annot_dic = None
         if args.tr_types_list:
             for tr_type in args.tr_types_list:
-                assert tr_type in tr_types_dic, "given transcript biotype ID \"%s\" not found in GTF file"
+                assert tr_type in tr_types_dic, "given transcript biotype ID \"%s\" not found in GTF file" %(tr_type)
                 custom_annot_dic[tr_type] = tr_type
 
         # Append detailed exon annotations (CDS, UTR, transcript biotypes) to intron annotations.
@@ -7098,7 +7178,7 @@ def main_search(args):
             # Read annotations.
             with open(kmer_enr_intron_exon_annot_bed) as source:
                 events = benchlib.read_events(source)
-            # Write paritioned annotations (keeping one label in column 4 selected based on defined priority).
+            # Write partitioned annotations (keeping one label in column 4 selected based on defined priority).
             with open(kmer_enr_intron_exon_annot_part_bed, 'w') as out:
                 benchlib.write_partitions(events, out, label_priority=priority)
         else:
@@ -7180,12 +7260,6 @@ def main_search(args):
 
         args.kmer_enr_c_pre_merged_regions = len(out_seqs_dic)
         args.kmer_enr_c_post_merged_regions = len(merged_seqs_dic)
-
-        total_seq_len = 0
-        for seq_id in merged_seqs_dic:
-            total_seq_len += len(merged_seqs_dic[seq_id])
-
-        
 
 
         """
@@ -7298,6 +7372,8 @@ def main_search(args):
             print("# of target genes before filtering: %i" %(len(target_genes_dic)))
             print("# of target genes after filtering:  %i" %(len(new_target_genes_dic)))
 
+            assert new_target_genes_dic, "no target genes left for GOA after --goa-cooc-mode %i filtering (i.e., no genes with motif hits from %s RBP(s)). Try --goa-cooc-mode 1 or select different RBPs" %(args.goa_cooc_mode, "any" if args.goa_cooc_mode == 2 else "all")
+
             target_genes_dic = new_target_genes_dic
 
         elif args.goa_cooc_mode == 3:
@@ -7310,12 +7386,14 @@ def main_search(args):
             print("# of target genes before filtering: %i" %(len(target_genes_dic)))
             print("# of target genes after filtering:  %i" %(len(new_target_genes_dic)))
 
+            assert new_target_genes_dic, "no target genes left for GOA after --goa-cooc-mode %i filtering (i.e., no genes with motif hits from %s RBP(s)). Try --goa-cooc-mode 1 or select different RBPs" %(args.goa_cooc_mode, "any" if args.goa_cooc_mode == 2 else "all")
+
             target_genes_dic = new_target_genes_dic
 
 
         if args.goa_bg_gene_list:
 
-            print("Read in background genes from --goa-gb-gene-list ... ")
+            print("Read in background genes from --goa-bg-gene-list ... ")
 
             assert os.path.exists(args.goa_bg_gene_list), "given --goa-bg-gene-list file \"%s\" not found" % (args.goa_bg_gene_list)
 
@@ -7330,7 +7408,7 @@ def main_search(args):
                 if gene_id in gid2gio_dic:
                     new_background_genes_dic[gene_id] = gid2gio_dic[gene_id].gene_name
             
-            assert new_background_genes_dic, "given --goa-gb-gene-list gene IDs not found in --gtf. Please provide compatible --gtf and --goa-bg-gene-list files"
+            assert new_background_genes_dic, "given --goa-bg-gene-list gene IDs not found in --gtf. Please provide compatible --gtf and --goa-bg-gene-list files"
 
             print("# of background genes before filtering: %i" %(len(background_genes_dic)))
             print("# of background genes after filtering:  %i" %(len(new_background_genes_dic)))
@@ -7347,6 +7425,8 @@ def main_search(args):
             print("# of target genes after filtering:  %i" %(len(new_target_genes_dic)))
 
             target_genes_dic = new_target_genes_dic
+
+            assert target_genes_dic, "no target genes left after filtering by --goa-bg-gene-list. Please provide compatible --in regions + gene list"
 
     """
     Get data for mRNA region site occupancy plot.
@@ -7385,7 +7465,7 @@ def main_search(args):
             tr2pcl_dic = {}
             tid2ol_regl_dic = {}
             for tid in ol_mrna_tids_dic:
-                assert tid in tid2regl_dic, "transcript ID %s not in tid2regl_dic"
+                assert tid in tid2regl_dic, "transcript ID %s not in tid2regl_dic" %(tid)
                 # Get exon number.
                 exon_c = tid2tio_dic[tid].exon_c
                 # print(tid, "exon_c:", exon_c)
@@ -7686,6 +7766,7 @@ def main_search(args):
             OUTBED.write("%s\t%s\t%s\n" %(cols_part1, annot, match_seq))
         OUTBED.close()
 
+
     """
     Get annotation to color dictionary, which is needed for region annotation plots in HTML reports.
 
@@ -7972,7 +8053,7 @@ def main_batch(args):
     if args.tr_list:
         assert args.in_gtf, "--tr-list set, but --gtf not set. Please provide --gtf file"
     assert benchlib.boundary_check(args.gtf_feat_min_overlap, 1E-9, 1.0), "set --gtf-feat-min-overlap expected to be >= 1E-9 and <= 1.0"
-    assert benchlib.boundary_check(args.gtf_intron_border_len, 1, 1000), "set --gtf-intron-border-eln expected to be >= 1 and <= 1000"
+    assert benchlib.boundary_check(args.gtf_intron_border_len, 1, 1000), "set --gtf-intron-border-len expected to be >= 1 and <= 1000"
     if args.in_gtf:
         assert os.path.exists(args.in_gtf), "set --gtf file not found"
     assert benchlib.boundary_check(args.kmer_size, 1, 6), "set --kmer-size expected to be >= 1 and <= 6"
@@ -8395,7 +8476,7 @@ def main_batch(args):
                                                       chr_style=chr_style,
                                                       empty_check=False)
 
-        assert gid2gio_dic, "no gene infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE) and if set --gene-list, ensure it contains valid gene IDs from the GTF file"
+        assert gid2gio_dic, "no gene infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
         c_gene_infos = len(gid2gio_dic)
         print("# gene features read in from --gtf:", c_gene_infos)
 
@@ -8443,9 +8524,9 @@ def main_batch(args):
 
         # (in)sanity checks.
         for tr_id in tr_ids_dic:
-            assert tr_id in tid2tio_dic, "transcript ID %s not in tid2tio_dic"
+            assert tr_id in tid2tio_dic, "transcript ID %s not in tid2tio_dic" %(tr_id)
         for tr_id in tid2tio_dic:
-            assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic"
+            assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic" %(tr_id)
 
         c_tr_infos = len(tid2tio_dic)
         print("# transcript features read in from --gtf:", c_tr_infos)
@@ -8495,7 +8576,7 @@ def main_batch(args):
         custom_annot_dic = None
         if args.tr_types_list:
             for tr_type in args.tr_types_list:
-                assert tr_type in tr_types_dic, "given transcript biotype ID \"%s\" not found in GTF file"
+                assert tr_type in tr_types_dic, "given transcript biotype ID \"%s\" not found in GTF file" %(tr_type)
                 custom_annot_dic[tr_type] = tr_type
 
         # Append detailed exon annotations (CDS, UTR, transcript biotypes) to intron annotations.
@@ -8541,7 +8622,7 @@ def main_batch(args):
 
         if args.goa_bg_gene_list:
 
-            print("Read in background genes from --goa-gb-gene-list ... ")
+            print("Read in background genes from --goa-bg-gene-list ... ")
 
             assert os.path.exists(args.goa_bg_gene_list), "given --goa-bg-gene-list file \"%s\" not found" % (args.goa_bg_gene_list)
 
@@ -8556,7 +8637,7 @@ def main_batch(args):
                 if gene_id in gid2gio_dic:
                     new_background_genes_dic[gene_id] = gid2gio_dic[gene_id].gene_name
             
-            assert new_background_genes_dic, "given --goa-gb-gene-list gene IDs not found in --gtf. Please provide compatible --gtf and --goa-bg-gene-list files"
+            assert new_background_genes_dic, "given --goa-bg-gene-list gene IDs not found in --gtf. Please provide compatible --gtf and --goa-bg-gene-list files"
 
             print("# of background genes before filtering: %i" %(len(background_genes_dic)))
             print("# of background genes after filtering:  %i" %(len(new_background_genes_dic)))
@@ -8581,7 +8662,7 @@ def main_batch(args):
         # Read annotations.
         with open(kmer_enr_intron_exon_annot_bed) as source:
             events = benchlib.read_events(source)
-        # Write paritioned annotations (keeping one label in column 4 selected based on defined priority).
+        # Write partitioned annotations (keeping one label in column 4 selected based on defined priority).
         with open(kmer_enr_intron_exon_annot_part_bed, 'w') as out:
             benchlib.write_partitions(events, out, label_priority=priority)
 
@@ -9799,7 +9880,6 @@ def main_batch(args):
         Second step:
         Get statistics for current dataset.
 
-        ALAMO
 
         """
 
@@ -9926,7 +10006,7 @@ def main_batch(args):
 
 
     """
-    Ouput exon + intron overlap stats.
+    Output exon + intron overlap stats.
     
     """
     eib_ol_table_out = os.path.join(args.out_folder, "exon_intron_overlap_stats.tsv")
@@ -10091,7 +10171,7 @@ def main_batch(args):
         print("# of target genes before filtering: %i" %(len(target_genes_dic)))
         print("# of target genes after filtering:  %i" %(len(new_target_genes_dic)))
 
-        assert new_target_genes_dic, "no target genes remaining after filtering by background gene list. If --goa-gb-gene-list was given, please provide compatible --gtf and --goa-bg-gene-list files"
+        assert new_target_genes_dic, "no target genes remaining after filtering by background gene list. If --goa-bg-gene-list was given, please provide compatible --gtf and --goa-bg-gene-list files"
         target_genes_dic = new_target_genes_dic
 
 
@@ -10964,12 +11044,12 @@ def main_searchseq(args):
 
     special_rbp_ids_list = ["USER", "REGEX"]
 
-    # If ALL set, load all RBPs (+ optinally USER).
+    # If ALL set, load all RBPs (+ optionally USER).
     if "ALL" in rbp_in_dic:
         if len(rbp_in_dic) == 2:
-            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         if len(rbp_in_dic) > 2:
-            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         print("--rbps ALL selected. Loading all database motifs ... ")
         for rbp_id in name2ids_dic:
             loaded_rbps_dic[rbp_id] = motif_db_str
@@ -11384,7 +11464,7 @@ def main_searchseq(args):
 
     if args.min_seq_len or args.max_seq_len:
         if args.min_seq_len and args.max_seq_len:
-            assert args.min_seq_len <= args.max_seq_len, "set --min-seq-length should be <= --max-seq-length"
+            assert args.min_seq_len <= args.max_seq_len, "set --min-seq-len should be <= --max-seq-len"
         
         print("Filtering input sequences by set min/max lengths ... ")
         # print("# of input sequences pre-filtering:  ", len(in_seqs_dic))
@@ -12741,12 +12821,12 @@ def main_searchlong(args):
 
     special_rbp_ids_list = ["USER", "REGEX"]
 
-    # If ALL set, load all RBPs (+ optinally USER).
+    # If ALL set, load all RBPs (+ optionally USER).
     if "ALL" in rbp_in_dic:
         if len(rbp_in_dic) == 2:
-            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         if len(rbp_in_dic) > 2:
-            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         print("--rbps ALL selected. Loading all database motifs ... ")
         for rbp_id in name2ids_dic:
             loaded_rbps_dic[rbp_id] = motif_db_str
@@ -12806,9 +12886,9 @@ def main_searchlong(args):
 
         user_seq_motif_blocks_dic = {}
         if args.user_meme:
-            assert os.path.exists(args.user_meme), "--user-meme-txt file \"%s\" not found" % (args.user_meme)
+            assert os.path.exists(args.user_meme), "--user-meme file \"%s\" not found" % (args.user_meme)
             user_seq_motif_blocks_dic = benchlib.read_in_txt_motifs(args.user_meme, empty_check=False)
-            assert user_seq_motif_blocks_dic, "no motifs read in from provided --user-meme-txt. Make sure to supply sequence motifs in MEME motif format!"
+            assert user_seq_motif_blocks_dic, "no motifs read in from provided --user-meme. Make sure to supply sequence motifs in MEME motif format!"
             # Check if motif ID already loaded.
             for acc_id in user_seq_motif_blocks_dic:
                 assert acc_id not in loaded_motif_ids_dic, "user-supplied MEME motif ID %s already selected, i.e., ID is already associated with selected database RBP %s. Please change user motif ID to a unique motif ID or deselect the respective RBP" %(acc_id, id2name_dic[acc_id])
@@ -13234,9 +13314,9 @@ def main_searchlong(args):
 
         # (in)sanity checks.
         for tr_id in tr_ids_dic:
-            assert tr_id in tid2tio_dic, "transcript ID %s not in tid2tio_dic"
+            assert tr_id in tid2tio_dic, "transcript ID %s not in tid2tio_dic" %(tr_id)
         for tr_id in tid2tio_dic:
-            assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic"
+            assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic" %(tr_id)
 
         c_tr_infos = len(tid2tio_dic)
         print("# transcript features read in from --gtf:", c_tr_infos)
@@ -13978,7 +14058,7 @@ def main_searchlong(args):
         custom_annot_dic = None
         if args.tr_types_list:
             for tr_type in args.tr_types_list:
-                assert tr_type in tr_types_dic, "given transcript biotype ID \"%s\" not found in GTF file"
+                assert tr_type in tr_types_dic, "given transcript biotype ID \"%s\" not found in GTF file" %(tr_type)
                 custom_annot_dic[tr_type] = tr_type
 
         # Append detailed exon annotations (CDS, UTR, transcript biotypes) to intron annotations.
@@ -14433,6 +14513,11 @@ def main_searchrna(args):
     # Output RBP co-ooccurrence stats as table.
     cooc_stats_out = os.path.join(args.out_folder, "rbp_cooc_stats.tsv")
 
+    # Annotation files.
+    rna_regions_bed = os.path.join(args.out_folder, "rna_regions.bed")
+    # Transcript infos table.
+    tr_infos_tsv = os.path.join(args.out_folder, "transcript_infos.tsv")
+
     # GOA results.
     goa_results_tsv = os.path.join(args.out_folder, "goa_results.tsv")
 
@@ -14446,6 +14531,7 @@ def main_searchrna(args):
     # tmp_out_bed = args.out_folder + "/" + str(random_id) + ".filtered_in.bed"
     out_tmp_bed = os.path.join(args.out_folder, "rbp_motif_hit_regions.tmp.bed")
     cmstat_tmp_out = os.path.join(args.out_folder, "cmstat_out.tmp.txt")
+
 
     # Delete if existing folder.
     if os.path.exists(fimo_res_tsv):
@@ -14478,12 +14564,12 @@ def main_searchrna(args):
 
     special_rbp_ids_list = ["USER", "REGEX"]
 
-    # If ALL set, load all RBPs (+ optinally USER).
+    # If ALL set, load all RBPs (+ optionally USER).
     if "ALL" in rbp_in_dic:
         if len(rbp_in_dic) == 2:
-            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         if len(rbp_in_dic) > 2:
-            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         print("--rbps ALL selected. Loading all database motifs ... ")
         for rbp_id in name2ids_dic:
             loaded_rbps_dic[rbp_id] = motif_db_str
@@ -14823,8 +14909,6 @@ def main_searchrna(args):
         print("# motif IDs post-filtering by functions:", c_loaded_motif_ids_post)
 
 
-
-
     """
     Load RBP data, store in RBP() class.
 
@@ -14960,159 +15044,12 @@ def main_searchrna(args):
     print("Output transcript sequences to FASTA ... ")
     benchlib.fasta_output_dic(tr_seqs_dic, tr_seqs_fa,
                               split=True)
+    args.tr_seqs_fa = tr_seqs_fa
 
     # Transcript sequence lengths.
     tr_seq_len_dic = {}
     for tr_id in tr_seqs_dic:
         tr_seq_len_dic[tr_id] = len(tr_seqs_dic[tr_id])
-
-    """
-    GO enrichment analysis.
-
-    """
-
-    goa_results_df = False
-    goa_stats_dic = {}
-    propagate_counts = True
-    target_reg_annot_file = None
-
-    if args.run_goa:
-
-        target_genes_dic = {}  # Store gene IDs covered by regions -> region count.
-        background_genes_dic = {}  # Store all gene IDs in GTF file to use as background genes.
-
-        # Get background gene IDs.
-        for gene_id in gid2gio_dic:
-            background_genes_dic[gene_id] = gid2gio_dic[gene_id].gene_name
-
-        gid2tid_dic = {}
-
-        # Get target gene IDs.
-        for tid in tr_ids_dic:
-            if tid in tr2gid_dic:
-                gene_id = tr2gid_dic[tid]
-                gid2tid_dic[gene_id] = tid
-                target_genes_dic[gene_id] = 1
-
-
-        # If only target genes with RBP motifs hits for all RBPs should be considered.
-        if args.goa_cooc_mode == 2 or args.goa_cooc_mode == 3:
-
-            gid2tid_dic = {}
-            reg2annot_dic = {}
-            for reg_id in region_rbp_binds_dic:
-                # Region ID has format: ENST00000270722:686-752(+). Extract first part of ID.
-                tr_id = reg_id.split(":")[0]
-                reg2annot_dic[reg_id] = [False, tr_id]
-            
-            new_target_genes_dic = benchlib.get_target_genes_with_rbp_hits(reg2annot_dic, tr2gid_dic, region_rbp_binds_dic,
-                                                                           gid2tid_dic=gid2tid_dic,
-                                                                           goa_cooc_mode=args.goa_cooc_mode)
-
-            if args.goa_cooc_mode == 2:
-                print("Keep only target genes containing regions with motif hits for any RBP ... ")
-            elif args.goa_cooc_mode == 3:
-                print("Keep only target genes containing regions with motif hits for all RBPs ... ")
-            
-            print("# of target genes before filtering: %i" %(len(target_genes_dic)))
-            print("# of target genes after filtering:  %i" %(len(new_target_genes_dic)))
-
-            target_genes_dic = new_target_genes_dic
-
-
-        if args.goa_bg_gene_list:
-
-            print("Read in background genes from --goa-gb-gene-list ... ")
-
-            assert os.path.exists(args.goa_bg_gene_list), "given --goa-bg-gene-list file \"%s\" not found" % (args.goa_bg_gene_list)
-
-            bg_gene_ids_dic = benchlib.read_ids_into_dic(args.goa_bg_gene_list,
-                                                    check_dic=False)
-
-            print("# of gene IDs read in: %i" %(len(bg_gene_ids_dic)))
-            print("Filter background genes by --gtf genes ... ")
-
-            new_background_genes_dic = {}
-            for gene_id in bg_gene_ids_dic:
-                if gene_id in gid2gio_dic:
-                    new_background_genes_dic[gene_id] = gid2gio_dic[gene_id].gene_name
-            
-            assert new_background_genes_dic, "given --goa-gb-gene-list gene IDs not found in --gtf. Please provide compatible --gtf and --goa-bg-gene-list files"
-
-            print("# of background genes before filtering: %i" %(len(background_genes_dic)))
-            print("# of background genes after filtering:  %i" %(len(new_background_genes_dic)))
-
-            background_genes_dic = new_background_genes_dic
-
-            print("Filter target genes by new background gene list ... ")
-            new_target_genes_dic = {}
-            for gene_id in target_genes_dic:
-                if gene_id in background_genes_dic:
-                    new_target_genes_dic[gene_id] = target_genes_dic[gene_id]
-            
-            print("# of target genes before filtering: %i" %(len(target_genes_dic)))
-            print("# of target genes after filtering:  %i" %(len(new_target_genes_dic)))
-
-            target_genes_dic = new_target_genes_dic
-
-            assert target_genes_dic, "no target genes left after filtering by --goa-bg-gene-list. Please provide compatible --in regions + gene list"
-
-
-        print("")
-        print("GOA enabled (--goa) ... ")
-
-        goa_stats_dic["c_target_genes_pre_filter"] = len(target_genes_dic)
-        goa_stats_dic["c_background_genes_pre_filter"] = len(background_genes_dic)
-        goa_stats_dic["pval_thr"] = args.goa_pval
-        goa_stats_dic["goa_obo_mode"] = args.goa_obo_mode
-        goa_stats_dic["propagate_counts"] = propagate_counts
-        goa_stats_dic["excluded_terms"] = "-"
-        goa_stats_dic["goa_filter_purified"] = args.goa_filter_purified
-        goa_stats_dic["goa_max_child"] = args.goa_max_child
-        goa_stats_dic["goa_min_depth"] = args.goa_min_depth
-        goa_stats_dic["goa_cooc_mode"] = args.goa_cooc_mode
-
-        gene_infos_file = os.path.join(benchlib_path, "content", "ensembl_gene_infos.biomart.GRCh38.p14.tsv.gz")
-        if os.path.exists(gene_infos_file):
-            print("Output target region annotations ... ")
-            target_reg_annot_file = os.path.join(args.out_folder, "target_region_annotations.tsv")
-            
-            benchlib.output_target_reg_annot(target_genes_dic, gene_infos_file, target_reg_annot_file,
-                                             gid2tid_dic=gid2tid_dic,
-                                             tid2tio_dic=tid2tio_dic)
-
-        local_gid2go_file = os.path.join(benchlib_path, "content", "ensembl_gene_id2go_ids.biomart.GRCh38.p14.tsv.gz")
-        local_obo_file = os.path.join(benchlib_path, "content", "go-basic.obo.gz")
-
-        assert os.path.exists(local_gid2go_file), "local gene ID to GO ID file \"%s\" not found" %(local_gid2go_file)
-        assert os.path.exists(local_obo_file), "local GO OBO file \"%s\" not found" %(local_obo_file)
-
-        gid2go_file = local_gid2go_file
-        if args.goa_gene2go_file:
-            gid2go_file = args.goa_gene2go_file
-            assert os.path.exists(gid2go_file), "provided --goa-gene2go-file \"%s\" not found" %(gid2go_file)
-        goa_obo_file = local_obo_file
-        if args.goa_obo_file and args.goa_obo_mode == 3:
-            goa_obo_file = args.goa_obo_file
-            assert os.path.exists(goa_obo_file), "provided --goa-obo-file \"%s\" not found" %(goa_obo_file)
-
-        # Run GOA.
-        goa_results_df = benchlib.run_go_analysis(target_genes_dic, background_genes_dic, 
-                                                  gid2go_file, args.out_folder,
-                                                  pval_thr=args.goa_pval,
-                                                  excluded_terms = [],  # do not exclude any GO terms.
-                                                  goa_obo_mode=args.goa_obo_mode,
-                                                  propagate_counts=propagate_counts,
-                                                  stats_dic=goa_stats_dic,
-                                                  store_gene_names=True,
-                                                  goa_obo_file=goa_obo_file)
-
-        print("# of enriched (i.e., with significantly higher concentration) GO terms: %i" %(goa_stats_dic["c_sig_go_terms_e"]))
-        print("# of purified (i.e., with significantly lower concentration) GO terms:  %i" %(goa_stats_dic["c_sig_go_terms_p"]))
-
-        goa_results_df.to_csv(goa_results_tsv, sep="\t", index=False)
-        print("")
-
 
     """
     Filter / extend --in transcript regions BED file.
@@ -15137,20 +15074,24 @@ def main_searchrna(args):
     args.ext_down = ext_down
 
     # Filter / extend --in transcript sites BED.
+    
     print("Preprocess --in sites ... ")
+    
     bed_tr_ids_dic = {}  # Record transcript IDs (column 1).
+    reg2sc_dic = {}
+
     reg_stats_dic = benchlib.bed_filter_extend_bed(args.in_sites, filtered_sites_bed,
                                           ext_up=ext_up,
                                           ext_down=ext_down,
                                           remove_dupl=True,  # Yes also for transcript sites, remove same sites.
-                                          reg2sc_dic=None,  # Don't need scores.
+                                          reg2sc_dic=reg2sc_dic,  # Need some scores for k-mer enrichment stats.
                                           score_col=args.bed_score_col,
                                           score_thr=args.bed_sc_thr,
                                           score_rev_filter=args.bed_sc_thr_rev_filter,
                                           chr_ids_dic=None,  # We don't want to filter by chromosome IDs in chr_ids_dic.
                                           bed_chr_ids_dic=bed_tr_ids_dic,
-                                          use_region_ids=False,
-                                          transcript_sites=True,
+                                          use_region_ids=True,
+                                          # transcript_sites=True,
                                           chr_len_dic=tr_seq_len_dic,
                                           remove_chr_id_version=args.in_remove_tr_vn)
 
@@ -15247,6 +15188,140 @@ def main_searchrna(args):
     reg_len_mean = round(reg_len_mean, 2)
     reg_len_min = min(len_list)
     reg_len_max = max(len_list)
+
+
+    """
+    Input region annotations.
+
+    """
+
+    print("Get region annotations ... ")
+
+    # Get mRNA regions.
+    tid2regl_dic = benchlib.get_mrna_region_lengths(tid2tio_dic)
+
+
+    # Output spliced RNA region annotations.
+    benchlib.output_rna_regions_to_bed(tid2tio_dic, tid2regl_dic, rna_regions_bed,
+                                       add_other_annot=args.keep_all_tbt,
+                                       other_annot_label="other (nc)RNA")
+
+
+    overlap_annotations_bed = os.path.join(args.out_folder, "overlap_region_annotations.tmp.bed")
+
+    print("Overlap input regions with annotations ... ")
+    params = "-s -wo -f 0.1"
+    benchlib.bed_intersect_files(filtered_sites_bed, rna_regions_bed, 
+                                 overlap_annotations_bed,
+                                 params=params)
+
+    # reg2annot_dic mapping: region_id -> [annot_id, tr_id]
+    # Region ID format: ENST00000663363:36-136(+) (same as in out_seqs_dic).
+    reg2annot_dic = benchlib.get_rna_region_annotations(overlap_annotations_bed)
+
+    # Check regions not annotated (not in reg2annot_dic).
+    missed_regions = []
+    for reg_id in out_seqs_dic:
+        if reg_id not in reg2annot_dic:  # This should not happen since prior checks will abort run.
+            print("WARNING: region ID \"%s\" without annotation!" %(reg_id))
+            missed_regions.append(reg_id)
+    for reg_id in missed_regions:
+        reg2annot_dic[reg_id] = ["unassigned", "-", -1, "-", -1, "0-0"]
+
+    # Add gene + transcript biotype infos.
+    for reg_id in reg2annot_dic:
+        annot = reg2annot_dic[reg_id][0]
+        tr_id = reg2annot_dic[reg_id][1]
+        gene_id = "-"
+        gene_name = "-"
+        tr_biotype = "-"
+        if tr_id in tid2tio_dic:
+            gene_id = tid2tio_dic[tr_id].gene_id
+            tr_biotype = tid2tio_dic[tr_id].tr_biotype
+            gene_name = gid2gio_dic[gene_id].gene_name
+        reg2annot_dic[reg_id].append(gene_id)
+        reg2annot_dic[reg_id].append(gene_name)
+        reg2annot_dic[reg_id].append(tr_biotype)
+
+
+    """
+    Get annotation to color dictionary, which is needed for region annotation plots in HTML reports.
+
+    """
+
+    annot_dic = benchlib.get_basic_annot_dic()
+
+    for reg_id in reg2annot_dic:
+        annot = reg2annot_dic[reg_id][0]
+        if annot not in annot_dic:
+            annot_dic[annot] = 1
+        else:
+            annot_dic[annot] += 1
+
+    annot2color_dic = benchlib.get_annot2color_dic(annot_dic)
+
+
+    """
+    k-mer enrichment / fold change statistics.
+    
+    """
+
+    kmer_enr_df = False
+    # Annotation file used for annotation track in k-mer enrichment plots.
+    reg_annot_fn = "region_annotation_runs.tsv"
+
+    print("Get k-mer enrichment statistics ... ")
+
+    kmer_enr_rna_annot_bed = os.path.join(args.out_folder, 'kmer_enr_rna_annot.tmp.bed')
+    kmer_enr_rna_annot_part_bed = os.path.join(args.out_folder, 'kmer_enr_rna_annot_part.tmp.bed')
+
+    # Transcript-context annotation BED (col1 = transcript ID, like filtered_sites_bed).
+    with open(kmer_enr_rna_annot_bed, 'w') as out:
+        for tid, tio in tid2tio_dic.items():
+            if tid in tid2regl_dic:  # mRNA.
+                utr5_l, cds_l, utr3_l = tid2regl_dic[tid][:3]
+                s = 0
+                for label, reg_l in (("5'UTR", utr5_l), ("CDS", cds_l), ("3'UTR", utr3_l)):
+                    if reg_l > 0:
+                        out.write(f"{tid}\t{s}\t{s + reg_l}\t{label}\t0\t+\n")
+                    s += reg_l
+            else:  # ncRNA: raw biotype, mapped via annot_map_k5/k6_dic.
+                out.write(f"{tid}\t0\t{tio.tr_length}\t{tio.tr_biotype}\t0\t+\n")
+
+    priority = benchlib.annotation_priority_key()
+    with open(kmer_enr_rna_annot_bed) as source:
+        events = benchlib.read_events(source)
+    with open(kmer_enr_rna_annot_part_bed, 'w') as out:
+        benchlib.write_partitions(events, out, label_priority=priority)
+
+    # Background k-mer frequencies file.
+    background_file = os.path.join(db_path, 'background_kmer_frequencies.gencode_v50.tsv.gz')
+    if args.kmer_enr_bg_source == 2:
+        background_file = os.path.join(db_path, 'background_kmer_frequencies.gencode_vM39.tsv.gz')
+    if args.kmer_enr_bg_file:
+        assert os.path.exists(args.kmer_enr_bg_file), "--kmer-enr-bg-file \"%s\" not found" % (args.kmer_enr_bg_file)
+        background_file = args.kmer_enr_bg_file
+
+    """
+    Received kmer_enr_df columns:
+    ['kmer', 'observed_c', 'expected_c', 'bg_fc', 'bg_log2_fc',
+    'markov_expected_c', 'markov_fc', 'markov_log2_fc', 'markov_bg_log2_fc',
+    'markov_bg_fc', 'total_fg_pos', 'n_regions_with_kmer',
+    'perc_regions_with_kmer', 'max_region_count_fraction',
+    'observed_class_c', 'observed_class_totals', 'observed_classes']
+
+    Plus k-mer density columns added at the end (see benchlib.add_kmer_density_columns()):
+    'observed_c_per_1000nt': observed_c / total_seq_len * 1000
+    'observed_c_per_100k': observed_c / total_fg_pos * 100
+
+    """
+
+    # Get k-mer frequency fold enrichment/change statistics, store in dataframe.
+    kmer_enr_df = benchlib.get_kmer_enr_stats(filtered_sites_bed, kmer_enr_rna_annot_part_bed, 
+                                                out_seqs_dic, background_file, args.out_folder,
+                                                reg2annot_dic=reg2annot_dic,
+                                                merged2single_reg_id_dic=None,
+                                                skip_overlap=False)
 
 
     """
@@ -15942,6 +16017,155 @@ def main_searchrna(args):
         OUTBED.write("%s\n" %(motif_reg_dic[hit_id]))
     OUTBED.close()
 
+    """
+    GO enrichment analysis.
+
+    """
+
+    goa_results_df = False
+    goa_stats_dic = {}
+    propagate_counts = True
+    target_reg_annot_file = None
+
+    if args.run_goa:
+
+        target_genes_dic = {}  # Store gene IDs covered by regions -> region count.
+        background_genes_dic = {}  # Store all gene IDs in GTF file to use as background genes.
+
+        # Get background gene IDs.
+        for gene_id in gid2gio_dic:
+            background_genes_dic[gene_id] = gid2gio_dic[gene_id].gene_name
+
+        gid2tid_dic = {}
+
+        # Get target gene IDs.
+        for tid in tr_ids_dic:
+            if tid in tr2gid_dic:
+                gene_id = tr2gid_dic[tid]
+                gid2tid_dic[gene_id] = tid
+                target_genes_dic[gene_id] = 1
+
+
+        # If only target genes with RBP motifs hits for all RBPs should be considered.
+        if args.goa_cooc_mode == 2 or args.goa_cooc_mode == 3:
+
+            gid2tid_dic = {}
+            reg2annot_dic = {}
+            for reg_id in region_rbp_binds_dic:
+                # Region ID has format: ENST00000270722:686-752(+). Extract first part of ID.
+                tr_id = reg_id.split(":")[0]
+                reg2annot_dic[reg_id] = [False, tr_id]
+            
+            new_target_genes_dic = benchlib.get_target_genes_with_rbp_hits(reg2annot_dic, tr2gid_dic, region_rbp_binds_dic,
+                                                                           gid2tid_dic=gid2tid_dic,
+                                                                           goa_cooc_mode=args.goa_cooc_mode)
+
+            if args.goa_cooc_mode == 2:
+                print("Keep only target genes containing regions with motif hits for any RBP ... ")
+            elif args.goa_cooc_mode == 3:
+                print("Keep only target genes containing regions with motif hits for all RBPs ... ")
+            
+            print("# of target genes before filtering: %i" %(len(target_genes_dic)))
+            print("# of target genes after filtering:  %i" %(len(new_target_genes_dic)))
+
+            assert new_target_genes_dic, "no target genes left for GOA after --goa-cooc-mode %i filtering (i.e., no genes with motif hits from %s RBP(s)). Try --goa-cooc-mode 1 or select different RBPs" %(args.goa_cooc_mode, "any" if args.goa_cooc_mode == 2 else "all")
+
+            target_genes_dic = new_target_genes_dic
+
+
+        if args.goa_bg_gene_list:
+
+            print("Read in background genes from --goa-bg-gene-list ... ")
+
+            assert os.path.exists(args.goa_bg_gene_list), "given --goa-bg-gene-list file \"%s\" not found" % (args.goa_bg_gene_list)
+
+            bg_gene_ids_dic = benchlib.read_ids_into_dic(args.goa_bg_gene_list,
+                                                    check_dic=False)
+
+            print("# of gene IDs read in: %i" %(len(bg_gene_ids_dic)))
+            print("Filter background genes by --gtf genes ... ")
+
+            new_background_genes_dic = {}
+            for gene_id in bg_gene_ids_dic:
+                if gene_id in gid2gio_dic:
+                    new_background_genes_dic[gene_id] = gid2gio_dic[gene_id].gene_name
+            
+            assert new_background_genes_dic, "given --goa-bg-gene-list gene IDs not found in --gtf. Please provide compatible --gtf and --goa-bg-gene-list files"
+
+            print("# of background genes before filtering: %i" %(len(background_genes_dic)))
+            print("# of background genes after filtering:  %i" %(len(new_background_genes_dic)))
+
+            background_genes_dic = new_background_genes_dic
+
+            print("Filter target genes by new background gene list ... ")
+            new_target_genes_dic = {}
+            for gene_id in target_genes_dic:
+                if gene_id in background_genes_dic:
+                    new_target_genes_dic[gene_id] = target_genes_dic[gene_id]
+            
+            print("# of target genes before filtering: %i" %(len(target_genes_dic)))
+            print("# of target genes after filtering:  %i" %(len(new_target_genes_dic)))
+
+            target_genes_dic = new_target_genes_dic
+
+            assert target_genes_dic, "no target genes left after filtering by --goa-bg-gene-list. Please provide compatible --in regions + gene list"
+
+
+        print("")
+        print("GOA enabled (--goa) ... ")
+
+        goa_stats_dic["c_target_genes_pre_filter"] = len(target_genes_dic)
+        goa_stats_dic["c_background_genes_pre_filter"] = len(background_genes_dic)
+        goa_stats_dic["pval_thr"] = args.goa_pval
+        goa_stats_dic["goa_obo_mode"] = args.goa_obo_mode
+        goa_stats_dic["propagate_counts"] = propagate_counts
+        goa_stats_dic["excluded_terms"] = "-"
+        goa_stats_dic["goa_filter_purified"] = args.goa_filter_purified
+        goa_stats_dic["goa_max_child"] = args.goa_max_child
+        goa_stats_dic["goa_min_depth"] = args.goa_min_depth
+        goa_stats_dic["goa_cooc_mode"] = args.goa_cooc_mode
+
+        gene_infos_file = os.path.join(benchlib_path, "content", "ensembl_gene_infos.biomart.GRCh38.p14.tsv.gz")
+        if os.path.exists(gene_infos_file):
+            print("Output target region annotations ... ")
+            target_reg_annot_file = os.path.join(args.out_folder, "target_region_annotations.tsv")
+            
+            benchlib.output_target_reg_annot(target_genes_dic, gene_infos_file, target_reg_annot_file,
+                                             gid2tid_dic=gid2tid_dic,
+                                             tid2tio_dic=tid2tio_dic)
+
+        local_gid2go_file = os.path.join(benchlib_path, "content", "ensembl_gene_id2go_ids.biomart.GRCh38.p14.tsv.gz")
+        local_obo_file = os.path.join(benchlib_path, "content", "go-basic.obo.gz")
+
+        assert os.path.exists(local_gid2go_file), "local gene ID to GO ID file \"%s\" not found" %(local_gid2go_file)
+        assert os.path.exists(local_obo_file), "local GO OBO file \"%s\" not found" %(local_obo_file)
+
+        gid2go_file = local_gid2go_file
+        if args.goa_gene2go_file:
+            gid2go_file = args.goa_gene2go_file
+            assert os.path.exists(gid2go_file), "provided --goa-gene2go-file \"%s\" not found" %(gid2go_file)
+        goa_obo_file = local_obo_file
+        if args.goa_obo_file and args.goa_obo_mode == 3:
+            goa_obo_file = args.goa_obo_file
+            assert os.path.exists(goa_obo_file), "provided --goa-obo-file \"%s\" not found" %(goa_obo_file)
+
+        # Run GOA.
+        goa_results_df = benchlib.run_go_analysis(target_genes_dic, background_genes_dic, 
+                                                  gid2go_file, args.out_folder,
+                                                  pval_thr=args.goa_pval,
+                                                  excluded_terms = [],  # do not exclude any GO terms.
+                                                  goa_obo_mode=args.goa_obo_mode,
+                                                  propagate_counts=propagate_counts,
+                                                  stats_dic=goa_stats_dic,
+                                                  store_gene_names=True,
+                                                  goa_obo_file=goa_obo_file)
+
+        print("# of enriched (i.e., with significantly higher concentration) GO terms: %i" %(goa_stats_dic["c_sig_go_terms_e"]))
+        print("# of purified (i.e., with significantly lower concentration) GO terms:  %i" %(goa_stats_dic["c_sig_go_terms_p"]))
+
+        goa_results_df.to_csv(goa_results_tsv, sep="\t", index=False)
+        print("")
+
 
     """
     Output matched sequence counts in table. 
@@ -16321,6 +16545,104 @@ def main_searchrna(args):
 
 
     """
+    Motif annotations if --plot-motifs and --gtf set.
+
+    """
+
+    rbp2motif2annot2c_dic = {}  # rbp_id -> motif_id -> annot -> count
+
+    if  c_regions_with_hits:
+
+        # Overlap motif hit BED with genomic annotation regions.
+        print("Overlap annotations with motif hit regions ... ")
+
+        params = "-s -wo -f 0.1"
+        motif_hits_bed_tmp_out = os.path.join(args.out_folder, "motif_hits.tmp.bed")
+        benchlib.reformat_to_bed10(motif_hits_bed_out, motif_hits_bed_tmp_out)
+
+        overlap_motif_hit_annotations_bed = os.path.join(args.out_folder, "overlap_motif_hit_annotations.tmp.bed")
+        benchlib.bed_intersect_files(motif_hits_bed_tmp_out, rna_regions_bed, 
+                                     overlap_motif_hit_annotations_bed,
+                                     params=params)
+
+        motif_hit2annot_dic = benchlib.get_rna_region_annotations(overlap_motif_hit_annotations_bed,
+                                                                  motif_hits=True)
+
+        # Check motif hit IDs not annotated (not in motif_hit2annot_dic).
+        missed_motif_hits = []
+        for hit_id in motif_reg_dic:
+            if hit_id not in motif_hit2annot_dic:  # This should not happen since prior checks will abort run.
+                print("WARNING: motif hit ID \"%s\" without annotation!" %(hit_id))
+                missed_motif_hits.append(hit_id)
+        for hit_id in missed_motif_hits:
+            motif_hit2annot_dic[hit_id] = ["unassigned", "-", -1, "-", -1, "0-0"]
+
+        for motif_hit in motif_hit2annot_dic:
+            # motif_hit format: "chr1:10-15(+)motif_id". Get motif_id.
+            # motif_id = motif_hit.split(")")[1]  # Should work since motif_id/regex cannot contain ")".
+            motif_id = benchlib.get_motif_id_from_hit_str(motif_hit)
+            assert motif_id, "motif_id extraction failed for motif_hit string \"%s\"" %(motif_hit)
+
+            annot = motif_hit2annot_dic[motif_hit][0]
+            # tr_id = motif_hit2annot_dic[motif_hit][1]
+            rbp_id = id2name_dic[motif_id]
+            if rbp_id not in rbp2motif2annot2c_dic:
+                rbp2motif2annot2c_dic[rbp_id] = {}
+            if motif_id not in rbp2motif2annot2c_dic[rbp_id]:
+                rbp2motif2annot2c_dic[rbp_id][motif_id] = {}
+            if annot not in rbp2motif2annot2c_dic[rbp_id][motif_id]:
+                rbp2motif2annot2c_dic[rbp_id][motif_id][annot] = 1
+            else:
+                rbp2motif2annot2c_dic[rbp_id][motif_id][annot] += 1
+
+        # Output motif hits BED again, with motif region annotations.
+        print("Add motif hit annotations ... ")
+
+        OUTBED = open(motif_hits_bed_out, "w")
+        for hit_id in motif_reg_dic:
+            annot = "-"
+            if hit_id in motif_hit2annot_dic:
+                annot = motif_hit2annot_dic[hit_id][0]
+            cols = motif_reg_dic[hit_id].split("\t")
+            match_seq = cols[11]
+            cols_part1 = "\t".join(cols[0:10]) 
+            OUTBED.write("%s\t%s\t%s\n" %(cols_part1, annot, match_seq))
+        OUTBED.close()
+
+
+    """
+    Output transcript infos.
+    
+    """
+
+    print("Output transcript infos .tsv ...")
+
+    OUTTSV = open(tr_infos_tsv, "w")
+
+    OUTTSV.write("tr_id\ttr_len\tc_regions_on_tr\ttr_biotype\tgene_name\tgene_id\tgene_biotype\n")
+
+    tid2regc_dic = {}
+    for reg_id in reg2annot_dic:
+        tid = reg2annot_dic[reg_id][1]
+        if tid in tid2regc_dic:
+            tid2regc_dic[tid] += 1
+        else:
+            tid2regc_dic[tid] = 1 
+
+    for tid in tid2tio_dic:
+        c_reg = tid2regc_dic[tid]
+        gene_id = tid2tio_dic[tid].gene_id
+        tr_biotype = tid2tio_dic[tid].tr_biotype
+        tr_length = tid2tio_dic[tid].tr_length
+        gene_name = gid2gio_dic[gene_id].gene_name
+        gene_biotype = gid2gio_dic[gene_id].gene_biotype
+
+        OUTTSV.write("%s\t%i\t%i\t%s\t%s\t%s\t%s\n" %(tid, tr_length, c_reg, tr_biotype, gene_name, gene_id, gene_biotype))
+
+    OUTTSV.close()
+
+
+    """
     Generate HTML report.
     
     """
@@ -16384,13 +16706,16 @@ def main_searchrna(args):
                                     reg_ids_list,
                                     seq_len_df=seq_len_df,
                                     seq_motif_blocks_dic=seq_motif_blocks_dic,
-                                    reg2annot_dic=False,  # no need.
-                                    annot2color_dic=False,  # no need.
+                                    reg2annot_dic=reg2annot_dic,
+                                    annot2color_dic=annot2color_dic,
                                     goa_results_df=goa_results_df,
                                     goa_stats_dic=goa_stats_dic,
                                     html_report_out=html_report_out,
                                     rbpbench_mode="searchrna",
                                     reg_seq_str="regions",
+                                    kmer_enr_df=kmer_enr_df,
+                                    reg2sc_dic=reg2sc_dic,
+                                    reg_annot_fn=reg_annot_fn,
                                     reg2seq_dic=out_seqs_dic,
                                     disable_motif_enrich_table=True,
                                     plots_subfolder=plots_subfolder)
@@ -16421,8 +16746,8 @@ def main_searchrna(args):
                                          search_rbps_dic, seq_motif_blocks_dic, 
                                          str_motif_blocks_dic,
                                          benchlib_path, loaded_motif_ids_dic,
-                                         rbp2motif2annot2c_dic=False,  # no need.
-                                         annot2color_dic=False,  # no need.
+                                         rbp2motif2annot2c_dic=rbp2motif2annot2c_dic,
+                                         annot2color_dic=annot2color_dic,
                                          html_report_out=html_motif_plots_out,
                                          rbpbench_mode="searchrna --plot-motifs",
                                          reg_seq_str="regions",
@@ -16721,12 +17046,12 @@ def main_searchlongrna(args):
 
     special_rbp_ids_list = ["USER", "REGEX"]
 
-    # If ALL set, load all RBPs (+ optinally USER).
+    # If ALL set, load all RBPs (+ optionally USER).
     if "ALL" in rbp_in_dic:
         if len(rbp_in_dic) == 2:
-            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         if len(rbp_in_dic) > 2:
-            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         print("--rbps ALL selected. Loading all database motifs ... ")
         for rbp_id in name2ids_dic:
             loaded_rbps_dic[rbp_id] = motif_db_str
@@ -17181,9 +17506,9 @@ def main_searchlongrna(args):
 
     # (in)sanity checks.
     for tr_id in tr_ids_dic:
-        assert tr_id in tid2tio_dic, "transcript ID %s not in tid2tio_dic"
+        assert tr_id in tid2tio_dic, "transcript ID %s not in tid2tio_dic" %(tr_id)
     for tr_id in tid2tio_dic:
-        assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic"
+        assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic" %(tr_id)
 
     c_tr_infos = len(tid2tio_dic)
     print("# transcript features read in from --gtf:", c_tr_infos)
@@ -17561,7 +17886,7 @@ def main_searchlongrna(args):
 
     print("Calculate effective motif region sizes for each RBP ... ")
     for rbp_id in unique_motifs_dic:
-        # Ouput unique motif hit regions (sequence or structure) to BED for RBP rbp_id.
+        # Output unique motif hit regions (sequence or structure) to BED for RBP rbp_id.
         benchlib.output_motif_hits_to_bed(rbp_id, unique_motifs_dic, out_tmp_bed,
                                           one_based_start=True)
         # Calculate effective motif region size.
@@ -17884,9 +18209,9 @@ def main_searchlongrna(args):
             if annot:
                 annot_str = annot[0]
             if fh.hit_type == "str_pat":
-                bed_row = "%s\t%i\t%i\t%s:%s;%i;%s:%s\t0\t%s\t%s\t-1.0\t%s\t%s\t-\t%s\t%s" %(fh.chr_id, fh.start-1, fh.end, rbp_id, fh.motif_id, uniq_count, args.method_id, args.data_id, fh.strand, str(-fh.stem_dg), str(fh.gc_frac), str(fh.gu_frac), annot_str, matched_seq)
+                bed_row = "%s\t%i\t%i\t%s:%s;%i;%s:%s\t0\t%s\t%s\t-1.0\t%s\t%s\t%s\t%s" %(fh.chr_id, fh.start-1, fh.end, rbp_id, fh.motif_id, uniq_count, args.method_id, args.data_id, fh.strand, str(-fh.stem_dg), str(fh.gc_frac), str(fh.gu_frac), annot_str, matched_seq)
             else:
-                bed_row = "%s\t%i\t%i\t%s:%s;%i;%s:%s\t0\t%s\t%s\t%s\t-1.0\t-1.0\t-\t%s\t%s" %(fh.chr_id, fh.start-1, fh.end, rbp_id, fh.motif_id, uniq_count, args.method_id, args.data_id, fh.strand, str(fh.score), str(fh.pval), annot_str, matched_seq)
+                bed_row = "%s\t%i\t%i\t%s:%s;%i;%s:%s\t0\t%s\t%s\t%s\t-1.0\t-1.0\t%s\t%s" %(fh.chr_id, fh.start-1, fh.end, rbp_id, fh.motif_id, uniq_count, args.method_id, args.data_id, fh.strand, str(fh.score), str(fh.pval), annot_str, matched_seq)
             # bed_row = "%s\t%i\t%i\t%s:%s;%i;%s:%s\t0\t%s\t%s\t%s\t-1.0\t-1.0\t%s\t%s" %(fh.chr_id, fh.start-1, fh.end, rbp_id, fh.motif_id, uniq_count, args.method_id, args.data_id, fh.strand, str(fh.score), str(fh.pval), annot_str, matched_seq)
             motif_reg_dic[hit_id] = bed_row
             if rbp_id not in match_c_dic:
@@ -17937,7 +18262,7 @@ def main_searchlongrna(args):
         # Motif hit ID.
         hit_id = "%s:%s-%s(%s)%s" %(cmsh.chr_id, str(cmsh.start), str(cmsh.end), cmsh.strand, cmsh.motif_id)
 
-        tr_id = fh.chr_id
+        tr_id = cmsh.chr_id
 
         annot = False
 
@@ -18664,12 +18989,12 @@ def main_enmo(args):
 
     special_rbp_ids_list = ["USER", "REGEX"]
 
-    # If ALL set, load all RBPs (+ optinally USER).
+    # If ALL set, load all RBPs (+ optionally USER).
     if "ALL" in rbp_in_dic:
         if len(rbp_in_dic) == 2:
-            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         if len(rbp_in_dic) > 2:
-            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         print("--rbps ALL selected. Loading all database motifs ... ")
         for rbp_id in name2ids_dic:
             loaded_rbps_dic[rbp_id] = motif_db_str
@@ -19094,7 +19419,7 @@ def main_enmo(args):
     if genomic_sites_input:
         print("--in site seem to be genomic sites. Checking ... ")
         for chr_id in chr_ids_in_dic:
-            assert chr_id in chr_ids_dic, "chromosome ID %s from --in sites BED file not found in --genome FASTA file. Please provide compatible --in and --genome files"
+            assert chr_id in chr_ids_dic, "chromosome ID %s from --in sites BED file not found in --genome FASTA file. Please provide compatible --in and --genome files" %(chr_id)
 
     """
     Read in gene infos from --gtf.
@@ -21118,12 +21443,12 @@ def main_nemo(args):
 
     special_rbp_ids_list = ["USER", "REGEX"]
 
-    # If ALL set, load all RBPs (+ optinally USER).
+    # If ALL set, load all RBPs (+ optionally USER).
     if "ALL" in rbp_in_dic:
         if len(rbp_in_dic) == 2:
-            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert user_motifs, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         if len(rbp_in_dic) > 2:
-            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optinally USER) --rbps RBP1 RBP2 ... USER"
+            assert False, "set --rbps ALL, --rbps ALL USER, or individual RBPs (+ optionally USER) --rbps RBP1 RBP2 ... USER"
         print("--rbps ALL selected. Loading all database motifs ... ")
         for rbp_id in name2ids_dic:
             loaded_rbps_dic[rbp_id] = motif_db_str
@@ -21549,7 +21874,7 @@ def main_nemo(args):
     if genomic_sites_input:
         print("--in site seem to be genomic sites. Checking ... ")
         for chr_id in chr_ids_in_dic:
-            assert chr_id in chr_ids_dic, "chromosome ID %s from --in sites BED file not found in --genome FASTA file. Please provide compatible --in and --genome files"
+            assert chr_id in chr_ids_dic, "chromosome ID %s from --in sites BED file not found in --genome FASTA file. Please provide compatible --in and --genome files" %(chr_id)
 
     """
     Read in gene infos from --gtf.
@@ -23587,7 +23912,7 @@ def main_con(args):
     print("Running CON for you ... ")
 
     assert os.path.exists(args.in_bed), "given --bed file \"%s\" not found" % (args.in_bed)
-    assert os.path.exists(args.in_control_bed), "given --control-bed file \"%s\" not found" % (args.in_control_bed)
+    assert os.path.exists(args.in_control_bed), "given --ctrl-in file \"%s\" not found" % (args.in_control_bed)
 
     if not os.path.exists(args.out_folder):
         os.makedirs(args.out_folder)
@@ -23612,7 +23937,7 @@ def main_con(args):
                                               no_id_check=args.no_id_check,
                                               use_regions_as_ids=args.use_regions)
     
-    print("# --control-bed regions: %i" % (len(control_regions_dic)))
+    print("# --ctrl-in regions: %i" % (len(control_regions_dic)))
 
     # Check if conservation scores are provided.
     if not args.pc_bw and not args.pp_bw:
@@ -23815,7 +24140,7 @@ def main_sponge(args):
                                                     check_dic=False)
             assert tr_ids_dic, "no IDs read in from provided --tr-list file. Please provide a valid IDs file (one ID per row)"
             for tr_id in tr_ids_dic:
-                assert tr_id in tr2gid_dic, "transcript ID \"%s\" from provided --tr-list file does not appear in --gtf file (or if --gene-ids-list supplied not in resulting subset). Please provide compatible settings" %(tr_id)
+                assert tr_id in tr2gid_dic, "transcript ID \"%s\" from provided --tr-list file does not appear in --gtf file. Please provide compatible settings" %(tr_id)
                 tr_ids_dic[tr_id] = tr2gid_dic[tr_id]
             print("# of transcript IDs (read in from --tr-list): ", len(tr_ids_dic))
 
@@ -23854,9 +24179,9 @@ def main_sponge(args):
 
         # (in)sanity checks.
         for tr_id in tr_ids_dic:
-            assert tr_id in tid2tio_dic, "transcript ID %s not in tid2tio_dic"
+            assert tr_id in tid2tio_dic, "transcript ID %s not in tid2tio_dic" %(tr_id)
         for tr_id in tid2tio_dic:
-            assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic"
+            assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic" %(tr_id)
             tr_biotype = tid2tio_dic[tr_id].tr_biotype
             tr2type_dic[tr_id] = tr_biotype
 
@@ -24173,7 +24498,7 @@ def main_isocomp(args):
         assert tid2tio_dic, "no transcript infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
 
         for tr_id in tid2tio_dic:
-            assert tr_id in tr2gid_dic, "transcript ID %s not in tr2gid_dic"
+            assert tr_id in tr2gid_dic, "transcript ID %s not in tr2gid_dic" %(tr_id)
             tr_biotype = tid2tio_dic[tr_id].tr_biotype
             tr2type_dic[tr_id] = tr_biotype
 
@@ -25052,7 +25377,7 @@ def main_goa(args):
 
     if args.goa_bg_gene_list:
 
-        print("Read in background genes from --goa-gb-gene-list ... ")
+        print("Read in background genes from --goa-bg-gene-list ... ")
 
         assert os.path.exists(args.goa_bg_gene_list), "given --goa-bg-gene-list file \"%s\" not found" % (args.goa_bg_gene_list)
 
@@ -25067,7 +25392,7 @@ def main_goa(args):
             if gid in gid2gio_dic:
                 new_background_genes_dic[gid] = gid2gio_dic[gid].gene_name
         
-        assert new_background_genes_dic, "given --goa-gb-gene-list gene IDs not found in --gtf. Please provide compatible --gtf and --goa-bg-gene-list files"
+        assert new_background_genes_dic, "given --goa-bg-gene-list gene IDs not found in --gtf. Please provide compatible --gtf and --goa-bg-gene-list files"
 
         print("# of background genes before filtering: %i" %(len(background_genes_dic)))
         print("# of background genes after filtering:  %i" %(len(new_background_genes_dic)))
@@ -26125,7 +26450,7 @@ def main_compare(args):
     Depending on whether combinations are present, different statistics can 
     be produced.
 
-    3 types of comparions:
+    3 types of comparisons:
     1) between different methods (same rbp_id,data_id,motif_db)
         Table (some peak region dataset stats) between methods
 
