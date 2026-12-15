@@ -37,7 +37,7 @@ from functools import reduce
 from pathlib import Path
 import csv
 from html import escape
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 import random
 
 
@@ -895,6 +895,10 @@ def classify_more_run_pairs(left, right):
         return "UTR3"
     if left == "UTR5" and right == "UTR5":
         return "UTR5"
+    if left == "UTR5" and right == "UTR5":
+        return "UTR5"    
+    if left == "UTR5" and right == "UTR3":
+        return "UTR3"
     if left == "UTR3":
         return "T_G"
     if right == "UTR5":
@@ -3573,6 +3577,29 @@ def bed_read_in_regions(in_bed,
 
 ################################################################################
 
+def mann_whitney_u_test(x, y, alternative="two-sided"):
+    """
+    Wilcoxon rank-sum (Mann-Whitney U) test via scipy.stats.mannwhitneyu,
+    returning (U statistic, p-value).
+
+    Since scipy 1.18, mannwhitneyu returns p-value NaN if all values in x and y 
+    are identical (e.g. all zeros). As this means there is no difference between 
+    the two groups, return p-value 1.0 in this case (behavior of older scipy versions).
+
+    >>> mann_whitney_u_test([0, 0, 0], [0, 0, 0])[1]
+    1.0
+    >>> round(mann_whitney_u_test([5, 6, 7, 8], [1, 2, 3, 4], alternative="greater")[1], 4)
+    0.0143
+
+    """
+    stat, pval = mannwhitneyu(x, y, alternative=alternative)
+    if np.isnan(pval):
+        pval = 1.0
+    return float(stat), float(pval)
+
+
+################################################################################
+
 def calc_rbc_effect_size(n1, n2, u_stat, signed=True):
     """
     Calculate effect size (here: Rank-biserial correlation) from Mann-Whitney U 
@@ -4389,7 +4416,7 @@ def compare_conservation_scores(args,
         assert control_scores, "no valid --ctrl-in scores found for phastCons"
 
         # Compare distributions.
-        stat, pc_pval = mannwhitneyu(in_scores, control_scores, alternative=wrs_alt_hypo)
+        stat, pc_pval = mann_whitney_u_test(in_scores, control_scores, alternative=wrs_alt_hypo)
         # Round p-value to 4 significant digits.
         pc_pval = round_to_n_significant_digits_v2(pc_pval, 4,
                                                    min_val=0.0)
@@ -4507,7 +4534,7 @@ def compare_conservation_scores(args,
         assert control_scores, "no valid --ctrl-in scores found for phyloP"
 
         # Compare distributions.
-        stat, pp_pval = mannwhitneyu(in_scores, control_scores, alternative=wrs_alt_hypo)
+        stat, pp_pval = mann_whitney_u_test(in_scores, control_scores, alternative=wrs_alt_hypo)
         # Round p-value to 4 significant digits.
         pp_pval = round_to_n_significant_digits_v2(pp_pval, 4,
                                                    min_val=0.0)
@@ -5817,7 +5844,7 @@ def get_colormap_hex_colors(cm_id):
     """
     import matplotlib
 
-    cmap = plt.cm.get_cmap(cm_id)
+    cmap = matplotlib.colormaps[cm_id]
     colors = cmap(np.linspace(0,1,cmap.N))
 
     hex_colors = []
@@ -11678,7 +11705,8 @@ def sample_annotation_matched_regions(
         annot_bed, excl_bed, annot_c_dic, pos_seq_len_dic,
         pos_id2annot_id_dic, chr_len_dic, out_bed, seed=42,
         allow_clipping=False, fallback_annotation=None, 
-        no_sampled_overlap=False, use_positive_ids=False):
+        no_sampled_overlap=False, use_positive_ids=False,
+        max_tries=500):
     """
     Write annotation-matched samples and return a sampling summary.
 
@@ -11689,7 +11717,12 @@ def sample_annotation_matched_regions(
     classes and clipped samples). Opposite-strand overlaps remain allowed.
     This is greedy sampling, not an optimal packing algorithm: placements
     can exhaust available space even if a different arrangement would fit.
-    Candidate ranges are rebuilt after each sample, which can be slower.
+    For speed, centers are drawn by rejection sampling: draw a center 
+    uniformly from the annotation positions, reject it if the window exceeds 
+    sequence bounds or overlaps exclusions / accepted samples (binary search), 
+    and redraw. This is equivalent to uniform sampling over valid centers. 
+    After max_tries consecutive rejections (sampling space nearly exhausted), 
+    candidate ranges are computed exactly for that sample (slower).
     IDs default to neg1, neg2, ...; use_positive_ids=True instead pairs each
     sampling job with its positive ID and uses that ID in BED column 4.
     Repeated use of a positive adds __sample2, __sample3, ... (skipping names
@@ -11799,81 +11832,153 @@ def sample_annotation_matched_regions(
                    requested_by_annotation=dict(annot_c_dic),
                    sampled_by_annotation={label: 0 for label in annot_c_dic},
                    unfulfilled=[], samples=[], fallbacks=[], fallback_sampled=0)
+    # Rejection sampling setup.
+    # Per annotation label: flat list of spans + cumulative lengths (all annotation positions).
+    label_pools = {}
+    def get_label_pool(lbl):
+        if lbl not in label_pools:
+            spans_list, cum_list, tot = [], [], 0
+            for (chrom, strand), spans in sorted(annotations[lbl].items()):
+                for low, high in spans:
+                    spans_list.append((chrom, strand, low))
+                    tot += high - low
+                    cum_list.append(tot)
+            label_pools[lbl] = (spans_list, cum_list, tot)
+        return label_pools[lbl]
+
+    # Static exclusions (merged, disjoint) as sorted starts / ends lists for binary search.
+    excl_se = {key: ([x for x, _ in rows], [y for _, y in rows]) for key, rows in exclusions.items()}
+    # Accepted samples (only tracked if no_sampled_overlap, disjoint as well).
+    accepted = defaultdict(lambda: ([], []))
+
+    def overlaps(starts, ends, start, end):
+        # Sorted disjoint half-open intervals: first interval ending after start overlaps if it starts before end.
+        index = bisect_right(ends, start)
+        return index < len(starts) and starts[index] < end
+
+    def fast_draw(lbl, length):
+        spans_list, cum_list, tot = get_label_pool(lbl)
+        if not tot:
+            return None
+        left, right = length // 2, length - length // 2
+        for _ in range(max_tries):
+            draw = rng.randrange(tot)
+            index = bisect_right(cum_list, draw)
+            chrom, strand, low = spans_list[index]
+            center = low + draw - (cum_list[index-1] if index else 0)
+            start, end = center - left, center + right
+            if start < 0 or end > chr_len_dic[chrom]:
+                continue
+            key = (chrom, strand)
+            if key in excl_se and overlaps(*excl_se[key], start, end):
+                continue
+            if no_sampled_overlap and key in accepted and overlaps(*accepted[key], start, end):
+                continue
+            return chrom, strand, start, end
+        return None
+
+    def current_exclusions():
+        # Static exclusions + accepted samples, merged (only needed for exact sampling).
+        combined = dict(exclusions)
+        for key, (starts, ends) in accepted.items():
+            if starts:
+                combined[key] = merge_intervals(exclusions.get(key, []) + list(zip(starts, ends)))
+        return combined
+
+    def exact_draw(lbl, length):
+        excl_now = current_exclusions()
+        candidates, cumulative = [], []
+        total = 0
+        for (chrom, strand), spans in sorted(annotations[lbl].items()):
+            for low, high in valid_centers(spans, excl_now.get((chrom, strand), []),
+                                           chr_len_dic[chrom], length):
+                candidates.append((chrom, strand, low, high))
+                total += high-low
+                cumulative.append(total)
+        if total:
+            draw = rng.randrange(total)
+            index = bisect_right(cumulative, draw)
+            chrom, strand, low, _ = candidates[index]
+            center = low + draw - (cumulative[index-1] if index else 0)
+            start = center-length//2
+            return chrom, strand, start, start+length
+        if allow_clipping:
+            clipped_candidates = _clipped_candidates(annotations[lbl], excl_now, chr_len_dic, length)
+            if clipped_candidates:
+                return rng.choice(clipped_candidates)
+        return None
+
+    # (label, length) combinations without any valid placement left (space only shrinks).
+    exhausted = set()
+
     with output.open('w') as out:
-        # Reuse ranges per job unless accepted samples become exclusions.
         for (label, length), number in sorted(jobs.items()):
             if not number:
                 continue
             remaining = number
             consumed = 0
             while remaining:
+                placement = None
                 labels_to_try = [label]
                 if fallback_annotation is not None and fallback_annotation != label:
                     labels_to_try.append(fallback_annotation)
                 for actual_label in labels_to_try:
-                    candidates, cumulative = [], []
-                    total = 0
-                    for (chrom, strand), spans in sorted(annotations[actual_label].items()):
-                        for low, high in valid_centers(spans, exclusions.get((chrom, strand), []),
-                                                       chr_len_dic[chrom], length):
-                            candidates.append((chrom, strand, low, high))
-                            total += high-low
-                            cumulative.append(total)
-                    clipped_candidates = []
-                    if not total and allow_clipping:
-                        clipped_candidates = _clipped_candidates(
-                            annotations[actual_label], exclusions, chr_len_dic, length)
-                    if total or clipped_candidates:
-                        break
-                if not total and not clipped_candidates:
+                    if (actual_label, length) in exhausted:
+                        continue
+                    hit = fast_draw(actual_label, length)
+                    if hit is None:
+                        hit = exact_draw(actual_label, length)
+                    if hit is None:
+                        exhausted.add((actual_label, length))
+                        continue
+                    placement = hit + (actual_label,)
+                    break
+                if placement is None:
                     failed = dict(annotation=label, length=length, count=remaining)
                     if use_positive_ids:
                         failed['positive_ids'] = job_positive_ids[label, length][consumed:]
                     summary['unfulfilled'].append(failed)
                     break
-                batch_size = 1 if no_sampled_overlap else remaining
+                chrom, strand, start, end, actual_label = placement
                 if actual_label != label:
-                    summary['fallback_sampled'] += batch_size
-                    summary['fallbacks'].append(dict(requested_annotation=label,
-                        annotation=actual_label, length=length, count=batch_size))
-                for _ in range(batch_size):
-                    if total:
-                        draw = rng.randrange(total)
-                        index = bisect_right(cumulative, draw)
-                        chrom, strand, low, _ = candidates[index]
-                        center = low + draw - (cumulative[index-1] if index else 0)
-                        start = center-length//2
-                        end = start+length
+                    summary['fallback_sampled'] += 1
+                    last = summary['fallbacks'][-1] if summary['fallbacks'] else None
+                    if (last and last['requested_annotation'] == label
+                            and last['annotation'] == actual_label and last['length'] == length):
+                        last['count'] += 1
                     else:
-                        chrom, strand, start, end = rng.choice(clipped_candidates)
-                    clipped = end-start != length
-                    summary['sampled'] += 1
-                    summary['clipped'] += int(clipped)
-                    summary['sampled_by_annotation'][actual_label] = (
-                        summary['sampled_by_annotation'].get(actual_label, 0) + 1)
-                    rid = f"neg{summary['sampled']}"
-                    if use_positive_ids:
-                        pid = job_positive_ids[label, length][consumed]
-                        id_occurrences[pid] += 1
-                        rid = pid
-                        if id_occurrences[pid] > 1:
-                            suffix = id_occurrences[pid]
+                        summary['fallbacks'].append(dict(requested_annotation=label,
+                            annotation=actual_label, length=length, count=1))
+                clipped = end-start != length
+                summary['sampled'] += 1
+                summary['clipped'] += int(clipped)
+                summary['sampled_by_annotation'][actual_label] = (
+                    summary['sampled_by_annotation'].get(actual_label, 0) + 1)
+                rid = f"neg{summary['sampled']}"
+                if use_positive_ids:
+                    pid = job_positive_ids[label, length][consumed]
+                    id_occurrences[pid] += 1
+                    rid = pid
+                    if id_occurrences[pid] > 1:
+                        suffix = id_occurrences[pid]
+                        rid = f'{pid}__sample{suffix}'
+                        while rid in reserved_ids or rid in used_ids:
+                            suffix += 1
                             rid = f'{pid}__sample{suffix}'
-                            while rid in reserved_ids or rid in used_ids:
-                                suffix += 1
-                                rid = f'{pid}__sample{suffix}'
-                            id_occurrences[pid] = suffix
-                        used_ids.add(rid)
-                    consumed += 1
-                    out.write(f'{chrom}\t{start}\t{end}\t{rid}\t0\t{strand}\n')
-                    summary['samples'].append(dict(id=rid, annotation=actual_label, requested_annotation=label,
-                        target_length=length, actual_length=end-start, clipped=clipped))
-                    if use_positive_ids:
-                        summary['samples'][-1]['positive_id'] = pid
-                    if no_sampled_overlap:
-                        key = (chrom, strand)
-                        exclusions[key] = merge_intervals(exclusions.get(key, []) + [(start, end)])
-                remaining -= batch_size
+                        id_occurrences[pid] = suffix
+                    used_ids.add(rid)
+                consumed += 1
+                out.write(f'{chrom}\t{start}\t{end}\t{rid}\t0\t{strand}\n')
+                summary['samples'].append(dict(id=rid, annotation=actual_label, requested_annotation=label,
+                    target_length=length, actual_length=end-start, clipped=clipped))
+                if use_positive_ids:
+                    summary['samples'][-1]['positive_id'] = pid
+                if no_sampled_overlap:
+                    starts, ends = accepted[chrom, strand]
+                    index = bisect_left(starts, start)
+                    starts.insert(index, start)
+                    ends.insert(index, end)
+                remaining -= 1
     return summary
 
 
@@ -13248,7 +13353,7 @@ def bed_check_format(bed_file, asserts=True,
             if asserts:
                 assert len(cols) >= 6, "invalid --in BED format. Please provide valid BED file (i.e., >= 6 column format)"
                 reg_pol = cols[5]
-                assert reg_pol in pols, "invalid polarity in --in BED column 6 (found: \"%s\", expected \"+\" or \"-\"). Please provide valid BED file (i.e., >= 6 column format), or use --unstranded option" %(reg_pol)
+                assert reg_pol in pols, "invalid polarity in --in BED column 6 (found: \"%s\", expected \"+\" or \"-\"). Please provide valid BED file (i.e., >= 6 column format)" %(reg_pol)
                 okay = True
                 break
             else:
@@ -13382,28 +13487,6 @@ def check_report_in_file(in_file):
 
 ################################################################################
 
-def reg_get_core_id(reg_id):
-    """
-    From region ID reg_id, get core ID without strand.
-
-    So from chr1:100-101:+ to chr1:100-101
-
-    >>> reg_id = "chr1:100-101(+)"
-    >>> reg_get_core_id(reg_id)
-    'chr1:100-101'
-    
-    """
-
-    if re.search(r"\w+:\d+-\d+\([+|-]\)", reg_id):
-        m = re.search(r"(\w+):(\d+)-(\d+)\(", reg_id)
-        core_id = "%s:%s-%s" %(m.group(1), m.group(2), m.group(3))
-        return core_id
-    else:
-        assert False, "region ID has invalid format (%s). Please contact developers" %(reg_id)
-
-
-################################################################################
-
 def get_hit_id_elements(hit_id):
     """
     From  hit ID to ID elements list.
@@ -13533,7 +13616,7 @@ def bed_extend_bed(in_bed, out_bed,
             c_in += 1
 
             # Check pol.
-            assert reg_pol == "+" or reg_pol == "-", "invalid region polarity (strand) given in --in BED file %s column 6 (found \"%s\", expecting \"+\" or \"-\"). For unstranded search see --unstranded option" %(in_bed, reg_pol)
+            assert reg_pol == "+" or reg_pol == "-", "invalid region polarity (strand) given in --in BED file %s column 6 (found \"%s\", expecting \"+\" or \"-\")" %(in_bed, reg_pol)
             # Check chr_id
             if chr_ids_dic is not None:
                 if chr_id not in chr_ids_dic:
@@ -13644,10 +13727,15 @@ def bed_output_center_pos_bed(in_bed, out_bed,
 
 ################################################################################
 
-def bed_read_chr_ids_dic(in_bed):
+def bed_read_chr_ids_dic(in_bed,
+                         remove_chr_id_version=False):
     """
     Read in chromosome IDs from BED file.
     Mapping is chromosome ID -> row count.
+
+    remove_chr_id_version:
+        If True, remove version numbers from column 1 IDs (e.g. transcript IDs), 
+        e.g. ENST00000450305.2 -> ENST00000450305 (see remove_id_version()).
 
     """
 
@@ -13657,6 +13745,8 @@ def bed_read_chr_ids_dic(in_bed):
         for line in f:
             cols = line.strip().split("\t")
             chr_id = cols[0]
+            if remove_chr_id_version:
+                chr_id = remove_id_version(chr_id)
             if chr_id in chr_ids_dic:
                 chr_ids_dic[chr_id] += 1
             else:
@@ -14172,7 +14262,7 @@ def bed_filter_extend_bed(in_bed, out_bed,
                           core_reg_id="pos",
                           core_reg_dic=None,
                           transcript_sites=False,
-                          unstranded=False):
+                          remove_chr_id_version=False):
     """
     Filter / extend in_bed BED file, output to out_bed.
 
@@ -14182,9 +14272,6 @@ def bed_filter_extend_bed(in_bed, out_bed,
     use_region_ids:
         If True set column 4 region ID to location ID, in style: "chr20:62139082-62139128(-)".
         This way we get FASTA headers == BED col4 IDs. 
-    unstranded:
-        If True, output both strands of each region (+ and -), so given one 
-        input region, two output regions are generated.
     reg2sc_dic:
         region ID -> column score_col BED score
     reg2sc_dic:
@@ -14195,6 +14282,9 @@ def bed_filter_extend_bed(in_bed, out_bed,
         Provide transcript lengths for each chromosome, to extend not beyond ends.
     core_reg_dic:
         Store core region infos for each region ID (if core_reg_dic not None).
+    remove_chr_id_version:
+        If True, remove version numbers from column 1 IDs (e.g. transcript IDs), 
+        e.g. ENST00000450305.2 -> ENST00000450305 (see remove_id_version()).
         
     """
 
@@ -14216,6 +14306,8 @@ def bed_filter_extend_bed(in_bed, out_bed,
         for line in f:
             cols = line.strip().split("\t")
             chr_id = cols[0]
+            if remove_chr_id_version:
+                chr_id = remove_id_version(chr_id)
             reg_s = int(cols[1])
             reg_e = int(cols[2])
             reg_id = cols[3]
@@ -14262,103 +14354,43 @@ def bed_filter_extend_bed(in_bed, out_bed,
             if reg2pol_dic is not None:
                 reg2pol_dic[reg_id] = reg_pol
 
-            # Use "chr20:62139082-62139128(-)" style.
-            # if use_region_ids:
-            #     if unstranded:
-            #         reg_id = "%s:%i-%i" %(chr_id, reg_s, reg_e)
-            #     else:
-            #         reg_id = "%s:%i-%i(%s)" %(chr_id, reg_s, reg_e, reg_pol)
+            assert reg_pol == "+" or reg_pol == "-", "invalid region polarity (strand) given in --in BED file %s column 6 (found \"%s\", expecting \"+\" or \"-\")" %(in_bed, reg_pol)
 
-            """
-            If unstranded = True, add both strands for each region.
+            # Extend.
+            new_s = reg_s - ext_up
+            new_e = reg_e + ext_down
+            if reg_pol == "-":
+                new_s = reg_s - ext_down
+                new_e = reg_e + ext_up
+            # Bound checks.
+            if new_s < 0:
+                new_s = 0
+            if chr_len_dic:
+                if chr_id in chr_len_dic:
+                    chr_len = chr_len_dic[chr_id]
+                    if new_e > chr_len:
+                        new_e = chr_len
 
-            """
-            if unstranded:
-
-                # Extend (use + region style extension for both).
-                new_s = reg_s - ext_up
-                new_e = reg_e + ext_down
-                # Bound checks.
-                if new_s < 0:
-                    new_s = 0
-                if chr_len_dic:
-                    if chr_id in chr_len_dic:
-                        chr_len = chr_len_dic[chr_id]
-                        if new_e > chr_len:
-                            new_e = chr_len
-
-                if remove_dupl:
-                    reg_str = "%s:%i-%i(+)" % (chr_id, new_s, new_e)
-                    if reg_str not in reg2sc_dic:
-                        reg2sc_dic[reg_str] = reg_sc
-                    else:
-                        c_dupl_filter += 1
-                        continue
-                    reg_str = "%s:%i-%i(-)" % (chr_id, new_s, new_e)
-                    if reg_str not in reg2sc_dic:
-                        reg2sc_dic[reg_str] = reg_sc
-                    else:
-                        c_dupl_filter += 1
-                        continue
+            if remove_dupl:
+                reg_str = "%s:%i-%i(%s)" % (chr_id, new_s, new_e, reg_pol)
+                if reg_str not in reg2sc_dic:
+                    reg2sc_dic[reg_str] = reg_sc
                 else:
-                    if reg_id not in reg2sc_dic:
-                        reg2sc_dic[reg_id] = reg_sc
-
-                """
-                Add stats separately for strands.
-                This could be adapted, counting only once per two-strand region.
-
-                """
-                reg_len = new_e - new_s
-                reg_len_sum += reg_len*2
-                c_out += 2
-
-                if use_region_ids:
-                    OUTBED.write("%s\t%i\t%i\t%s:%i-%i(+)\t%s\t+\n" % (chr_id, new_s, new_e, chr_id, new_s, new_e, reg_sc))
-                    OUTBED.write("%s\t%i\t%i\t%s:%i-%i(-)\t%s\t-\n" % (chr_id, new_s, new_e, chr_id, new_s, new_e, reg_sc))
-                else:
-                    OUTBED.write("%s\t%i\t%i\t%s\t%s\t+\n" % (chr_id, new_s, new_e, reg_id, reg_sc))
-                    OUTBED.write("%s\t%i\t%i\t%s\t%s\t-\n" % (chr_id, new_s, new_e, reg_id, reg_sc)) 
-
+                    c_dupl_filter += 1
+                    continue
             else:
+                if reg_id not in reg2sc_dic:
+                    reg2sc_dic[reg_id] = reg_sc
 
-                assert reg_pol == "+" or reg_pol == "-", "invalid region polarity (strand) given in --in BED file %s column 6 (found \"%s\", expecting \"+\" or \"-\"). For unstranded search see --unstranded option" %(in_bed, reg_pol)
+            reg_len = new_e - new_s
+            reg_len_sum += reg_len
 
-                # Extend.
-                new_s = reg_s - ext_up
-                new_e = reg_e + ext_down
-                if reg_pol == "-":
-                    new_s = reg_s - ext_down
-                    new_e = reg_e + ext_up
-                # Bound checks.
-                if new_s < 0:
-                    new_s = 0
-                if chr_len_dic:
-                    if chr_id in chr_len_dic:
-                        chr_len = chr_len_dic[chr_id]
-                        if new_e > chr_len:
-                            new_e = chr_len
+            c_out += 1
 
-                if remove_dupl:
-                    reg_str = "%s:%i-%i(%s)" % (chr_id, new_s, new_e, reg_pol)
-                    if reg_str not in reg2sc_dic:
-                        reg2sc_dic[reg_str] = reg_sc
-                    else:
-                        c_dupl_filter += 1
-                        continue
-                else:
-                    if reg_id not in reg2sc_dic:
-                        reg2sc_dic[reg_id] = reg_sc
-
-                reg_len = new_e - new_s
-                reg_len_sum += reg_len
-
-                c_out += 1
-
-                if use_region_ids:
-                    OUTBED.write("%s\t%i\t%i\t%s:%i-%i(%s)\t%s\t%s\n" % (chr_id, new_s, new_e, chr_id, new_s, new_e, reg_pol, reg_sc, reg_pol))
-                else:
-                    OUTBED.write("%s\t%i\t%i\t%s\t%s\t%s\n" % (chr_id, new_s, new_e, reg_id, reg_sc, reg_pol))
+            if use_region_ids:
+                OUTBED.write("%s\t%i\t%i\t%s:%i-%i(%s)\t%s\t%s\n" % (chr_id, new_s, new_e, chr_id, new_s, new_e, reg_pol, reg_sc, reg_pol))
+            else:
+                OUTBED.write("%s\t%i\t%i\t%s\t%s\t%s\n" % (chr_id, new_s, new_e, reg_id, reg_sc, reg_pol))
 
     f.closed
     OUTBED.close()
@@ -17622,7 +17654,10 @@ def create_kmer_enr_comp_plot_plotly(kmer_df, plot_out,
                                      dot_col="#2b7bba",
                                      n_dims=2,
                                      c_in_reg_dic=None,
-                                     color_by_fg_pos=True,
+                                     color_by="fg_pos",
+                                     ds2annot_dic=None,
+                                     ds2top_annots_dic=None,
+                                     annot2color_dic=None,
                                      add_loadings=False,
                                      n_loadings=2,
                                      include_plotlyjs="cdn",
@@ -17644,19 +17679,34 @@ def create_kmer_enr_comp_plot_plotly(kmer_df, plot_out,
     ----------
     kmer_df : pandas.DataFrame
         DataFrame containing dataset_id, k, kmer, and bg_log2_fc
-        (plus total_fg_pos if color_by_fg_pos).
+        (plus total_fg_pos, needed for color_by="fg_pos", if present 
+        added to hover box).
     plot_out : str
         Output HTML file.
     dot_col : str
-        Color of all scatter points (if not color_by_fg_pos).
+        Color of all scatter points (if color_by is None).
     n_dims : int
         Number of PCA dimensions / plot dimensions (2 or 3).
     c_in_reg_dic : dict
         Optional mapping dataset ID -> number of input regions. If given, 
         add "Input regions (#)" to hover box (below dataset ID).
-    color_by_fg_pos : bool
-        Color dots by total number of foreground 2-mer positions of each 
-        dataset (total_fg_pos), using a color gradient (with color bar).
+    color_by : str or None
+        "fg_pos": color dots by total number of foreground 2-mer positions of 
+        each dataset (total_fg_pos), using a color gradient (with color bar).
+        "annot": color dots by the dataset's highest % genomic region annotation 
+        (ds2annot_dic), using annot2color_dic colors (same as in genomic region 
+        annotations comparative plot).
+        None: all dots colored dot_col.
+    ds2annot_dic : dict
+        Mapping dataset ID -> highest % annotation (needed for color_by="annot", 
+        if given added to hover box below 2-mer positions).
+    ds2top_annots_dic : dict
+        Optional mapping dataset ID -> list of (annotation, percentage) tuples, 
+        sorted by percentage (descending), e.g. top 3 annotations. If given, 
+        hover box shows these annotations + percentages (one per line) instead 
+        of only the highest % annotation.
+    annot2color_dic : dict
+        Mapping annotation -> color (needed for color_by="annot").
     add_loadings : bool
         Add 2-mers with strongest PCA loadings to axis labels, i.e., up to 
         n_loadings 2-mers with highest positive and lowest negative 
@@ -17678,6 +17728,9 @@ def create_kmer_enr_comp_plot_plotly(kmer_df, plot_out,
     """
 
     assert n_dims in (2, 3), "n_dims needs to be 2 or 3"
+    assert color_by in ("fg_pos", "annot", None), "invalid color_by set"
+    if color_by == "annot":
+        assert ds2annot_dic and annot2color_dic, "color_by=\"annot\" requires ds2annot_dic and annot2color_dic"
 
     # Select 2-mers.
     df_2mer = kmer_df[kmer_df["k"] == 2].copy()
@@ -17722,15 +17775,36 @@ def create_kmer_enr_comp_plot_plotly(kmer_df, plot_out,
         hover_str_list.append(hover_str)
 
     df["2-mer enrichment scores"] = hover_str_list
-    hover_data = ["2-mer enrichment scores"]
+    # Columns passed as custom_data (explicit, so customdata indices stay fixed).
+    custom_data = ["2-mer enrichment scores"]
 
     # Total number of foreground 2-mer positions per dataset (same for all 2-mers of a dataset).
     fg_pos_col = "# 2-mer positions"
-    if color_by_fg_pos:
+    if color_by == "fg_pos":
         assert "total_fg_pos" in df_2mer.columns, "total_fg_pos column missing in kmer_df"
+    add_fg_pos = "total_fg_pos" in df_2mer.columns
+    if add_fg_pos:
         id2fg_pos = df_2mer.groupby("dataset_id")["total_fg_pos"].max()
         df[fg_pos_col] = [int(id2fg_pos[ds_id]) for ds_id in df["Dataset ID"]]
-        hover_data.append(fg_pos_col)
+        custom_data.append(fg_pos_col)
+
+    # Highest % genomic region annotation per dataset.
+    annot_col = "Highest % annotation"
+    if ds2annot_dic:
+        for ds_id in df["Dataset ID"]:
+            assert ds_id in ds2annot_dic, "dataset ID \"%s\" missing in ds2annot_dic" %(ds_id)
+        df[annot_col] = [ds2annot_dic[ds_id] for ds_id in df["Dataset ID"]]
+        # Hover string (separate from color column).
+        annot_hover_col = "Annotations (hover)"
+        annot_hover_list = []
+        for ds_id in df["Dataset ID"]:
+            if ds2top_annots_dic and ds2top_annots_dic.get(ds_id):
+                annot_str = "<br>".join("&nbsp;&nbsp;%s: %.2f%%" %(annot, perc) for annot, perc in ds2top_annots_dic[ds_id])
+            else:
+                annot_str = ds2annot_dic[ds_id]
+            annot_hover_list.append(annot_str)
+        df[annot_hover_col] = annot_hover_list
+        custom_data.append(annot_hover_col)
 
     # Number of input regions per dataset.
     c_in_reg_col = "# input regions"
@@ -17738,7 +17812,7 @@ def create_kmer_enr_comp_plot_plotly(kmer_df, plot_out,
         for ds_id in df["Dataset ID"]:
             assert ds_id in c_in_reg_dic, "dataset ID \"%s\" missing in c_in_reg_dic" %(ds_id)
         df[c_in_reg_col] = [c_in_reg_dic[ds_id] for ds_id in df["Dataset ID"]]
-        hover_data.append(c_in_reg_col)
+        custom_data.append(c_in_reg_col)
 
     labels = {pc: f"{pc} ({explained_variance[i]:.2f}% variance)" for i, pc in enumerate(pc_cols)}
 
@@ -17748,8 +17822,10 @@ def create_kmer_enr_comp_plot_plotly(kmer_df, plot_out,
                                    n_loadings=n_loadings)
     color_scale = ['#c6dbef', '#9ecae1', '#6baed6', '#4292c6', '#2171b5', '#08519c', '#08306b']
     color_args = {}
-    if color_by_fg_pos:
+    if color_by == "fg_pos":
         color_args = {"color": fg_pos_col, "color_continuous_scale": color_scale}
+    elif color_by == "annot":
+        color_args = {"color": annot_col, "color_discrete_map": annot2color_dic}
 
     # Create 3D (or 2D) scatter plot.
     if n_dims == 3:
@@ -17761,7 +17837,7 @@ def create_kmer_enr_comp_plot_plotly(kmer_df, plot_out,
             title="3D PCA of 2-mer Enrichment Scores",
             labels=labels,
             hover_name="Dataset ID",
-            hover_data=hover_data,
+            custom_data=custom_data,
             **color_args
         )
     else:
@@ -17772,16 +17848,21 @@ def create_kmer_enr_comp_plot_plotly(kmer_df, plot_out,
             title="2D PCA of 2-mer Enrichment Scores",
             labels=labels,
             hover_name="Dataset ID",
-            hover_data=hover_data,
+            custom_data=custom_data,
             **color_args
         )
 
     # Custom hover template.
     hover_template = "<b>%{hovertext}</b><br>"
     if c_in_reg_dic:
-        hover_template += "Input regions (#): %%{customdata[%i]}<br>" %(hover_data.index(c_in_reg_col))
-    if color_by_fg_pos:
-        hover_template += "2-mer positions (#): %%{customdata[%i]}<br>" %(hover_data.index(fg_pos_col))
+        hover_template += "Input regions (#): %%{customdata[%i]}<br>" %(custom_data.index(c_in_reg_col))
+    if add_fg_pos:
+        hover_template += "2-mer positions (#): %%{customdata[%i]}<br>" %(custom_data.index(fg_pos_col))
+    if ds2annot_dic:
+        if ds2top_annots_dic:
+            hover_template += "Top annotations (%% regions):<br>%%{customdata[%i]}<br>" %(custom_data.index(annot_hover_col))
+        else:
+            hover_template += "Highest %% annotation: %%{customdata[%i]}<br>" %(custom_data.index(annot_hover_col))
     hover_template += (
         "<span style=\"font-family: 'Courier New', monospace;\">"
         "%{customdata[0]}"
@@ -17792,7 +17873,7 @@ def create_kmer_enr_comp_plot_plotly(kmer_df, plot_out,
         size=3 if n_dims == 3 else 12,
         line=dict(width=0.5 if n_dims == 3 else 0.75, color="white")
     )
-    if not color_by_fg_pos:
+    if color_by is None:
         marker["color"] = dot_col
     fig.update_traces(
         hovertemplate=hover_template,
@@ -18554,7 +18635,7 @@ set e.g. to "#5a7fa3" (muted greyish blue).
 
 """
 
-REPORT_LINK_COLOR = "#2b7bba"
+REPORT_LINK_COLOR = "#236ca8"
 REPORT_LINK_VISITED_COLOR = REPORT_LINK_COLOR
 
 REPORT_LINK_CSS = """
@@ -18569,6 +18650,7 @@ REPORT_LINK_CSS = """
         text-decoration: underline;
     }
 """ %(REPORT_LINK_COLOR, REPORT_LINK_VISITED_COLOR)
+
 
 ################################################################################
 
@@ -18709,6 +18791,7 @@ Foreground low-order composition: 1-/2-mer composition of input regions.
 **Table:** Interpretation of different fold change value combinations for a specific k-mer (typically k>=5 for higher-order enrichment check). 
 Label *high* means that the k-mer has a positive value and ranks among the top k-mers %s.
 Label *low* means low positive value, possibly close to zero.
+Label *negative* means negative value (i.e., depletion).
 
 <table style="max-width: 1000px; width: 100%; border-collapse: collapse; line-height: 1.0;">
     <thead>
@@ -18743,6 +18826,12 @@ Label *low* means low positive value, possibly close to zero.
             <td>very high</td>
             <td>negative</td>
             <td>strong higher-order enrichment despite unfavorable low-order composition</td>
+        </tr>
+        <tr>
+            <td>high</td>
+            <td>negative</td>
+            <td>very high</td>
+            <td>purely compositional enrichment</td>
         </tr>
     </tbody>
 </table>
@@ -19063,20 +19152,14 @@ by RBPBench (%s, rbpbench batch):
     if add_motif_db_info:
         dataset_id_format = "rbp_id,motif_database_id,method_id,data_id"
 
-    seq_stats_info = ""
-    if args.unstranded and not args.unstranded_ct:
-        seq_stats_info = "--unstranded option selected, i.e., both strands of a region are included in the length statistics, but the two strands are counted as one region."
-    elif args.unstranded and args.unstranded_ct:
-        seq_stats_info = "--unstranded and --unstranded-ct options selected, i.e., both strands of a region are included in the length statistics, and each strand counts as separate region."
-
     mdtext += """
 ## Input datasets sequence length statistics ### {#seq-len-stats}
 
 **Table:** Sequence length statistics of input datasets.
 Sequence length in nt.
-Input dataset ID format: %s. %s
+Input dataset ID format: %s.
 
-""" %(dataset_id_format, seq_stats_info)
+""" %(dataset_id_format)
 
     # return [nr_seqs, seq_len_mean, seq_len_median, seq_len_q1, seq_len_q3, seq_len_min, seq_len_max]
 
@@ -19147,9 +19230,8 @@ Input dataset ID format: %s. %s
 **Table:** Exon, intron + border region overlap statistics for each input dataset.
 Considered intron border region length = %i nt (change via --gtf-intron-border-len). 
 Considered exon-intron border region = +/- %i nt relative to border.
-%s
 
-""" %(ib_len, eib_len, seq_stats_info)
+""" %(ib_len, eib_len)
 
 
         mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
@@ -19966,7 +20048,6 @@ No plot generated since < 4 datasets were provided.
     """
     k-mer enrichment plots.
     
-    ALAMO
 
     """
 
@@ -19991,16 +20072,53 @@ No plot generated since < 4 datasets were provided.
         mdtext += """
 ## K-mer enrichment compositional preference plot ### {#kmer-enr-comp-plot}
 
+
 """
 
-        color_by_fg_pos = True
-        kmer_enr_comp_n_dims = 2  # Number of PCA dimensions (2 or 3).
+        # Color dots by "fg_pos" (# foreground 2-mer positions), "annot" (highest % genomic region annotation, 
+        # same colors as in genomic region annotations comparative plot), or None (one color).
+        kmer_enr_comp_color_by = "annot"
+        if args.kmer_enr_cp_plot_col == 1:
+            kmer_enr_comp_color_by = "annot"
+        elif args.kmer_enr_cp_plot_col == 2:
+            kmer_enr_comp_color_by = "fg_pos"
+        else:
+            kmer_enr_comp_color_by = None
+
+        kmer_enr_comp_n_dims = args.kmer_enr_cp_plot_dim  # Number of PCA dimensions (2 or 3).
         kmer_enr_comp_add_loadings = True  # Add 2-mers with strongest PCA loadings to axis labels.
 
         # Get # of input regions mapping.
         c_in_reg_dic = {}
         for seq_len_stats in seq_len_stats_ll:
             c_in_reg_dic[seq_len_stats[0]] = seq_len_stats[1]
+
+        # Get highest % genomic region annotation for each dataset (dataset ID -> annotation),
+        # determined like in create_annot_comp_plot_plotly() (genomic region annotations comparative plot).
+        ds2top_annot_dic = {}
+        ds2top_annots_dic = {}  # dataset ID -> top 3 (annotation, percentage) tuples, highest first.
+        if id2reg_annot_dic:
+            for internal_id in id2reg_annot_dic:
+                rbp_id, data_id, method_id, motif_db_str, bed_file_path = id2infos_dic[internal_id]
+                if add_motif_db_info:
+                    dataset_id = rbp_id + "," + motif_db_str + "," + method_id + "," + data_id
+                else:
+                    dataset_id = rbp_id + "," + method_id + "," + data_id
+                top_annot = "-"
+                top_c = 0
+                for annot in sorted(annot_dic, reverse=True):
+                    c_annot = id2reg_annot_dic[internal_id].get(annot, 0)
+                    if c_annot > top_c:
+                        top_c = c_annot
+                        top_annot = annot
+                ds2top_annot_dic[dataset_id] = top_annot
+                # Top 3 annotations by percentage (stable sort keeps above tie order, so first == top_annot).
+                sum_annot = sum(id2reg_annot_dic[internal_id].get(annot, 0) for annot in annot_dic)
+                annot_c_list = [(annot, id2reg_annot_dic[internal_id].get(annot, 0)) for annot in sorted(annot_dic, reverse=True)]
+                annot_c_list = sorted([x for x in annot_c_list if x[1] > 0], key=lambda x: x[1], reverse=True)[:3]
+                ds2top_annots_dic[dataset_id] = [(annot, c / sum_annot * 100) for annot, c in annot_c_list]
+        if kmer_enr_comp_color_by == "annot" and not ds2top_annot_dic:
+            kmer_enr_comp_color_by = "fg_pos"
 
         # Minimum number of datasets for PCA plot (# PCA dimensions + 1).
         kmer_enr_comp_min_ds = kmer_enr_comp_n_dims + 1
@@ -20014,7 +20132,10 @@ No plot generated since < 4 datasets were provided.
                                              dot_col="#2b7bba",
                                              n_dims=kmer_enr_comp_n_dims,
                                              c_in_reg_dic=c_in_reg_dic,
-                                             color_by_fg_pos=color_by_fg_pos,
+                                             color_by=kmer_enr_comp_color_by,
+                                             ds2annot_dic=ds2top_annot_dic,
+                                             ds2top_annots_dic=ds2top_annots_dic,
+                                             annot2color_dic=annot2color_dic,
                                              add_loadings=kmer_enr_comp_add_loadings,
                                              include_plotlyjs=include_plotlyjs,
                                              full_html=plotly_full_html)
@@ -20038,8 +20159,10 @@ No plot generated since < 4 datasets were provided.
                     mdtext += '<object data="' + plot_path + '" width="1200" height="1000"> </object>' + "\n"
 
             color_info = ""
-            if color_by_fg_pos:
+            if kmer_enr_comp_color_by == "fg_pos":
                 color_info = "Datasets are colored by total number of foreground 2-mer positions."
+            elif kmer_enr_comp_color_by == "annot":
+                color_info = "Datasets are colored by their highest % genomic region annotation (i.e., the annotation assigned to most of the dataset's input regions, colors as in [genomic region annotations comparative plot](#annot-comp-plot))."
             loadings_info = ""
             if kmer_enr_comp_add_loadings:
                 loadings_info = """
@@ -20058,7 +20181,8 @@ The plot can thus reveal datasets sharing a background-corrected low-order (2-me
 sequence preference or sequence environment. Close points do not necessarily have 
 a similar absolute dinucleotide composition (e.g. intronic and 3'UTR datasets can have similar profiles despite different 
 compositions), and the plot center corresponds to the average profile of all datasets (not to log2FC values of 0).
-Hover box shows the dataset ID (format: %s) and the 16 FG/BG log2FC values 
+Hover box shows the dataset ID (format: %s), the number of input regions and foreground 2-mer positions, 
+the top 3 genomic region annotations (percentages of input regions, highest first), and the 16 FG/BG log2FC values 
 (the 2-mer with the highest value in bold). %s%s
 
 &nbsp;
@@ -20138,6 +20262,7 @@ Axes: **FG/BG log2FC** &rarr; enrichment of the k-mer in the input regions (fore
 Since FG/BG log2FC = FG/MM log2FC + MM/BG log2FC, all k-mers lie on one plane: 
 k-mers with high FG/MM log2FC are enriched beyond the foreground composition (indicating specific sequence motifs), 
 while k-mers with high MM/BG log2FC owe their FG/BG enrichment largely to the foreground composition (e.g. U-rich or GC-rich input regions). 
+For more information on the meaning and interpretation of these values see [interpretation section](#kmer-enr-interpr) below.
 Dots are colored by the %s. 
 Hover box shows the dataset ID (format: %s), the k-mer, the number of input regions, the percentage of input regions containing the k-mer, 
 the number of k-mer occurrences per 100 k-mer positions in the input regions (# matches / 100), and the three log2FC values.%s
@@ -20159,10 +20284,6 @@ No plot generated since no k-mers (k = %i) passed the filters (--kmer-enr-bg-log
 &nbsp;
 
 """ %(args.kmer_enr_3d_plot_k)
-
-
-
-
 
 
 
@@ -21403,15 +21524,10 @@ def create_len_distr_violin_plot_plotly(in_df, plot_out,
 
 ################################################################################
 
-def get_sequence_length_statistics(seq_dic,
-                                   unstranded=False):
+def get_sequence_length_statistics(seq_dic):
     """
     Given a dictionary of sequences (key: sequence ID, value: sequence),
     calculate mean, median, q1 q3, min max for sequence lengths.
-
-    unstranded:
-        If True, seqs_dic contains both strands of a region, but should be counted 
-        as one region. Format of sequence ID:  chr1:100-200(+), chr1:100-200(-)
 
     Return list of statistics.
 
@@ -21419,18 +21535,9 @@ def get_sequence_length_statistics(seq_dic,
     
     assert seq_dic, "no sequences given for length statistics calculation"
 
-    seen_ids_dic = {}
-
     seq_len_list = []
     for seq_id in seq_dic:
-        if unstranded:
-            core_id = reg_get_core_id(seq_id)
-            if core_id in seen_ids_dic:
-                continue
-            seen_ids_dic[core_id] = 1
-            seq_len_list.append(len(seq_dic[seq_id]))
-        else:
-            seq_len_list.append(len(seq_dic[seq_id]))
+        seq_len_list.append(len(seq_dic[seq_id]))
 
     nr_seqs = len(seq_len_list)
     seq_len_arr = np.array(seq_len_list)
@@ -29501,7 +29608,7 @@ def get_hex_colors_list(min_len=0,
     import matplotlib
     import numpy as np
 
-    cmap = plt.cm.get_cmap('tab20b') # colormap tab20b
+    cmap = matplotlib.colormaps["tab20b"]  # colormap tab20b
     colors = cmap(np.linspace(0,1,cmap.N))
 
     hex_colors = []

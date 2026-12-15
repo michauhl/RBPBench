@@ -1,0 +1,31 @@
+# RBPBench dependencies (keep in sync with bioconda recipe run requirements).
+# Used by CI (.github/workflows/tests.yml), can also be used for manual installation:
+#   conda env create -n rbpbench -f environment.yml
+#   conda activate rbpbench
+#   python -m pip install . --no-deps
+name: rbpbench
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python>=3.11
+  - bedtools
+  - goatools
+  - infernal
+  - logomaker
+  - markdown
+  - matplotlib-base
+  - matplotlib-venn
+  - meme
+  - numpy
+  - packaging
+  - pandas
+  - pip
+  - plotly
+  - pybigwig
+  - requests
+  - scikit-learn
+  - scipy
+  - textdistance
+  - upsetplot
+  - venn

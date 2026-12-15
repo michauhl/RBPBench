@@ -14,7 +14,6 @@ from itertools import combinations
 from pandas import DataFrame, read_csv
 from rbpbench import benchlib
 from scipy.stats import fisher_exact
-from scipy.stats import mannwhitneyu
 from scipy.stats import false_discovery_control  # Benjamini-Hochberg correction.
 
 
@@ -322,16 +321,6 @@ def setup_argument_parser():
                    default=1,
                    choices=[1, 2, 3],
                    help="Defines Fisher exact test alternative hypothesis for testing co-occurrences of RBP motifs. 1: greater, 2: two-sided, 3: less (default: 1)")
-    p_s.add_argument("--unstranded",
-                   dest="unstranded",
-                   default = False,
-                   action = "store_true",
-                   help = "Set if --in BED regions are NOT strand-specific, i.e., to look for motifs on both strands of the provided regions. Note that the two strands of a region will still be counted as one region (change with --unstranded-ct) (default: False)")
-    p_s.add_argument("--unstranded-ct",
-                   dest="unstranded_ct",
-                   default = False,
-                   action = "store_true",
-                   help = "Count each --in region twice for RBP hit statistics when --unstranded is enabled. By default, two strands of one region are counted as one region for RBP hit statistics")
     p_s.add_argument("--plot-motifs",
                    dest="plot_motifs",
                    default = False,
@@ -1030,16 +1019,6 @@ def setup_argument_parser():
                    default=1,
                    choices=[1, 2, 3],
                    help="Defines Fisher exact test alternative hypothesis for testing co-occurrences of RBP motifs. 1: greater, 2: two-sided, 3: less (default: 1)")
-    p_b.add_argument("--unstranded",
-                   dest="unstranded",
-                   default = False,
-                   action = "store_true",
-                   help = "Set if --in BED regions are NOT strand-specific, i.e., to look for motifs on both strands of the provided regions. Note that the two strands of a region will still be counted as one region (change with --unstranded-ct) (default: False)")
-    p_b.add_argument("--unstranded-ct",
-                   dest="unstranded_ct",
-                   default = False,
-                   action = "store_true",
-                   help = "Count each --in region twice for RBP hit statistics when --unstranded is enabled. By default, two strands of one region are counted as one region for RBP hit statistics")
     p_b.add_argument("--kmer-size",
                    dest="kmer_size",
                    type=int,
@@ -1154,14 +1133,14 @@ def setup_argument_parser():
                    dest="kmer_enr_min_obs_c",
                    type=int,
                    metavar='int',
-                   default=10,
-                   help="Minimum observed count of a k-mer (for k>2) in input regions (foreground) in order for k-mer to be reported (default: 10)")
+                   default=5,
+                   help="Minimum observed count of a k-mer (for k>2) in input regions (foreground) in order for k-mer to be reported (default: 5)")
     p_b.add_argument("--kmer-enr-min-reg-perc",
                    dest="kmer_enr_min_reg_perc",
                    type=float,
                    metavar='float',
-                   default=10.0,
-                   help="Minimum percentage of input regions that should contain a k-mer (for k>2) in order for k-mer to be reported (default: 10.0 %%)")
+                   default=5.0,
+                   help="Minimum percentage of input regions that should contain a k-mer (for k>2) in order for k-mer to be reported (default: 5.0 %%)")
     p_b.add_argument("--kmer-enr-bg-source",
                    dest="kmer_enr_bg_source",
                    type=int,
@@ -1174,6 +1153,18 @@ def setup_argument_parser():
                    metavar='str',
                    default = False,
                    help = "Provide own genomic annotation k-mer frequencies background file (default: use built-in source, set via --kmer-enr-bg-source)")
+    p_b.add_argument("--kmer-enr-cp-plot-dim",
+                   dest="kmer_enr_cp_plot_dim",
+                   type=int,
+                   default=2,
+                   choices=[2, 3],
+                   help = "Set dimensionality of k-mer enrichment compositional preference PCA plot (2 or 3) (default: 2)")
+    p_b.add_argument("--kmer-enr-cp-plot-col",
+                   dest="kmer_enr_cp_plot_col",
+                   type=int,
+                   default=2,
+                   choices=[1, 2, 3],
+                   help = "Set coloring of datasets in k-mer enrichment compositional preference PCA plot. 1: color by highest %% genomic region annotation of dataset (same colors as in genomic region annotations comparative plot). 2: color by total number of foreground 2-mer positions (color gradient). 3: same color for all datasets (default: 2)")
     # GO enrichment analysis for batch mode.
     p_b.add_argument("--goa",
                    dest="run_goa",
@@ -2119,6 +2110,11 @@ def setup_argument_parser():
                    metavar='str',
                    default = "run_id",
                    help="Run ID")
+    p_scr.add_argument("--in-remove-tr-vn",
+                   dest="in_remove_tr_vn",
+                   default = False,
+                   action = "store_true",
+                   help="Remove version numbers from --in transcript IDs (column 1), e.g. ENST00000450305.2 becomes ENST00000450305. Only numeric suffixes are removed, so e.g. ENST00000381192.10_PAR_Y stays unchanged (default: False)")
     p_scr.add_argument("--ext",
                    dest="ext_up_down",
                    type=str,
@@ -4588,8 +4584,7 @@ def main_search(args):
     assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
 
     # Check --in BED format.
-    if not args.unstranded:
-        benchlib.bed_check_format(args.in_sites, param_str="--in")
+    benchlib.bed_check_format(args.in_sites, param_str="--in")
     # More checks.
     if args.upset_plot_max_degree is not None:
         assert args.upset_plot_max_degree >= args.upset_plot_min_degree, "set --upset-plot-max-degree needs to be >= --upset-plot-min-degree"
@@ -5415,10 +5410,6 @@ def main_search(args):
     """
 
     # Unstranded option.
-    if args.unstranded:
-        print("WARNING: --unstranded enabled. Using both strands for each --in BED region ... ")
-        if ext_up != ext_down:
-            print("asymmetric --ext and --unstranded set. Extend plus strand and use corresponding minus strand ... ")
 
     # Filter / extend --in BED.
     print("Preprocess --in sites ... ")
@@ -5434,8 +5425,7 @@ def main_search(args):
                                           score_rev_filter=args.bed_sc_thr_rev_filter,
                                           chr_ids_dic=chr_ids_dic,
                                           bed_chr_ids_dic=bed_chr_ids_dic,
-                                          use_region_ids=True,  # Output col4 ID in format: chr20:62139082-62139128(-) 
-                                          unstranded=args.unstranded)
+                                          use_region_ids=True)  # Output col4 ID in format: chr20:62139082-62139128(-)
 
     print("# --in regions pre-filtering:  ", reg_stats_dic["c_in"])
     print("# --in regions post-filtering: ", reg_stats_dic["c_out"])
@@ -5503,15 +5493,6 @@ def main_search(args):
 
     # Effective number of regions used for motif search.
     c_regions = len(out_seqs_dic)
-    """
-    --unstranded option and not --unstranded-ct
-
-    chr8:9772198-9772297(+)
-    """
-    if args.unstranded and not args.unstranded_ct:
-        # Check if sequences are even.
-        assert not len(out_seqs_dic) % 2, "# of --in regions should be an even number since --unstranded is set. Please contact developers"
-        c_regions = len(out_seqs_dic) // 2
     
     args.c_regions = c_regions
 
@@ -5754,15 +5735,6 @@ def main_search(args):
     for rbp_id in regions_with_motifs_dic:
         # Number of --in regions with RBP motif hits.
         c_hit_reg = len(regions_with_motifs_dic[rbp_id])
-        # Count hit regions if --unstranded and not --unstranded-ct.
-        if args.unstranded and not args.unstranded_ct:
-            c_hit_reg = 0
-            seen_ids_dic = {}
-            for seq_id in regions_with_motifs_dic[rbp_id]:
-                core_id = benchlib.reg_get_core_id(seq_id)
-                if core_id not in seen_ids_dic:
-                    c_hit_reg += 1
-                    seen_ids_dic[core_id] = 1
 
         # Number of motif hits on --in regions in total.
         c_motif_hits = 0
@@ -5890,28 +5862,14 @@ def main_search(args):
     for rbp_id in regions_with_motifs_dic:
         hit_reg_scores = []
         non_hit_reg_scores = []
-        seen_ids_dic = {}
         # CHECK?
         for reg_id in reg2sc_dic:
             reg_sc = reg2sc_dic[reg_id]  # float value.
 
-            # If --unstranded, count regions only once as hit or no hit.
-            if args.unstranded and not args.unstranded_ct:
-                core_id = benchlib.reg_get_core_id(reg_id)
-                reg_id1 = core_id + "(+)"
-                reg_id2 = core_id + "(-)"
-                if core_id not in seen_ids_dic:
-                    if reg_id1 in regions_with_motifs_dic[rbp_id] or reg_id2 in regions_with_motifs_dic[rbp_id]:
-                        hit_reg_scores.append(reg_sc)
-                    else:
-                        non_hit_reg_scores.append(reg_sc)
-                    seen_ids_dic[core_id] = 1
-
+            if reg_id in regions_with_motifs_dic[rbp_id]:
+                hit_reg_scores.append(reg_sc)
             else:
-                if reg_id in regions_with_motifs_dic[rbp_id]:
-                    hit_reg_scores.append(reg_sc)
-                else:
-                    non_hit_reg_scores.append(reg_sc)
+                non_hit_reg_scores.append(reg_sc)
 
         # print("rbp_id:", rbp_id)
         # print("hit_reg_scores:", hit_reg_scores)
@@ -5932,8 +5890,8 @@ def main_search(args):
 
         # Wilcoxon rank-sum test (Mann-Whitney U test).
         if unique_motifs_dic[rbp_id]:
-            wc_stat, wc_pval = mannwhitneyu(hit_reg_scores, non_hit_reg_scores, alternative=wrs_alt_hypo)
-            # wc_stat_less, wc_pval_less = mannwhitneyu(hit_reg_scores, non_hit_reg_scores, alternative="less")
+            wc_stat, wc_pval = benchlib.mann_whitney_u_test(hit_reg_scores, non_hit_reg_scores, alternative=wrs_alt_hypo)
+            # wc_stat_less, wc_pval_less = benchlib.mann_whitney_u_test(hit_reg_scores, non_hit_reg_scores, alternative="less")
 
             rbc_eff_size, cl_eff_size = benchlib.get_eff_sizes(hit_reg_scores, non_hit_reg_scores, wc_stat,
                                                                round=True, round_n=4)
@@ -6094,15 +6052,9 @@ def main_search(args):
     """
     reg_ids_list = []
     reg_ids_dic = {}
-    if args.unstranded and not args.unstranded_ct:
-        for seq_id, seq in sorted(out_seqs_dic.items()):
-            core_id = benchlib.reg_get_core_id(seq_id)
-            reg_ids_list.append(core_id)
-            reg_ids_dic[core_id] = 1
-    else:
-        for seq_id, seq in sorted(out_seqs_dic.items()):
-            reg_ids_list.append(seq_id)
-            reg_ids_dic[seq_id] = 1
+    for seq_id, seq in sorted(out_seqs_dic.items()):
+        reg_ids_list.append(seq_id)
+        reg_ids_dic[seq_id] = 1
 
     rbp_list.sort()
     len_rbp_list = len(rbp_list)
@@ -6120,21 +6072,13 @@ def main_search(args):
         # Region has hits yes(1)/no(0).
         hit_list = []
         for reg_id in reg_ids_list:
-            if args.unstranded and not args.unstranded_ct:
-                reg_id1 = reg_id + "(+)"
-                reg_id2 = reg_id + "(-)"
-                if rbp_id in regions_with_motifs_dic and (reg_id1 in regions_with_motifs_dic[rbp_id] or reg_id2 in regions_with_motifs_dic[rbp_id]):
+            if rbp_id in regions_with_motifs_dic and reg_id in regions_with_motifs_dic[rbp_id]:
+                if add_count:
+                    hit_list.append(regions_with_motifs_dic[rbp_id][reg_id])
+                else:
                     hit_list.append(1)
-                else:
-                    hit_list.append(0)
             else:
-                if rbp_id in regions_with_motifs_dic and reg_id in regions_with_motifs_dic[rbp_id]:
-                    if add_count:
-                        hit_list.append(regions_with_motifs_dic[rbp_id][reg_id])
-                    else:
-                        hit_list.append(1)
-                else:
-                    hit_list.append(0)
+                hit_list.append(0)
         reg_hits_dic[rbp_id] = hit_list
 
     """
@@ -6200,17 +6144,10 @@ def main_search(args):
     # Checks (make sure use_region_ids=True in bed_filter_extend_bed() function).
     for reg_id in out_seqs_dic:
         assert reg_id in reg2sc_dic, "region ID \"%s\" from out_seqs_dic not found in reg2sc_dic" %(reg_id)
-        if args.unstranded and not args.unstranded_ct:
-            core_id = benchlib.reg_get_core_id(reg_id)  # If --unstranded (and not --unstranded-ct), get core ID to count region as one.
-            if core_id not in region_rbp_binds_dic:
-                region_rbp_binds_dic[core_id] = [False]*len_rbp_list
-                region_rbp_motif_pos_dic[core_id] = []
-                rid2rbpidx2hcp_dic[core_id] = {}
-        else:
-            region_rbp_binds_dic[reg_id] = [False]*len_rbp_list
-            region_rbp_motif_pos_dic[reg_id] = []
-            region2motif_hits_dic[reg_id] = []
-            rid2rbpidx2hcp_dic[reg_id] = {}
+        region_rbp_binds_dic[reg_id] = [False]*len_rbp_list
+        region_rbp_motif_pos_dic[reg_id] = []
+        region2motif_hits_dic[reg_id] = []
+        rid2rbpidx2hcp_dic[reg_id] = {}
 
     """
     Output motif region stats (1 row for each motif hit).
@@ -6264,23 +6201,13 @@ def main_search(args):
         motif_hit_e = fh.seq_e
         center_pos = benchlib.get_center_position(motif_hit_s, motif_hit_e)
         
-        if args.unstranded and not args.unstranded_ct:
-            core_id = benchlib.reg_get_core_id(region_id)
-            region_rbp_binds_dic[core_id][rbp_idx] = True
-            region_rbp_motif_pos_dic[core_id].append(motif_str)
-            region2motif_hits_dic[core_id].append(motif_str_plot)
-            if rbp_idx not in rid2rbpidx2hcp_dic[core_id]:
-                rid2rbpidx2hcp_dic[core_id][rbp_idx] = [center_pos]
-            else:
-                rid2rbpidx2hcp_dic[core_id][rbp_idx].append(center_pos)
+        region_rbp_binds_dic[region_id][rbp_idx] = True
+        region_rbp_motif_pos_dic[region_id].append(motif_str)
+        region2motif_hits_dic[region_id].append(motif_str_plot)
+        if rbp_idx not in rid2rbpidx2hcp_dic[region_id]:
+            rid2rbpidx2hcp_dic[region_id][rbp_idx] = [center_pos]
         else:
-            region_rbp_binds_dic[region_id][rbp_idx] = True
-            region_rbp_motif_pos_dic[region_id].append(motif_str)
-            region2motif_hits_dic[region_id].append(motif_str_plot)
-            if rbp_idx not in rid2rbpidx2hcp_dic[region_id]:
-                rid2rbpidx2hcp_dic[region_id][rbp_idx] = [center_pos]
-            else:
-                rid2rbpidx2hcp_dic[region_id][rbp_idx].append(center_pos)
+            rid2rbpidx2hcp_dic[region_id][rbp_idx].append(center_pos)
 
         motif_db_out = loaded_motif_ids_dic[fh.motif_id]
 
@@ -6352,23 +6279,13 @@ def main_search(args):
         motif_hit_e = cmsh.seq_e
         center_pos = benchlib.get_center_position(motif_hit_s, motif_hit_e)
         
-        if args.unstranded and not args.unstranded_ct:
-            core_id = benchlib.reg_get_core_id(region_id)
-            region_rbp_binds_dic[core_id][rbp_idx] = True
-            region_rbp_motif_pos_dic[core_id].append(motif_str)
-            region2motif_hits_dic[core_id].append(motif_str_plot)
-            if rbp_idx not in rid2rbpidx2hcp_dic[core_id]:
-                rid2rbpidx2hcp_dic[core_id][rbp_idx] = [center_pos]
-            else:
-                rid2rbpidx2hcp_dic[core_id][rbp_idx].append(center_pos)
+        region_rbp_binds_dic[region_id][rbp_idx] = True
+        region_rbp_motif_pos_dic[region_id].append(motif_str)
+        region2motif_hits_dic[region_id].append(motif_str_plot)
+        if rbp_idx not in rid2rbpidx2hcp_dic[region_id]:
+            rid2rbpidx2hcp_dic[region_id][rbp_idx] = [center_pos]
         else:
-            region_rbp_binds_dic[region_id][rbp_idx] = True
-            region_rbp_motif_pos_dic[region_id].append(motif_str)
-            region2motif_hits_dic[region_id].append(motif_str_plot)
-            if rbp_idx not in rid2rbpidx2hcp_dic[region_id]:
-                rid2rbpidx2hcp_dic[region_id][rbp_idx] = [center_pos]
-            else:
-                rid2rbpidx2hcp_dic[region_id][rbp_idx].append(center_pos)
+            rid2rbpidx2hcp_dic[region_id][rbp_idx].append(center_pos)
 
         motif_db_out = loaded_motif_ids_dic[cmsh.motif_id]
 
@@ -8709,10 +8626,6 @@ def main_batch(args):
     regex_reg_dic = {}
 
     # Unstranded option.
-    if args.unstranded:
-        print("WARNING: --unstranded enabled. Using both strands for each --in BED region ... ")
-        if ext_up != ext_down:
-            print("asymmetric --ext and --unstranded set. Extend plus strand and use corresponding minus strand ... ")
 
     print("Run motif search for each dataset ... ")
 
@@ -8856,8 +8769,7 @@ def main_batch(args):
                                             score_thr=args.bed_sc_thr,
                                             score_rev_filter=args.bed_sc_thr_rev_filter,
                                             chr_ids_dic=chr_ids_dic,
-                                            use_region_ids=True,
-                                            unstranded=args.unstranded)
+                                            use_region_ids=True)
 
         print("# --in regions pre-filtering:  ", reg_stats_dic["c_in"])
         print("# --in regions post-filtering: ", reg_stats_dic["c_out"])
@@ -8905,10 +8817,6 @@ def main_batch(args):
 
         # Effective number of regions used for motif search.
         c_regions = len(out_seqs_dic)
-        if args.unstranded and not args.unstranded_ct:
-            # Check if sequences are even.
-            assert not len(out_seqs_dic) % 2, "# of --in regions should be an even number since --unstranded is set. Please contact developers"
-            c_regions = len(out_seqs_dic) // 2
 
         # Called region size.
         called_reg_size = 0
@@ -9073,14 +8981,8 @@ def main_batch(args):
             # Init dictionaries for Fisher test.
             for reg_id in out_seqs_dic:
                 assert reg_id in reg2sc_dic, "region ID \"%s\" from out_seqs_dic not found in reg2sc_dic" %(reg_id)
-                if args.unstranded and not args.unstranded_ct:
-                    core_id = benchlib.reg_get_core_id(reg_id)  # If --unstranded (and not --unstranded-ct), get core ID to count region as one.
-                    if core_id not in region_rbp_binds_dic:
-                        region_rbp_binds_dic[core_id] = [False, False]
-                        rid2rbpidx2hcp_dic[core_id] = {}
-                else:
-                    region_rbp_binds_dic[reg_id] = [False, False]
-                    rid2rbpidx2hcp_dic[reg_id] = {}
+                region_rbp_binds_dic[reg_id] = [False, False]
+                rid2rbpidx2hcp_dic[reg_id] = {}
 
             # Populate dictionaties fimo + cmsearch + regex hits.
             rbp_idx = 0
@@ -9094,21 +8996,12 @@ def main_batch(args):
                 motif_hit_e = fh.seq_e
                 center_pos = benchlib.get_center_position(motif_hit_s, motif_hit_e)
 
-                if args.unstranded and not args.unstranded_ct:
-                    core_id = benchlib.reg_get_core_id(region_id)
-                    region_rbp_binds_dic[core_id][rbp_idx] = True
+                region_rbp_binds_dic[region_id][rbp_idx] = True
 
-                    if rbp_idx not in rid2rbpidx2hcp_dic[core_id]:
-                        rid2rbpidx2hcp_dic[core_id][rbp_idx] = [center_pos]
-                    else:
-                        rid2rbpidx2hcp_dic[core_id][rbp_idx].append(center_pos)
+                if rbp_idx not in rid2rbpidx2hcp_dic[region_id]:
+                    rid2rbpidx2hcp_dic[region_id][rbp_idx] = [center_pos]
                 else:
-                    region_rbp_binds_dic[region_id][rbp_idx] = True
-
-                    if rbp_idx not in rid2rbpidx2hcp_dic[region_id]:
-                        rid2rbpidx2hcp_dic[region_id][rbp_idx] = [center_pos]
-                    else:
-                        rid2rbpidx2hcp_dic[region_id][rbp_idx].append(center_pos)
+                    rid2rbpidx2hcp_dic[region_id][rbp_idx].append(center_pos)
 
             for cmsh in cmsearch_hits_list:
 
@@ -9119,21 +9012,12 @@ def main_batch(args):
                 motif_hit_e = cmsh.seq_e
                 center_pos = benchlib.get_center_position(motif_hit_s, motif_hit_e)
 
-                if args.unstranded and not args.unstranded_ct:
-                    core_id = benchlib.reg_get_core_id(region_id)
-                    region_rbp_binds_dic[core_id][rbp_idx] = True
+                region_rbp_binds_dic[region_id][rbp_idx] = True
 
-                    if rbp_idx not in rid2rbpidx2hcp_dic[core_id]:
-                        rid2rbpidx2hcp_dic[core_id][rbp_idx] = [center_pos]
-                    else:
-                        rid2rbpidx2hcp_dic[core_id][rbp_idx].append(center_pos)
+                if rbp_idx not in rid2rbpidx2hcp_dic[region_id]:
+                    rid2rbpidx2hcp_dic[region_id][rbp_idx] = [center_pos]
                 else:
-                    region_rbp_binds_dic[region_id][rbp_idx] = True
-
-                    if rbp_idx not in rid2rbpidx2hcp_dic[region_id]:
-                        rid2rbpidx2hcp_dic[region_id][rbp_idx] = [center_pos]
-                    else:
-                        rid2rbpidx2hcp_dic[region_id][rbp_idx].append(center_pos)
+                    rid2rbpidx2hcp_dic[region_id][rbp_idx].append(center_pos)
 
             rbp_idx = 1
             for rh in regex_hits_list:
@@ -9145,21 +9029,12 @@ def main_batch(args):
                 motif_hit_e = rh.seq_e
                 center_pos = benchlib.get_center_position(motif_hit_s, motif_hit_e)
 
-                if args.unstranded and not args.unstranded_ct:
-                    core_id = benchlib.reg_get_core_id(region_id)
-                    region_rbp_binds_dic[core_id][rbp_idx] = True
+                region_rbp_binds_dic[region_id][rbp_idx] = True
 
-                    if rbp_idx not in rid2rbpidx2hcp_dic[core_id]:
-                        rid2rbpidx2hcp_dic[core_id][rbp_idx] = [center_pos]
-                    else:
-                        rid2rbpidx2hcp_dic[core_id][rbp_idx].append(center_pos)
+                if rbp_idx not in rid2rbpidx2hcp_dic[region_id]:
+                    rid2rbpidx2hcp_dic[region_id][rbp_idx] = [center_pos]
                 else:
-                    region_rbp_binds_dic[region_id][rbp_idx] = True
-
-                    if rbp_idx not in rid2rbpidx2hcp_dic[region_id]:
-                        rid2rbpidx2hcp_dic[region_id][rbp_idx] = [center_pos]
-                    else:
-                        rid2rbpidx2hcp_dic[region_id][rbp_idx].append(center_pos)
+                    rid2rbpidx2hcp_dic[region_id][rbp_idx].append(center_pos)
 
 
         """
@@ -9215,14 +9090,6 @@ def main_batch(args):
         """
         # number of --in regions with RBP motif hits.
         c_hit_reg = len(regions_with_motifs_dic)
-        if args.unstranded and not args.unstranded_ct:
-            c_hit_reg = 0
-            seen_ids_dic = {}
-            for seq_id in regions_with_motifs_dic:
-                core_id = benchlib.reg_get_core_id(seq_id)
-                if core_id not in seen_ids_dic:
-                    c_hit_reg += 1
-                    seen_ids_dic[core_id] = 1
 
         # number of motif hits on --in regions in total.
         c_motif_hits = 0
@@ -9298,26 +9165,13 @@ def main_batch(args):
 
         hit_reg_scores = []
         non_hit_reg_scores = []
-        seen_ids_dic = {}
 
         for reg_id in reg2sc_dic:
             reg_sc = reg2sc_dic[reg_id] # float value.
-            # If --unstranded, count regions only once as hit or no hit.
-            if args.unstranded and not args.unstranded_ct:
-                core_id = benchlib.reg_get_core_id(reg_id)
-                reg_id1 = core_id + "(+)"
-                reg_id2 = core_id + "(-)"
-                if core_id not in seen_ids_dic:
-                    if reg_id1 in regions_with_motifs_dic or reg_id2 in regions_with_motifs_dic:
-                        hit_reg_scores.append(reg_sc)
-                    else:
-                        non_hit_reg_scores.append(reg_sc)
-                    seen_ids_dic[core_id] = 1
+            if reg_id in regions_with_motifs_dic:
+                hit_reg_scores.append(reg_sc)
             else:
-                if reg_id in regions_with_motifs_dic:
-                    hit_reg_scores.append(reg_sc)
-                else:
-                    non_hit_reg_scores.append(reg_sc)
+                non_hit_reg_scores.append(reg_sc)
 
         wc_pval = 1.0
         wc_rbc_es = 0.0
@@ -9333,7 +9187,7 @@ def main_batch(args):
         print("# non-hit regions:", len(non_hit_reg_scores))
 
         if unique_motifs_dic:
-            wc_stat, wc_pval = mannwhitneyu(hit_reg_scores, non_hit_reg_scores, alternative=wrs_alt_hypo)
+            wc_stat, wc_pval = benchlib.mann_whitney_u_test(hit_reg_scores, non_hit_reg_scores, alternative=wrs_alt_hypo)
 
             wc_pval = benchlib.round_to_n_significant_digits_v2(wc_pval, 4)
             rbp.wc_pval = wc_pval
@@ -9360,26 +9214,13 @@ def main_batch(args):
 
             hit_reg_scores = []
             non_hit_reg_scores = []
-            seen_ids_dic = {}
 
             for reg_id in reg2sc_dic:
                 reg_sc = reg2sc_dic[reg_id] # float value.
-                # If --unstranded, count regions only once as hit or no hit.
-                if args.unstranded and not args.unstranded_ct:
-                    core_id = benchlib.reg_get_core_id(reg_id)
-                    reg_id1 = core_id + "(+)"
-                    reg_id2 = core_id + "(-)"
-                    if core_id not in seen_ids_dic:
-                        if reg_id1 in regions_with_regex_dic or reg_id2 in regions_with_regex_dic:
-                            hit_reg_scores.append(reg_sc)
-                        else:
-                            non_hit_reg_scores.append(reg_sc)
-                        seen_ids_dic[core_id] = 1
+                if reg_id in regions_with_regex_dic:
+                    hit_reg_scores.append(reg_sc)
                 else:
-                    if reg_id in regions_with_regex_dic:
-                        hit_reg_scores.append(reg_sc)
-                    else:
-                        non_hit_reg_scores.append(reg_sc)
+                    non_hit_reg_scores.append(reg_sc)
 
             wc_pval = 1.0
             wc_rbc_es = 0.0
@@ -9397,7 +9238,7 @@ def main_batch(args):
             c_uniq_regex_hits = len(unique_regex_dic)
 
             if unique_regex_dic:
-                wc_stat, wc_pval = mannwhitneyu(hit_reg_scores, non_hit_reg_scores, alternative=wrs_alt_hypo)
+                wc_stat, wc_pval = benchlib.mann_whitney_u_test(hit_reg_scores, non_hit_reg_scores, alternative=wrs_alt_hypo)
                 wc_pval = benchlib.round_to_n_significant_digits_v2(wc_pval, 4)
                 # Get effect sizes.
                 wc_rbc_es, wc_cl_es = benchlib.get_eff_sizes(hit_reg_scores, non_hit_reg_scores, wc_stat,
@@ -9602,13 +9443,8 @@ def main_batch(args):
 
             # reg_ids_dic needed to complete reg2annot_dic (for regions with no overlaps).
             reg_ids_dic = {}
-            if args.unstranded and not args.unstranded_ct:
-                for seq_id, seq in sorted(out_seqs_dic.items()):
-                    core_id = benchlib.reg_get_core_id(seq_id)
-                    reg_ids_dic[core_id] = 1
-            else:
-                for seq_id, seq in sorted(out_seqs_dic.items()):
-                    reg_ids_dic[seq_id] = 1
+            for seq_id, seq in sorted(out_seqs_dic.items()):
+                reg_ids_dic[seq_id] = 1
 
             # Overlap with input regions.
             print("Overlap annotations with input regions ... ")
@@ -9763,20 +9599,6 @@ def main_batch(args):
                 if c_tids:
                     id2hk_gene_stats_dic[internal_id][2] = round((c_hk_tids / c_tids) * 100, 2)
 
-            # --unstranded option, count both strands only once.
-            if args.unstranded and not args.unstranded_ct:
-                for internal_id in id2reg_annot_dic:
-                    for annot in id2reg_annot_dic[internal_id]:
-                        annot_c = id2reg_annot_dic[internal_id][annot]
-                        assert not annot_c % 2, "# of regions with annotation %s should be even since --unstranded is set" %(annot)
-                        new_annot_c = annot_c // 2
-                        id2reg_annot_dic[internal_id][annot] = new_annot_c
-                for internal_id in id2hit_reg_annot_dic:
-                    for annot in id2hit_reg_annot_dic[internal_id]:
-                        annot_c = id2hit_reg_annot_dic[internal_id][annot]
-                        assert not annot_c % 2, "# of regions with annotation %s should be even since --unstranded is set" %(annot)
-                        new_annot_c = annot_c // 2
-                        id2hit_reg_annot_dic[internal_id][annot] = new_annot_c
 
             # # Overlap with input regions.
             # print("Overlap exon + intron regions with input regions ... ")
@@ -9880,7 +9702,6 @@ def main_batch(args):
         # Get k-mer frequencies for all regions.
         print("Calculate k-mer frequencies ... ")
 
-        # k-mer frequencies unaffected by --unstranded options.
         kmer_dic = benchlib.seqs_dic_count_kmer_freqs(out_seqs_dic, args.kmer_size, 
                                                       rna=False,
                                                       convert_to_uc=True,
@@ -9901,12 +9722,7 @@ def main_batch(args):
         print("Get sequence length statistics ... ")
 
         # Sequence length statistics for out_seqs_dic.
-        unstranded_len_stats = False
-        if args.unstranded and not args.unstranded_ct:
-            # In this case we want to count the two strands of a region as one region.
-            unstranded_len_stats = True
-        seq_len_stats_l = benchlib.get_sequence_length_statistics(out_seqs_dic,
-                                                                  unstranded=unstranded_len_stats)
+        seq_len_stats_l = benchlib.get_sequence_length_statistics(out_seqs_dic)
         # Add dataset ID to seq_len_stats_l.
         seq_len_stats_l.insert(0, dataset_id)
         seq_len_stats_ll.append(seq_len_stats_l)
@@ -13463,8 +13279,7 @@ def main_searchlong(args):
                                           score_col=bed_score_col,
                                           chr_ids_dic=chr_ids_dic,
                                           bed_chr_ids_dic=bed_chr_ids_dic,
-                                          use_region_ids=True,
-                                          unstranded=False)
+                                          use_region_ids=True)
 
     print("# --in regions pre-filtering:  ", reg_stats_dic["c_in"])
     print("# --in regions post-filtering: ", reg_stats_dic["c_out"])
@@ -15078,7 +14893,8 @@ def main_searchrna(args):
     
     """
 
-    tr_ids_dic = benchlib.bed_read_chr_ids_dic(args.in_sites)
+    tr_ids_dic = benchlib.bed_read_chr_ids_dic(args.in_sites,
+                                               remove_chr_id_version=args.in_remove_tr_vn)
 
     assert tr_ids_dic, "--in transcript sites BED seems to be empty (no column 1 transcript IDs read in). Make sure to provide valid BED file"
 
@@ -15127,9 +14943,9 @@ def main_searchrna(args):
 
     # (in)sanity checks.
     for tr_id in tr_ids_dic:
-        assert tr_id in tid2tio_dic, "transcript ID %s from --in BED file not found in --gtf GTF file. Please provide a compatible GTF file"
+        assert tr_id in tid2tio_dic, "transcript ID %s from --in BED file not found in --gtf GTF file. Please provide a compatible GTF file" % (tr_id)
     for tr_id in tid2tio_dic:
-        assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic. Please contact developers"
+        assert tr_id in tr_ids_dic, "transcript ID %s not in tr_ids_dic. Please contact developers" % (tr_id)
 
     c_tr_infos = len(tid2tio_dic)
     print("# transcript features read in from --gtf:", c_tr_infos)
@@ -15336,7 +15152,7 @@ def main_searchrna(args):
                                           use_region_ids=False,
                                           transcript_sites=True,
                                           chr_len_dic=tr_seq_len_dic,
-                                          unstranded=False)
+                                          remove_chr_id_version=args.in_remove_tr_vn)
 
     print("# --in regions pre-filtering:  ", reg_stats_dic["c_in"])
     print("# --in regions post-filtering: ", reg_stats_dic["c_out"])
@@ -23118,17 +22934,17 @@ def main_nemo(args):
         motif_enrich_stats.dist_plot_counts_dic = dist_plot_counts_dic
 
         # Wilcoxon rank-sum test two-sided.
-        wrs_test_stat, wrs_pval = mannwhitneyu(upstream_counts, downstream_counts, alternative="two-sided")
+        wrs_test_stat, wrs_pval = benchlib.mann_whitney_u_test(upstream_counts, downstream_counts, alternative="two-sided")
         wrs_pval = benchlib.round_to_n_significant_digits_v2(wrs_pval, 4)
         motif_enrich_stats.wrs_pval_two_sided = wrs_pval
         motif_enrich_stats.wrs_test_stat_two_sided = wrs_test_stat
         # Wilcoxon rank-sum test greater.
-        wrs_test_stat, wrs_pval = mannwhitneyu(upstream_counts, downstream_counts, alternative="greater")
+        wrs_test_stat, wrs_pval = benchlib.mann_whitney_u_test(upstream_counts, downstream_counts, alternative="greater")
         wrs_pval = benchlib.round_to_n_significant_digits_v2(wrs_pval, 4)
         motif_enrich_stats.wrs_pval_greater = wrs_pval
         motif_enrich_stats.wrs_test_stat_greater = wrs_test_stat
         # Wilcoxon rank-sum test less.
-        wrs_test_stat, wrs_pval = mannwhitneyu(upstream_counts, downstream_counts, alternative="less")
+        wrs_test_stat, wrs_pval = benchlib.mann_whitney_u_test(upstream_counts, downstream_counts, alternative="less")
         wrs_pval = benchlib.round_to_n_significant_digits_v2(wrs_pval, 4)
         motif_enrich_stats.wrs_pval_less = wrs_pval
         motif_enrich_stats.wrs_test_stat_less = wrs_test_stat
@@ -25941,7 +25757,7 @@ def main_optex(args):
         print("Median score non-motif regions:", non_hit_reg_median_sc)
 
         if unique_motifs_dic:
-            wc_stat, wc_pval = mannwhitneyu(hit_reg_scores, non_hit_reg_scores, alternative="greater")
+            wc_stat, wc_pval = benchlib.mann_whitney_u_test(hit_reg_scores, non_hit_reg_scores, alternative="greater")
             wc_pval = benchlib.round_to_n_significant_digits_v2(wc_pval, 4)
             rbp.wc_pval = wc_pval
 

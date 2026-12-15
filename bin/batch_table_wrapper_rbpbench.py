@@ -121,16 +121,6 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Reverse --bed-sc-thr filtering (i.e. the lower the better, e.g. for p-values) (default: False)")
-    p.add_argument("--unstranded",
-                   dest="unstranded",
-                   default=False,
-                   action="store_true",
-                   help="Set if --in BED regions are NOT strand-specific, i.e., to look for motifs on both strands of the provided regions. Note that the two strands of a region will still be counted as one region (change with --unstranded-ct) (default: False)")
-    p.add_argument("--unstranded-ct",
-                   dest="unstranded_ct",
-                   default=False,
-                   action="store_true",
-                   help="Count each --in region twice for RBP hit statistics when --unstranded is enabled. By default, two strands of one region are counted as one region for RBP hit statistics")
     p.add_argument("--meme-no-check",
                    dest="meme_disable_check",
                    default = False,
@@ -186,6 +176,61 @@ def setup_argument_parser():
                    metavar='int',
                    default=5,
                    help="K-mer size for comparative plots (default: 5)")
+    # k-mer enrichment / fold change statistics.
+    p.add_argument("--kmer-enr-3d-plot-k",
+                   dest="kmer_enr_3d_plot_k",
+                   type=int,
+                   metavar='int',
+                   default=6,
+                   help="Which k to use in 3D k-mer fold change values plot (default: 6)")
+    p.add_argument("--kmer-enr-3d-plot-n",
+                   dest="kmer_enr_3d_plot_n",
+                   type=int,
+                   metavar='int',
+                   default=1,
+                   help="Define how many top scoring (FG/BG log2 FC) k-mers at most to add to 3D plot from each input dataset. By default only the k-mer (set k via --kmer-enr-3d-plot-k) with highest FG/BG log2 FC that passes filters (--kmer-enr-bg-log2-thr, --kmer-enr-min-obs-c, --kmer-enr-min-reg-perc) is added for each dataset (default: 1)")
+    p.add_argument("--kmer-enr-bg-log2-thr",
+                   dest="kmer_enr_bg_log2_thr",
+                   type=float,
+                   metavar='float',
+                   default=0.0,
+                   help="k-mer frequencies log2 fold change threshold, i.e, only include k-mers into plotting with >= --kmer-enr-bg-log2-thr (default: 0.0, i.e., fold enrichment of 1.0)")
+    p.add_argument("--kmer-enr-min-obs-c",
+                   dest="kmer_enr_min_obs_c",
+                   type=int,
+                   metavar='int',
+                   default=5,
+                   help="Minimum observed count of a k-mer (for k>2) in input regions (foreground) in order for k-mer to be reported (default: 5)")
+    p.add_argument("--kmer-enr-min-reg-perc",
+                   dest="kmer_enr_min_reg_perc",
+                   type=float,
+                   metavar='float',
+                   default=5.0,
+                   help="Minimum percentage of input regions that should contain a k-mer (for k>2) in order for k-mer to be reported (default: 5.0 %%)")
+    p.add_argument("--kmer-enr-bg-source",
+                   dest="kmer_enr_bg_source",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Select genomic annotation source from which background k-mer frequencies to calculate fold changes are taken 1: human (gencode v50) 2: mouse (gencode vM39) (default: 1)")
+    p.add_argument("--kmer-enr-bg-file",
+                   dest="kmer_enr_bg_file",
+                   type=str,
+                   metavar='str',
+                   default = False,
+                   help = "Provide own genomic annotation k-mer frequencies background file (default: use built-in source, set via --kmer-enr-bg-source)")
+    p.add_argument("--kmer-enr-cp-plot-dim",
+                   dest="kmer_enr_cp_plot_dim",
+                   type=int,
+                   default=2,
+                   choices=[2, 3],
+                   help = "Set dimensionality of k-mer enrichment compositional preference PCA plot (2 or 3) (default: 2)")
+    p.add_argument("--kmer-enr-cp-plot-col",
+                   dest="kmer_enr_cp_plot_col",
+                   type=int,
+                   default=2,
+                   choices=[1, 2, 3],
+                   help = "Set coloring of datasets in k-mer enrichment compositional preference PCA plot. 1: color by highest %% genomic region annotation of dataset (same colors as in genomic region annotations comparative plot). 2: color by total number of foreground 2-mer positions (color gradient). 3: same color for all datasets (default: 2)")
     p.add_argument("--no-occ-heatmap",
                    dest="no_occ_heatmap",
                    default = False,
@@ -490,16 +535,23 @@ if __name__ == '__main__':
         batch_call += " --bed-sc-thr %s" % (str(args.bed_sc_thr))
     if args.bed_sc_thr_rev_filter:
         batch_call += " --bed-sc-thr-rev"
-    if args.unstranded:
-        batch_call += " --unstranded"
-    if args.unstranded_ct:
-        batch_call += " --unstranded-ct"
     if args.meme_disable_check:
         batch_call += " --meme-no-check"
     if args.meme_no_pgc:
         batch_call += " --meme-no-pgc"
 
     batch_call += " --kmer-size %i" % (args.kmer_size)
+    # k-mer enrichment / fold change statistics.
+    batch_call += " --kmer-enr-3d-plot-k %i" % (args.kmer_enr_3d_plot_k)
+    batch_call += " --kmer-enr-3d-plot-n %i" % (args.kmer_enr_3d_plot_n)
+    batch_call += " --kmer-enr-bg-log2-thr %s" % (str(args.kmer_enr_bg_log2_thr))
+    batch_call += " --kmer-enr-min-obs-c %i" % (args.kmer_enr_min_obs_c)
+    batch_call += " --kmer-enr-min-reg-perc %s" % (str(args.kmer_enr_min_reg_perc))
+    batch_call += " --kmer-enr-bg-source %i" % (args.kmer_enr_bg_source)
+    if args.kmer_enr_bg_file:
+        batch_call += " --kmer-enr-bg-file %s" % (args.kmer_enr_bg_file)
+    batch_call += " --kmer-enr-cp-plot-dim %i" % (args.kmer_enr_cp_plot_dim)
+    batch_call += " --kmer-enr-cp-plot-col %i" % (args.kmer_enr_cp_plot_col)
     if args.in_gtf:
         batch_call += " --gtf %s" % (args.in_gtf)
         if args.tr_list:

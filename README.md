@@ -188,7 +188,7 @@ Note that for plotting purposes the interactive plots (here and subsequent figur
 **Fig. 1a** shows the RBP motif co-occurrences heat map (color scale values are -log10 of Fisher's exact test p-value), 
 visualizing significant RBP motif co-occurrences ([details](#co-occurrence-statistics)). 
 We can see that PUM2 and PUM1 binding motifs frequently co-occur, which makes sense since their database motifs are very similar 
-(to visualize all selected RBP motifs and show their hit statistics in a second HMTL file, add `--plot-motifs` and 
+(to visualize all selected RBP motifs and show their hit statistics in a second HTML file, add `--plot-motifs` and 
 inspect `motif_plots.rbpbench_search.html`, example entry shown in **Fig. 2**). 
 We also see significant co-occurrences of `AATAAA` regex hits with PUM2 and PUM1, which too is reasonable since 
 PUM2 binding sites tend to be in 3'UTR regions, often also towards their ends (as showcased in **Fig. 1e** and **Fig. 1f**).
@@ -206,7 +206,7 @@ All three plots (**Fig. 1d-f**) confirm PUM2's known binding preferences
 (namely spliced exonic RNA, specifically 3'UTR regions, often towards the transcript 3' end, confirmed by high last exon coverage).
 **Fig. 1g** displays the distances of intronic regions to their nearest intron border (one plot for upstream, one for downstream border regions).
 The hover box again provides additional information for each region, including its sequence, annotations, border distances, 
-intron numbers, lengths, and motif hits. As expected for PUM2, we only see a few intronic regions, possibly from missanotations, 
+intron numbers, lengths, and motif hits. As expected for PUM2, we only see a few intronic regions, possibly from missannotations, 
 which based on the hover box information could be further checked in a genome viewer (e.g., [IGV](https://software.broadinstitute.org/software/igv/)).
 
 <img src="docs/search.ex1.2.png" width="600" />
@@ -230,7 +230,7 @@ on the input regions:
 rbpbench search --in eclip_clipper_idr/SLBP_K562_IDR_peaks.bed --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_search_slbp_tr_rsd_tep_out --functions TR RSD TEP --rbps ALL --ext 20 --goa
 ```
 
-Here we filter the selected RBPS (i.e., all RBPs) to keep only RBPs with the following annotated functions: translation regulation (TR),
+Here we filter the selected RBPs (i.e., all RBPs) to keep only RBPs with the following annotated functions: translation regulation (TR),
 RNA stability & decay (RSD), 3' end processing (TEP). This results in 91 RBPs for search (out of 257), 
 with 260 motifs (out of 599). 
 
@@ -251,7 +251,7 @@ the CLIP-seq peak region. We can see that SLBP has the lowest p-value here,
 as expected (assuming that the region score is to some extent indicative of binding site quality 
 or binding affinity), showing that the statistic can be useful e.g. to check for 
 dataset quality, or for co-enriched RBP motifs. Region scores can be further taken advantage of by comparing k-mer distributions 
-of top and bottom scoring input regions ([details](#comparing-top-scoring-and-bottom-scoring-sites-via-k-mer-distribution), plus **Fig. 5a** example).
+of top and bottom scoring input regions ([details](#comparing-top-scoring-and-bottom-scoring-sites-via-k-mer-distribution), plus **Fig. 6a** example).
 **Fig. 3c** shows the GO term enrichment analysis results.
 As expected for SLBP, we can see many chromatin related terms in the top GO terms (more on GOA settings [here](#go-term-analysis)).
 **Fig. 3d** again depicts the mRNA region coverage profile, this time for SLBP (see **Fig. 1e** for PUM2 profile). 
@@ -275,7 +275,7 @@ combination means *"regions containing motif hits for at least these RBPs"*, not
 which is more informative for our purposes.
 
 
-To take a closer look at how motif hits are distributed around a specific RBP, we can further specify the RBP to focus on via `set-rbp-id`:
+To take a closer look at how motif hits are distributed around a specific RBP, we can further specify the RBP to focus on via `--set-rbp-id`:
 
 ```
 rbpbench search --in eclip_clipper_idr/SLBP_K562_IDR_peaks.bed --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_search_slbp_tr_rsd_tep_gh_out --functions TR RSD TEP  --rbps ALL --ext 20 --set-rbp-id SLBP --greatest-hits
@@ -324,7 +324,7 @@ as well as k-mer enrichment over annotation-matched background (**Fig. 6**).
 **Fig. 6**: Example k-mer based visualizations produced by `rbpbench search` (SLBP example). 
 **a:** Top vs bottom scoring regions k-mer distribution. 
 **b:** Input sequences k-mer variation plot.
-**c:** K-mer enrichment plot. Track 1: input region genomic sequence. Track 2: 2-mer FG/BG log2FC. Track 3: 6-mer FG/BG log2FC. Track 4: 6-mer FG/MM log2FC. Track 5: MM/BG log2FC. Track 6: genomic annotation track.
+**c:** K-mer enrichment plot. Track 1: input region genomic sequence. Track 2: % regions k-mer (percentage of input regions containing the 6-mer). Track 3: # matches / 100 (6-mer occurrences per 100 6-mer positions in the input regions). Track 4: predicted hairpins (stem-loop arcs, labeled with free energy in kcal/mol). Track 5: 2-mer FG/BG log2FC. Track 6: 6-mer FG/BG log2FC. Track 7: 6-mer FG/MM log2FC. Track 8: 6-mer MM/BG log2FC. Track 9: genomic annotation track.
 
 
 The first plot (**Fig. 6a**) shows the k-mer distribution of the top and bottom scoring input regions (set k=4, change via `--kmer-plot-k`).
@@ -357,12 +357,14 @@ These values and their combinations thus allow us to evaluate whether given k-me
 first by showing whether they are enriched over the background, and second by showing that their frequency is higher than expected given the foreground 1-/2-mer composition. 
 For example, there might be 6-mers enriched over the background (high positive FG/BG log2FC), but these enrichments could be largely explained by the foreground 1-/2-mer composition (lower FG/MM log2FC).
 In this case, the composition of the sites might be more important for RBP binding than the presence of some well defined motifs.
-Back to the above plot, which depicts the SLBP eCLIP input region with the highest FG/BG log2FC value (output by default, set k=6, track 3), 
+Back to the above plot, which depicts the SLBP eCLIP input region with the highest FG/BG log2FC value (output by default, set k=6, track 6), 
 we can see that the most enriched 6-mers in the track (highest FG/BG log2FC values) form a peak centering on a known SLBP binding 
 stem loop region (resembling Figure 1 stem loop from the [above paper](https://pubmed.ncbi.nlm.nih.gov/11214174/)), 
-located in the 3'UTR of the histone gene H2AC6 (annotation track 6). Moreover, track 4 (FG/MM log2FC) values are high as well for these 6-mers,
+located in the 3'UTR of the histone gene H2AC6 (annotation track 9). The hairpin track (track 4, details [here](#hairpin-loop-scanner)) shows the predicted stem loop at this position, 
+and tracks 2 and 3 show that the 6-mers overlapping it also occur frequently in the input regions.
+Moreover, track 7 (FG/MM log2FC) values are high as well for these 6-mers,
 meaning that low-order composition alone cannot fully explain their observed frequencies (hinting at higher-order enrichment).
-Also, track 5 (MM/BG log2FC) values are relatively low, meaning that the foreground composition does not particularly favor these 6-mers (especially in the loop part).
+Also, track 8 (MM/BG log2FC) values are relatively low, meaning that the foreground composition does not particularly favor these 6-mers (especially in the loop part).
 The k-mer enrichment statistics (containing plots and tables) in the HTML report thus can provide us with deeper insights into potential binding preferences of the CLIPped RBP.
 
 
@@ -414,15 +416,17 @@ For the example call above, the following statistics and plots are included in t
 7. Input datasets nucleotide percentages statistics
 8. Input datasets k-mer frequencies comparative plot
 9. Input datasets k-mer variation comparative plot
-10. Input datasets occupied transcript regions comparative plot
-11. Input datasets occupied transcript regions similarity heat map
-12. Input datasets occupied 5'UTR regions similarity heat map
-13. Input datasets occupied CDS regions similarity heat map
-14. Input datasets occupied 3'UTR regions similarity heat map
-15. Input datasets occupied intron regions similarity heat map
-16. Input datasets genomic region annotations comparative plot
-17. Plus a genomic regions annotation plot for each input dataset
-18. Additional region annotation statistics
+10. K-mer enrichment compositional preference plot
+11. K-mer enrichment top k-mers per dataset plot
+12. Input datasets occupied transcript regions comparative plot
+13. Input datasets occupied transcript regions similarity heat map
+14. Input datasets occupied 5'UTR regions similarity heat map
+15. Input datasets occupied CDS regions similarity heat map
+16. Input datasets occupied 3'UTR regions similarity heat map
+17. Input datasets occupied intron regions similarity heat map
+18. Input datasets genomic region annotations comparative plot
+19. Plus a genomic regions annotation plot for each input dataset
+20. Additional region annotation statistics
 
 Detailed explanations can be found in the corresponding table and plot legends in the HTML file. 
 **Fig. 7** shows the 2 plots related to k-mer sequence produced by the above call:
@@ -443,7 +447,7 @@ This way we can quickly assess sequence similarities and dissimilarities between
 or e.g. spot interesting outliers. 
 **Fig. 7b** extends on the k-mer frequencies plot, this time showing the k-mer variation on site level in the input datasets.
 The datasets are positioned based on the k-mer site percentage profiles. I.e., for each k-mer the percentage of sites in which the k-mer occurs is used as feature.
-(default 4-mers, change via `--seq-var-kmer-size`). Dataset coloring is the mean site percentage of all present k-mers in the dataset, 
+(default 3-mers, change via `--seq-var-kmer-size`). Dataset coloring is the mean site percentage of all present k-mers in the dataset, 
 and the hover box shows many informative statistics (top and bottom 10 k-mers by site percentage, 
 present k-mer percentage, average k-mer percentage, as well as site length statistics).
 This gives us additional metrics to compare the datasets: 
@@ -587,7 +591,7 @@ rbpbench enmo --in eclip_clipper_idr/PUM2_K562_IDR_peaks.bed --genome hg38.fa --
 ```
 Note that only the enriched motifs (passing the set p-value threshold `--enmo-pval-thr`) are reported and 
 then included in the following co-occurrence analysis. Also note that reported p-values can differ between 
-runs (due to sampling in background set generation, to keep results same set a `--random-seed`). **Fig. 9** shows 
+runs (due to sampling in background set generation, to keep results same set a `--random-seed`). **Fig. 10** shows 
 the generated visualizations:
 
 <img src="docs/enmo.ex1.1.png" width="800" />
@@ -629,7 +633,7 @@ gtf_extract_mpt_region_bed.py --gtf Homo_sapiens.GRCh38.112.gtf.gz --out mrna_re
 bed_print_last_n_pos.py --in mrna_regions_hg38_out/mpt_regions.bed --ext 1 > mrna_region_end_pos.bed
 ```
 
-Now let's run `rbpbench nemo` with an up- and downstream extension of `--ext 30` to the supplied mRNA end positions. Furthermore, we allow overlaps and restrict search to RBPs with annotated functions in 3' end processing (TEP), RNA stability & decay (RSD), and translation regulation (TR) (91 RBPs):
+Now let's run `rbpbench nemo` with an up- and downstream extension of `--ext 40` to the supplied mRNA end positions. Furthermore, we allow overlaps and restrict search to RBPs with annotated functions in 3' end processing (TEP), RNA stability & decay (RSD), and translation regulation (TR) (91 RBPs):
 
 ```
 rbpbench nemo --in mrna_region_end_pos.bed --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_nemo_mrna_ends_out --rbps ALL --ext 40 --min-motif-dist 10 --motif-sim-thr 2 --allow-overlaps --functions TEP RSD TR
@@ -678,7 +682,7 @@ we will use the `CSTF2_1` motif:
 rbpbench searchlongrna --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_searchlongrna_mrna_pas_out --rbps ALL --motifs CSTF2_1 --mrna-only
 ```
 
-The resulting motif hit coverage profile for `CSTF2_1` (AATAAA) over all mRNAs is shown in **Fig. 12**:
+The resulting motif hit coverage profile for `CSTF2_1` (AATAAA) over all mRNAs is shown in **Fig. 13**:
 
 
 <img src="docs/searchlongrna.ex1.1.png" width="750" />
@@ -818,7 +822,7 @@ We can simply check this with the following example call:
 rbpbench con --in mrna_region_end_pos.bed --ctrl-in mrna_region_end_pos.50ds_shift.bed --phylop hg38.phyloP100way.bw --phastcons hg38.phastCons100way.bw --out mrna_region_end_pos_con_sc_out
 ```
 
-Inspecting the conservation score distribution plots in `test_con_smrna_region_end_pos_con_sc_outc_out/report.rbpbench_con.html` confirms the assumption 
+Inspecting the conservation score distribution plots in `mrna_region_end_pos_con_sc_out/report.rbpbench_con.html` confirms the assumption 
 (p-values and effect sizes):
 
 
@@ -830,7 +834,7 @@ Inspecting the conservation score distribution plots in `test_con_smrna_region_e
 
 #### Searching for sponge transcripts
 
-To search for sponge transcripts (i.e., transcripts that serve a sponges for RBPs or miRNAs by harboring larger numbers of potential binding sites), we can use `rbpbench sponge`. Transcript sequences can be provided either as FASTA file, or else we can use the representative transcripts from all annotated genes (GTF + genome FASTA file needed). For example, to look for annotated transcripts (>= 1000 nt) with high match counts of the PUM2 consensus motif (Pumilio Response Element (PRE) of PUM2: UGUANAUA), we can run:
+To search for sponge transcripts (i.e., transcripts that serve as sponges for RBPs or miRNAs by harboring larger numbers of potential binding sites), we can use `rbpbench sponge`. Transcript sequences can be provided either as FASTA file, or else we can use the representative transcripts from all annotated genes (GTF + genome FASTA file needed). For example, to look for annotated transcripts (>= 1000 nt) with high match counts of the PUM2 consensus motif (Pumilio Response Element (PRE) of PUM2: UGUANAUA), we can run:
 
 ```
 rbpbench sponge --regex 'TGTA[ACGT]ATA' --out test_sponge_search_gtf_out --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz  --min-seq-len 1000
@@ -851,11 +855,11 @@ The top 10 transcripts ranked by hits per kilo base (kb) nt we get are the follo
 | ENST00000369489 | CD58 | 1086 | 3 | 2.7624 | protein_coding |
 | ENST00000565493 | NORAD | 5401 | 15 | 2.7773 | lncRNA |
 
-It is known that NORAD, a highly conserved cytoplasmic lncRNA, can sequester PUMILIO proteins (PUM1 and PUM2) and modulate the expression of their target genes ([Lee et al. 2016](https://doi.org/10.1016/j.cell.2015.12.017)). This shows that a simple and fast search approach like this can be used to identify potential sponge transcripts for any given (RBP) motif of interest, which can then be further investigated. Additional options are available, such as defining a minimum spacer length between regex hits (`--min-spacer-len`), or a minimum regex hit count per transcript (`--min-hit-count`) for transcripts to be included in the output table. Moreover, if GTF annotated transcripts are used, specific subsets can be selected for search via `--select-mode` (all, only mRNAs, only 3'UTRs). Also note that regular expressions can describe complex binding patterns, including variable length spacers, such as the IGF2BP3 binding motif `GGC.{15,25}CA.{7,20}CA.{15,25}GGC.{2,8}[CA]{4}` described in [Schneider et al. 2019](https://doi.org/10.1038/s41467-019-09769-8), an even structure patterns (see [regular expressions](#regular-expressions) for more details).
+It is known that NORAD, a highly conserved cytoplasmic lncRNA, can sequester PUMILIO proteins (PUM1 and PUM2) and modulate the expression of their target genes ([Lee et al. 2016](https://doi.org/10.1016/j.cell.2015.12.017)). This shows that a simple and fast search approach like this can be used to identify potential sponge transcripts for any given (RBP) motif of interest, which can then be further investigated. Additional options are available, such as defining a minimum spacer length between regex hits (`--min-spacer-len`), or a minimum regex hit count per transcript (`--min-hit-count`) for transcripts to be included in the output table. Moreover, if GTF annotated transcripts are used, specific subsets can be selected for search via `--select-mode` (all, only mRNAs, only 3'UTRs). Also note that regular expressions can describe complex binding patterns, including variable length spacers, such as the IGF2BP3 binding motif `GGC.{15,25}CA.{7,20}CA.{15,25}GGC.{2,8}[CA]{4}` described in [Schneider et al. 2019](https://doi.org/10.1038/s41467-019-09769-8), and even structure patterns (see [regular expressions](#regular-expressions) for more details).
 
 #### Comparing motif hits between transcript isoforms
 
-To check whether there are differences in motif hits between transcript isoforms, we can use `rbpbench isocomp`. This will calculate differences in motif hit counts (both absolute and and normalized by transcript lengths) between all annotated transcript isoforms of a gene, and report them in a table. Again it is possible to provide transcript sequences via a FASTA file (`--fasta`), or to use annotated transcripts from a GTF file (given GTF and genome FASTA file). Moreover, the type of extracted sequences from the GTF file can be further defined: We can use either 3'UTR, 5'UTR, full mRNA, full non-coding, or all full transcripts from the GTF file (choose via `--select-mode`). For example, choosing all annotated 3'UTR sequences and again using the PUM2 consensus motif `TGTA[ACGT]ATA`):
+To check whether there are differences in motif hits between transcript isoforms, we can use `rbpbench isocomp`. This will calculate differences in motif hit counts (both absolute and normalized by transcript lengths) between all annotated transcript isoforms of a gene, and report them in a table. Again it is possible to provide transcript sequences via a FASTA file (`--fasta`), or to use annotated transcripts from a GTF file (given GTF and genome FASTA file). Moreover, the type of extracted sequences from the GTF file can be further defined: We can use either 3'UTR, 5'UTR, full mRNA, full non-coding, or all full transcripts from the GTF file (choose via `--select-mode`). For example, choosing all annotated 3'UTR sequences and again using the PUM2 consensus motif `TGTA[ACGT]ATA`):
 
 ```
 rbpbench isocomp --regex "TGTA[ACGT]ATA" --out test_isocomp_gtf_out --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --select-mode 1
@@ -964,8 +968,10 @@ motif prevalences in genomic regions (e.g. whether a motif tends to occur more o
 5'UTRs, 3'UTRs, etc.).
 `rbpbench searchrna` enables RBP motif search in transcript regions, i.e., in spliced transcripts, 
 which can be useful for studying e.g. RBP binding on mRNAs.
+Transcript IDs in `--in` (column 1) need to match the `--gtf` transcript IDs. If they contain version numbers 
+(e.g. `ENST00000450305.2`) but the GTF IDs do not, use `--in-remove-tr-vn` to remove them.
 `rbpbench searchlongrna` similarly allows for RBP motif search in spliced transcripts, but broadens 
-the search to all transcripts (or a user-defined set) of the GTF provided transriptome (optionally only on mRNAs),
+the search to all transcripts (or a user-defined set) of the GTF provided transcriptome (optionally only on mRNAs),
 and e.g. outputs mRNA region preferences of the specified motifs (5'UTR, CDS, 3'UTR coverages).
 
 ##### Single motif enrichment search modes
@@ -1025,7 +1031,7 @@ which enable enrichment and co-occurrence statistics on single motif level ([det
 Alternatively, single motifs for search can be selected via `--motifs`, e.g. `--motifs CSTF1_1 DDX3X_1`, and sequence motifs (MEME motif format)
 can be filtered by their length using `--motif-min-len` and `--motif-max-len`.
 To list and visualize all selected motifs, use `--plot-motifs` (in some modes automatically output).
-RBP motifs can also be filtered by their annotated RBP functions. To only inlcude RBPs with e.g. annotated 3' end processing
+RBP motifs can also be filtered by their annotated RBP functions. To only include RBPs with e.g. annotated 3' end processing
 function, set `--functions TEP` (for available functions and annotations, run `rbpbench info`).
 Moreover, if you have a motif of interest (or a regex), and want to know if there are similar motifs in the database, you can 
 use `rbpbench tomtom` (using MEME SUITE TOMTOM). This mode also informs us whether the reported motif hits 
@@ -1070,7 +1076,7 @@ on the sequence `AAGGCCCTTTTCAGGGCCAA` (containing the histone mRNA stem-loop). 
 
 As all of them share base-paired positions, by default only the most stable hit (`GCCCTTTTCAGGGC`, 
 `stem_dg` -10.0, shorter spacer than the tied `GGCCCTTTTCAGGGCC` hit) is reported.
-To further extend stems as long a bases pair, `--regex-maximal-stems` can be enabled.
+To further extend stems as long as bases pair, `--regex-maximal-stems` can be enabled.
 This works for stems that do not have specified pattern nucleotides next to them (e.g. `((((.))))` works inwards and outwards, 
 while `((((A.R))))` only works outwards etc.). Inward extension respects set `--regex-spacer-min`, so extension is stopped 
 once `--regex-spacer-min` is reached. In the above example, `--regex-maximal-stems` 
@@ -1147,7 +1153,7 @@ wget https://ftp.ensembl.org/pub/release-112/gtf/homo_sapiens/Homo_sapiens.GRCh3
 #### User-provided motif search
 
 Both sequence (MEME motif format) and structure (covariance model .cm) motifs can be supplied by the user 
-on top of the database RBPs (using `-rbps USER` option together with `-user-meme` or `--user-cm`).
+on top of the database RBPs (using `--rbps USER` option together with `--user-meme` or `--user-cm`).
 This way, the motifs can be used together with the database motifs for search and comparative statistics.
 For example, to supply a structure motif (SLBP) via `--user-cm` (the example motif files can be found in the RBPBench repository subfolder `RBPBench/test`):
 
@@ -1319,7 +1325,7 @@ ENSG00000100320
 
 Furthermore, the genomic input regions BED file (`--in`) can be filtered by those regions (`--exp-gene-filter`), 
 to only keep `--in` regions overlapping with the expressed genes. In some cases it might also be interesting 
-to only keep `--in` regions that do NOT overlap with the expressed genes (`--exp-gene-mode 2`).
+to only keep `--in` regions that do NOT overlap with the expressed genes (`--exp-gene-filter-mode 2`).
 
 
 ### Outputs
@@ -1360,8 +1366,8 @@ The RBP hit statistics file `rbp_hit_stats.tsv` contains the following columns:
 | c_regions | Number of input genomic regions used for search (after filtering and extension operations) |
 | mean_reg_len | Mean length of genomic regions |
 | median_reg_len | Median length of genomic regions |
-| median_reg_len | Median length of genomic regions |
 | min_reg_len | Minimum length of genomic regions |
+| max_reg_len | Maximum length of genomic regions |
 | called_reg_size | Called size of genomic regions (including overlaps) |
 | effective_reg_size | Effective size of genomic regions (removed overlaps) |
 | c_reg_with_hits | Number of regions with motif hits from rbp_id |
@@ -1376,9 +1382,9 @@ The RBP hit statistics file `rbp_hit_stats.tsv` contains the following columns:
 | wc_pval | [Wilcoxon rank-sum test p-value](#input-region-score-motif-enrichment-statistics) to test whether motif hit regions tend to feature higher scores | 
 | wc_rbc_eff_size | Rank-biserial correlation effect size for Wilcoxon rank-sum test |
 | wc_cl_eff_size | Common language effect size for Wilcoxon rank-sum test |
-| seq_motif_ids | Sequence motif IDs. Empty (`-`) if rbp_id has not sequence motifs  | 
+| seq_motif_ids | Sequence motif IDs. Empty (`-`) if rbp_id has no sequence motifs  | 
 | seq_motif_hits | Sequence motif hit counts (count for each motif ID) | 
-| str_motif_ids | Structure motif IDs. Empty (`-`) if rbp_id has not structure motifs  | 
+| str_motif_ids | Structure motif IDs. Empty (`-`) if rbp_id has no structure motifs  | 
 | str_motif_hits | Structure motif hit counts (count for each motif ID) | 
 | internal_id | Internal ID (unique for each rbp_id run), used for connecting table results  | 
 
@@ -1511,10 +1517,10 @@ Label *high* means that the k-mer has a positive value and ranks among the top k
 | high | high | low | mainly higher-order/motif-like enrichment |
 | very high | high | high | both compositional and higher-order preference |
 | high | very high | negative | strong higher-order enrichment despite unfavorable low-order composition |
+| high | negative | very high | purely compositional enrichment |
 
 
-
-Full fold change statistics (k=1..6, for all non-zero k-mers) can be found in *kmer_enrichment_stats.tsv* output table (inside `rbpench search` output folder). Note that if the number of input regions (`rbpbench search --in`) is small, computed k-mer fold change values can become more inaccurate / unrealistically high due to a lack of foreground k-mer positions. In these cases a maximum set k of 5 both for the tables and plots (`--kmer-enr-k 5 --kmer-enr-plot-k 5`) could work better.
+Full fold change statistics (k=1..6, for all non-zero k-mers) can be found in *kmer_enrichment_stats.tsv* output table (inside `rbpbench search` output folder). Note that if the number of input regions (`rbpbench search --in`) is small, computed k-mer fold change values can become more inaccurate / unrealistically high due to a lack of foreground k-mer positions. In these cases a maximum set k of 5 both for the tables and plots (`--kmer-enr-k 5 --kmer-enr-plot-k 5`) could work better.
 
 
 
@@ -1568,9 +1574,9 @@ Thus, `TGCAT` is **2× more frequent than expected** from the annotation-matched
 
 In the current implementation, a variety of different annotation classes are considered for calculating expected k-mer counts / frequencies, including 
 `CDS`, `3'UTR`, `5'UTR`, numerous ncRNA classes, 
-, individual intron subclasses (`intron_5SS_100`, `intron_3SS_100`, `intron_1-200`, `intron_201-1000`, `intron_1001-5000``intron_5001-10000`, `intron_10001-plus`) 
+individual intron subclasses (`intron_5SS_100`, `intron_3SS_100`, `intron_1-200`, `intron_201-1000`, `intron_1001-5000`, `intron_5001-10000`, `intron_10001-plus`) 
 to separate 5'/3' splice sites and various intron length groups,
-, as well as different border classes (transitions between annotations, like transcript to gene region, UTR to CDS etc.).
+, as well as different border classes (transitions between annotations, like intron to exon, UTR to CDS, transcript to gene region etc.).
 
 
 #### Modeling low-order sequence composition
@@ -1689,7 +1695,7 @@ in `rbpbench batch` best to use input table via `--bed`, see example [above](#mo
 There are two types of possible comparisons:
 
 1. compare search results based on common data ID and RBP ID (thus comparing different methods IDs)
-2. compare search results based on common data ID and RBP ID (thus comparing different data IDs)
+2. compare search results based on common method ID and RBP ID (thus comparing different data IDs)
 
 So whenever there are search results encountered in the provided search output folders, 
 `rbpbench compare` looks for cases where the RBP ID is the same, plus either the 
@@ -1706,7 +1712,7 @@ RBFOX2	clipper_idr	k562_eclip	batch_compare_test/RBFOX2.k562_eclip.clipper_idr.b
 Column 1 is the RBP ID, column 2 the method ID, column 3 the data ID, and column 4 the path 
 to the BED file containing the genomic regions (typically binding regions of the RBP determined through CLIP-seq).
 In this example, method ID describes the peak calling methods, while data ID describes the CLIP-seq protocol + cell type 
-combination. From these, we ge the following to comparisons:
+combination. From these, we get the following to comparisons:
 
 1. compare the peak calling methods (i.e., their results) `clipper_idr`, `dewseq_w100_s5` with 
 common data ID `k562_eclip` and RBP ID `PUM1`
@@ -1771,16 +1777,16 @@ or `--goa-pval` (set GOA p-value threshold).
 #### Most prominent transcript selection
 
 In order to obtain genomic region annotations on the transcript level, 
-by default one representative transript (i.e., the most prominent transcript (MPT))
+by default one representative transcript (i.e., the most prominent transcript (MPT))
 is chosen for each gene in the GTF file. MPT selection aims to select the transcript 
 with the strongest experimental support. Currently, for a pair of transcripts from 
 the same gene, to decide which one is "more prominent":
 
 1. Choose transcript with "MANE_select" ([details](http://www.ensembl.org/info/genome/genebuild/mane.html)) tag if present
-1. If "MANE_select" tag not present, choose transcript with "basic" tag
-2. If both have "basic" tag, chose transcript with higher transcript support level (TSL)
-3. If same TSL, chose transcript with "Ensembl_canonical" tag
-4. If both have "Ensembl_canonical" tag, chose the longer transcript as current MPT
+2. If "MANE_select" tag not present, choose transcript with "basic" tag
+3. If both have "basic" tag, choose transcript with higher transcript support level (TSL)
+4. If same TSL, choose transcript with "Ensembl_canonical" tag
+5. If both have "Ensembl_canonical" tag, choose the longer transcript as current MPT
 
 This is done for all possible pairs, which leaves one transcript as MPT in the end for each gene.
 Regions that do not overlap with the selected transcript regions are assigned to "unassigned genic" if they 
@@ -1793,17 +1799,15 @@ minimum region annotation overlap can be set via `--gtf-feat-min-overlap`.
 
 #### Comparing top scoring and bottom scoring sites via k-mer distribution
 
-In `rbpbench search`, we can further analyze the input regions by looking at their k-mer contents (see **Fig. 5a** example).
+In `rbpbench search`, we can further analyze the input regions by looking at their k-mer contents (see **Fig. 6a** example).
 Specifically, we can split the input sequences based on their site scores, and see if the k-mer 
 distributions differ between the top scoring and bottom scoring sites. This usually works well 
 if the BED region scores (default in column 5, change via `--bed-score-col`) are somehow indicative 
 of the binding site quality, and thus also the presence of known binding motifs. This presence 
 (or change in k-mer contents) can then be observed in the k-mer distribution plot. Further options 
-include setting k (`--kmer-plot-k`), or change the splitting behavior via setting `--kmer-plot-top-n`
-and/or `--kmer-plot-bottom-n`. This way, we can e.g. compare the top 1000 scoring (`--kmer-plot-top-n 1000`) 
-with the bottom 1000 scoring (`--kmer-plot-bottom-n 1000`) sites.
-
-
+include setting k (`--kmer-plot-k`), or change the splitting behavior via setting `--kmer-tb-plot-top-n`
+and/or `--kmer-tb-plot-bottom-n`. This way, we can e.g. compare the top 1000 scoring (`--kmer-tb-plot-top-n 1000`) 
+with the bottom 1000 scoring (`--kmer-tb-plot-bottom-n 1000`) sites.
 
 
 #### Helper scripts
