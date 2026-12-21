@@ -190,6 +190,20 @@ rbpbench searchregex --in "${RBFOX2_K562_BED}" --genome "${GENOME}" \
 check_file searchregex_out/motif_hits.rbpbench_searchregex.bed
 
 
+run_step "rbpbench sponge (GTF + genome, global + shuffled background)"
+rbpbench sponge --regex 'TGTA[ACGT]ATA' --genome "${GENOME}" --gtf "${GTF}" \
+    --out sponge_out
+check_file sponge_out/sponge_transcripts_ranked.tsv
+check_file sponge_out/motif_hits.rbpbench_sponge.bed
+check_file sponge_out/hit_count_vs_length.png
+check_file sponge_out/top_transcripts_hit_positions.png
+check_file sponge_out/top_transcripts_mrna_region_hits.png
+rbpbench sponge --regex 'TGTA[ACGT]ATA' --fasta sponge_out/transcript_seqs.fa \
+    --bg-mode 2 --random-seed 1 --min-hit-count 1 --out sponge_fasta_out
+check_file sponge_fasta_out/sponge_transcripts_ranked.tsv
+check_file sponge_fasta_out/top_transcripts_hit_positions.png
+
+
 run_step "rbpbench tomtom"
 rbpbench tomtom --in TGTAAATA --out tomtom_out
 check_file tomtom_out/tomtom.tsv

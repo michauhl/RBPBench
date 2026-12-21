@@ -11,7 +11,7 @@ import numpy as np
 import sys
 from itertools import combinations
 
-from pandas import DataFrame, read_csv
+from pandas import DataFrame, read_csv, option_context
 from rbpbench import benchlib
 from scipy.stats import fisher_exact
 from scipy.stats import false_discovery_control  # Benjamini-Hochberg correction.
@@ -4046,7 +4046,7 @@ def setup_argument_parser():
                    type=int,
                    metavar='int',
                    default=0,
-                   help="Minimum regex hit count for a transcript to be included in percentile calculation and output table (default: 0)")
+                   help="Minimum regex hit count for a transcript to be included in output table. Note that statistics (p-values, percentile ranks) are calculated on all searched transcripts before filtering (default: 0)")
     p_spn.add_argument("--regex-min-gc",
                     dest="regex_min_gc",
                     type=float,
@@ -4081,6 +4081,77 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help="Set to not filter out genes read in from --gtf GTF file based on their gene biotype. Currently, genes with following biotypes are filtered out: artifact (default: False)")
+    p_spn.add_argument("--bg-mode",
+                   dest="bg_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Define how to calculate expected regex hit counts for each transcript. 1: global hit rate (total hits / total length of searched transcripts) times transcript length. 2: hit counts in k-nt shuffled copies of each transcript (see --bg-shuff-k, --bg-shuff-n), controlling for transcript sequence composition (e.g. GC content). In both modes, expected counts are scaled so that total expected == total observed hits (default: 1)")
+    p_spn.add_argument("--bg-shuff-k",
+                   dest="bg_shuff_k",
+                   type=int,
+                   metavar='int',
+                   default=2,
+                   help="Define k for k-nt shuffling of transcript sequences (--bg-mode 2) (default: 2)")
+    p_spn.add_argument("--bg-shuff-n",
+                   dest="bg_shuff_n",
+                   type=int,
+                   metavar='int',
+                   default=5,
+                   help="Number of shuffled copies per transcript sequence (--bg-mode 2). Note that for structure pattern --regex, searching shuffled sequences can take considerable time (default: 5)")
+    p_spn.add_argument("--random-seed",
+                   dest="random_seed",
+                   type=int,
+                   metavar='int',
+                   default=None,
+                   help="Set a fixed random seed number (e.g. --random-seed 1) to obtain reproducible shuffling results (--bg-mode 2) (default: None)")
+    p_spn.add_argument("--count-model",
+                   dest="count_model",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Define count model to calculate one-sided p-values for observed regex hit counts given expected counts. 1: negative binomial with dispersion estimated from the data (method of moments, excluding transcripts with the top 1%% Pearson residuals), accounting for larger variation of hit counts between transcripts than expected by chance (recommended). 2: Poisson (assumes no overdispersion, more liberal) (default: 1)")
+    p_spn.add_argument("--cluster-window",
+                   dest="cluster_window",
+                   type=int,
+                   metavar='int',
+                   default=200,
+                   help="Window size (nt) for hit cluster statistics, i.e., maximum number of non-overlapping regex hits completely inside a window of --cluster-window nt (max_window_hits), plus scan statistic p-value testing whether hits on a transcript are more clustered than expected for uniformly distributed hits (default: 200)")
+    p_spn.add_argument("--cluster-min-hits",
+                   dest="cluster_min_hits",
+                   type=int,
+                   metavar='int',
+                   default=3,
+                   help="Minimum number of (non-overlapping) regex hits on a transcript to calculate hit cluster p-value (else set to 1.0) (default: 3)")
+    p_spn.add_argument("--exclude-rep-hits",
+                   dest="exclude_rep_hits",
+                   default = False,
+                   action = "store_true",
+                   help = "Exclude regex hits in repeat regions (>= --rep-min-frac of hit nucleotides soft-masked, i.e. lowercase, in --genome or --fasta) from hit counts and statistics. They are still reported in hits BED file (last column: 1 = repeat hit). Requires soft-masked --genome FASTA (e.g. UCSC hg38.fa) or --fasta sequences (default: False)")
+    p_spn.add_argument("--rep-min-frac",
+                   dest="rep_min_frac",
+                   type=float,
+                   metavar='float',
+                   default=0.5,
+                   help="Minimum fraction of regex hit nucleotides in soft-masked (lowercase) regions for a hit to be counted as repeat hit (default: 0.5)")
+    p_spn.add_argument("--rank-by",
+                   dest="rank_by",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Define how to rank transcripts in output table and plots. 1: by hit count p-value (ties: by fold enrichment and hits per kb). 2: by hits per kb (biased towards short transcripts, e.g. use with --min-seq-len) (default: 1)")
+    p_spn.add_argument("--qval-thr",
+                   dest="qval_thr",
+                   type=float,
+                   metavar='float',
+                   default=0.05,
+                   help="Benjamini-Hochberg corrected p-value (q-value) threshold for reporting significant transcripts (summary + plots) (default: 0.05)")
+    p_spn.add_argument("--plot-top-n",
+                   dest="plot_top_n",
+                   type=int,
+                   metavar='int',
+                   default=20,
+                   help="Number of top ranked transcripts (with >= 1 hit) to plot regex hit positions for (default: 20)")
     # p_spn.add_argument("--chr-id-style",
     #                dest="chr_id_style",
     #                type=int,
@@ -24860,12 +24931,21 @@ def main_sponge(args):
     if args.in_fasta:
         assert os.path.exists(args.in_fasta), "--fasta file \"%s\" not found" % (args.in_fasta)
         assert not args.in_gtf and not args.in_genome, "set --fasta collides with set --gtf / --genome, since transcript sequences are extracted from --fasta and not from --gtf / --genome. Please provide either --fasta or --gtf + --genome to define transcript sequences for sponge testing"
+    assert args.bg_shuff_k >= 1, "--bg-shuff-k needs to be >= 1"
+    assert args.bg_shuff_n >= 1, "--bg-shuff-n needs to be >= 1"
+    assert args.cluster_window >= 1, "--cluster-window needs to be >= 1"
+    assert args.cluster_min_hits >= 2, "--cluster-min-hits needs to be >= 2"
+    assert 0 < args.rep_min_frac <= 1, "--rep-min-frac needs to be > 0 and <= 1"
+    assert 0 < args.qval_thr <= 1, "--qval-thr needs to be > 0 and <= 1"
+    assert args.plot_top_n >= 1, "--plot-top-n needs to be >= 1"
 
     # Output files.
     if not os.path.exists(args.out_folder):
         os.makedirs(args.out_folder)
     percentile_ranks_out = os.path.join(args.out_folder, "sponge_transcripts_ranked.tsv")
-    hit_dist_plot_out = os.path.join(args.out_folder, "hit_distribution.png")
+    hits_vs_len_plot_out = os.path.join(args.out_folder, "hit_count_vs_length.png")
+    top_hit_pos_plot_out = os.path.join(args.out_folder, "top_transcripts_hit_positions.png")
+    top_reg_hits_plot_out = os.path.join(args.out_folder, "top_transcripts_mrna_region_hits.png")
     tr_seqs_fa = os.path.join(args.out_folder, "transcript_seqs.fa")  # Transcript sequences (spliced) in FASTA format.
     settings_file = os.path.join(args.out_folder, "settings.rbpbench_sponge.out")
     hits_bed_out = os.path.join(args.out_folder, "motif_hits.rbpbench_sponge.bed")  # Sponge hits in BED format.
@@ -24877,8 +24957,10 @@ def main_sponge(args):
     Get chromosome IDs from --genome.
 
         """
-    print("Get --genome FASTA headers ... ")
-    chr_ids_dic = benchlib.get_fasta_headers(args.in_genome)
+    chr_ids_dic = {}
+    if args.in_genome:
+        print("Get --genome FASTA headers ... ")
+        chr_ids_dic = benchlib.get_fasta_headers(args.in_genome)
 
 
     """
@@ -24891,8 +24973,10 @@ def main_sponge(args):
     Based on detected chr_style, convert GTF chromosome IDs.
 
     """
-    print("Guess chromosome ID style (based on --genome FASTA headers) ... ")
-    chr_style = benchlib.guess_chr_id_style(chr_ids_dic)
+    chr_style = None
+    if args.in_genome:
+        print("Guess chromosome ID style (based on --genome FASTA headers) ... ")
+        chr_style = benchlib.guess_chr_id_style(chr_ids_dic)
 
 
     tr2gid_dic = {}
@@ -24904,6 +24988,8 @@ def main_sponge(args):
     tr2reg_dic = {}
     # mRNA transcript region lengths (CDS + UTRs).
     tid2regl_dic = {}
+    # Transcript ID -> soft-masked (repeat) regions on transcript sequence.
+    tr_rep_regions_dic = {}
 
     if args.in_gtf and args.in_genome:
 
@@ -25022,6 +25108,7 @@ def main_sponge(args):
         print("Extract transcript sequences ... ")
         tr_seqs_dic = benchlib.get_transcript_sequences_from_gtf(tid2tio_dic, args.in_genome,
                                                                  tr_ids_dic=tr_ids_dic,
+                                                                 tr_rep_regions_dic=tr_rep_regions_dic,
                                                                  tmp_out_folder=args.out_folder)
 
         # Output sequences to FASTA.
@@ -25040,6 +25127,11 @@ def main_sponge(args):
             # Add region annotations.
             for tid in tr_seqs_dic:
                 tr2reg_dic[tid] = "3'UTR"
+            # Repeat regions in 3'UTR coordinates.
+            for tid in tr_seqs_dic:
+                utr3_s = tid2regl_dic[tid][0] + tid2regl_dic[tid][1]
+                utr3_e = utr3_s + tid2regl_dic[tid][2]
+                tr_rep_regions_dic[tid] = benchlib.get_sub_rep_regions(tr_rep_regions_dic.get(tid, []), utr3_s, utr3_e)
 
         # Output sequences to FASTA.
         benchlib.fasta_output_dic(tr_seqs_dic, tr_seqs_fa,
@@ -25067,6 +25159,7 @@ def main_sponge(args):
 
         tr_seqs_dic = benchlib.read_fasta_into_dic_fast(args.in_fasta,
                                         convert_seq_mode=2,  # convert to DNA.
+                                        rep_regions_dic=tr_rep_regions_dic,
                                         id_check=True)
 
 
@@ -25080,7 +25173,13 @@ def main_sponge(args):
         if args.min_spacer_len > 0:
             args.allow_overlaps = True
 
-        result_df = benchlib.sponge_search_regex_hits(tr_seqs_dic, regex,
+        c_rep_nt = sum(rep_e - rep_s for rep_list in tr_rep_regions_dic.values() for rep_s, rep_e in rep_list)
+        if c_rep_nt == 0:
+            print("No soft-masked (lowercase) nucleotides found in transcript sequences (repeat hits cannot be flagged) ... ")
+            if args.exclude_rep_hits:
+                print("WARNING: --exclude-rep-hits set, but no soft-masked regions available (requires soft-masked --genome or --fasta)")
+
+        result_df, stats_hit_dic, stats_info_dic = benchlib.sponge_search_regex_hits(tr_seqs_dic, regex,
                                                       min_seq_len=args.min_seq_len,
                                                       min_spacing=args.min_spacer_len,
                                                       min_hit_count=args.min_hit_count,
@@ -25097,36 +25196,78 @@ def main_sponge(args):
                                                       regex_spacer_max=args.regex_spacer_max,
                                                       regex_min_gc=args.regex_min_gc,
                                                       regex_max_gu=args.regex_max_gu,
-                                                      regex_maximal_stems=args.regex_maximal_stems)
+                                                      regex_maximal_stems=args.regex_maximal_stems,
+                                                      rep_regions_dic=tr_rep_regions_dic,
+                                                      rep_min_frac=args.rep_min_frac,
+                                                      exclude_rep_hits=args.exclude_rep_hits,
+                                                      bg_mode=args.bg_mode,
+                                                      bg_shuff_k=args.bg_shuff_k,
+                                                      bg_shuff_n=args.bg_shuff_n,
+                                                      random_seed=args.random_seed,
+                                                      tmp_out_folder=args.out_folder,
+                                                      count_model=args.count_model,
+                                                      cluster_window=args.cluster_window,
+                                                      cluster_min_hits=args.cluster_min_hits,
+                                                      rank_by=args.rank_by)
 
-        total_entries = len(result_df)
+        rank_label = "hit count p-value" if args.rank_by == 1 else "hits per kb"
 
         # Print top hits.
-        if total_entries > 0:
+        if len(result_df) > 0:
             print("")
-            print("Top 20 sequences with highest # motif hits per kb:")
-            print(result_df[["transcript_id", "gene_name", "transcript_length", "hit_count", "hits_per_kb", "percentile_rank"]].head(20))
+            print("Top 20 sequences (ranked by %s):" %(rank_label))
+            with option_context("display.width", 200, "display.max_columns", 20):
+                print(result_df[["transcript_id", "gene_name", "transcript_length", "hit_count", "hits_per_kb",
+                                 "expected_hits", "fold_enrichment", "qval", "perc_rep_hits", "max_window_hits", "cluster_qval"]].head(20))
             print("")
 
-        zero_hits = (result_df["hits_per_kb"] == 0).sum()
-        hit_entries = total_entries - zero_hits
-        perc_hits = (hit_entries / total_entries) * 100.0 if total_entries > 0 else 0.0
-        perc_zero_hits = (zero_hits / total_entries) * 100.0 if total_entries > 0 else 0.0
-        print("# sequences for regex search: %i" % (total_entries))
-        print("# sequences with hits:        %i (%.2f%%)" % (hit_entries, perc_hits))
-        print("# sequences with zero hits:   %i (%.2f%%)" % (zero_hits, perc_zero_hits))
+        c_tested = stats_info_dic["c_tested"]
+        hit_entries = int((result_df["hit_count"] > 0).sum())
+        if args.min_hit_count:
+            print("# sequences for regex search:           %i" % (c_tested))
+            print("# sequences in output (>= %i hits):      %i" % (args.min_hit_count, len(result_df)))
+        else:
+            zero_hits = c_tested - hit_entries
+            print("# sequences for regex search:           %i" % (c_tested))
+            print("# sequences with hits:                  %i (%.2f%%)" % (hit_entries, hit_entries / c_tested * 100))
+            print("# sequences with zero hits:             %i (%.2f%%)" % (zero_hits, zero_hits / c_tested * 100))
+        c_all_hits = stats_info_dic["c_all_hits"]
+        c_rep_hits = stats_info_dic["c_total_rep_hits"]
+        perc_rep_hits = c_rep_hits / c_all_hits * 100 if c_all_hits > 0 else 0.0
+        print("# regex hits:                           %i" % (c_all_hits))
+        print("# regex hits in repeat regions:         %i (%.2f%%)" % (c_rep_hits, perc_rep_hits))
+        if args.exclude_rep_hits:
+            print("# regex hits used for statistics:       %i" % (stats_info_dic["c_total_hits"]))
+        print("Average hits per kb:                    %.4f" % (stats_info_dic["global_rate_kb"]))
+        if args.count_model == 1:
+            print("Negative binomial dispersion (alpha):   %.4f" % (stats_info_dic["alpha"]))
+        c_sig = int((result_df["qval"] < args.qval_thr).sum())
+        c_sig_clust = int((result_df["cluster_qval"] < args.qval_thr).sum())
+        print("# sequences with enriched hit count (q < %s): %i" % (str(args.qval_thr), c_sig))
+        print("# sequences tested for hit clusters (>= %i hits): %i" % (args.cluster_min_hits, stats_info_dic["c_clust_tested"]))
+        print("# sequences with hit cluster (q < %s):        %i" % (str(args.qval_thr), c_sig_clust))
 
         result_df.to_csv(percentile_ranks_out, sep='\t', index=False)
-        # result_df.sort_values(
-        #     by="hits_per_kb",
-        #     ascending=False  # from high to low.
-        # ).to_csv(
-        #     percentile_ranks_out,
-        #     sep='\t',
-        #     index=False
-        # )
 
-        benchlib.plot_hit_distribution(result_df, save_path=hit_dist_plot_out)
+        print("Plot hit count vs. sequence length ... ")
+        benchlib.plot_sponge_hits_vs_length(result_df, hits_vs_len_plot_out,
+                                            global_rate_kb=stats_info_dic["global_rate_kb"],
+                                            qval_thr=args.qval_thr,
+                                            rank_label=rank_label)
+        print("Plot hit positions on top ranked sequences ... ")
+        benchlib.plot_sponge_top_hit_positions(result_df, stats_hit_dic, top_hit_pos_plot_out,
+                                               rep_flags_dic=stats_info_dic["rep_flags_dic"] if c_rep_nt > 0 else None,
+                                               all_hit_dic=stats_info_dic["all_hit_dic"] if c_rep_nt > 0 else None,
+                                               tid2regl_dic=tid2regl_dic if tid2regl_dic else None,
+                                               top_n=args.plot_top_n)
+        if tid2regl_dic and not tr2reg_dic:
+            print("Plot mRNA region hits on top ranked mRNAs ... ")
+            plotted = benchlib.plot_sponge_top_region_hits(result_df, stats_hit_dic, tid2regl_dic, top_reg_hits_plot_out,
+                                                           top_n=args.plot_top_n)
+            if not plotted:
+                top_reg_hits_plot_out = False
+        else:
+            top_reg_hits_plot_out = False
 
     else:
         print("WARNING: No transcript sequences available for regex search! Please provide valid --fasta or --gtf + --genome files")
@@ -25147,9 +25288,13 @@ def main_sponge(args):
     print("OUTPUT FILES")
     print("============")
     print("")
-    print("Hit distribution .png:\n%s" %(hit_dist_plot_out))
+    if tr_seqs_dic:
+        print("Hit count vs. sequence length plot .png:\n%s" %(hits_vs_len_plot_out))
+        print("Hit positions on top ranked sequences plot .png:\n%s" %(top_hit_pos_plot_out))
+        if top_reg_hits_plot_out:
+            print("mRNA region hits on top ranked mRNAs plot .png:\n%s" %(top_reg_hits_plot_out))
     print("Regex hits in transcript sequences .bed:\n%s" %(hits_bed_out))
-    print("Transcript sequences ranked by hits per kb .tsv:\n%s" %(percentile_ranks_out))
+    print("Transcript sequences ranked (with hit statistics) .tsv:\n%s" %(percentile_ranks_out))
     print("")
 
 

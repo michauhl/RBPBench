@@ -39,6 +39,7 @@ from scipy.stats import false_discovery_control  # Benjamini-Hochberg correction
 from scipy.stats import mannwhitneyu
 from scipy.stats import norm
 from scipy.stats import hypergeom
+from scipy.stats import binom, nbinom, poisson
 from goatools.obo_parser import GODag
 from goatools.goea.go_enrichment_ns import GOEnrichmentStudy
 from decimal import Decimal, getcontext
@@ -2666,6 +2667,7 @@ def search_str_pat_in_seqs_dic(regex, seqs_dic,
                                regex_min_gc=0.0,
                                allow_overlaps=False,
                                maximal_stems=False,
+                               report_progress=True,
                                digits_round=4):
     """
     Run structure pattern (== regex) search on all sequences in seqs_dic.
@@ -2782,7 +2784,7 @@ def search_str_pat_in_seqs_dic(regex, seqs_dic,
         for seq_name, seq in seqs_dic.items():
 
             seq_c += 1
-            if seq_c % 1000 == 0:
+            if report_progress and seq_c % 1000 == 0:
                 print(f"{seq_c} sequences scanned ... ")
 
             scan_one_spacer(
@@ -2807,7 +2809,7 @@ def search_str_pat_in_seqs_dic(regex, seqs_dic,
         for seq_name, seq in seqs_dic.items():
 
             seq_c += 1
-            if seq_c % 1000 == 0:
+            if report_progress and seq_c % 1000 == 0:
                 print(f"{seq_c} sequences scanned ... ")
 
             scan_no_spacer(
@@ -5867,6 +5869,7 @@ def search_regex_in_seqs_dic_old(regex, seqs_dic,
 def search_regex_in_seqs_dic(regex, seqs_dic,
                              step_size_one=False,
                              case_sensitive=True,
+                             report_progress=True,
                              min_spacing=0):
     """
     Get regex matches in sequences stored in seqs_dic, using lookahead 
@@ -5934,7 +5937,7 @@ def search_regex_in_seqs_dic(regex, seqs_dic,
 
     for seq_name, seq in seqs_dic.items():
         seq_c += 1
-        if seq_c % 1000 == 0:
+        if report_progress and seq_c % 1000 == 0:
             print(f"{seq_c} sequences scanned ... ")
 
         last_hit_end = -np.inf
@@ -8842,6 +8845,291 @@ def isocomp_search_regex_hits(seqs_dic, regex, gid2iso_dic,
 
 ################################################################################
 
+def get_hit_rep_frac(hit_s, hit_e, rep_regions):
+    """
+    Get fraction of hit nucleotides overlapping with soft-masked (repeat)
+    regions.
+
+    hit_s:
+        0-based hit start.
+    hit_e:
+        1-based hit end.
+    rep_regions:
+        Sorted, non-overlapping list of (start_0, end_0) repeat regions
+        (0-based, end exclusive), as stored by read_fasta_into_dic_fast()
+        rep_regions_dic.
+
+    >>> get_hit_rep_frac(2, 6, [(0, 3), (5, 10)])
+    0.5
+    >>> get_hit_rep_frac(10, 14, [(0, 3), (5, 10)])
+    0.0
+    >>> get_hit_rep_frac(0, 4, [(0, 10)])
+    1.0
+    >>> get_hit_rep_frac(0, 4, [])
+    0.0
+
+    """
+    hit_len = hit_e - hit_s
+    if not rep_regions or hit_len <= 0:
+        return 0.0
+    # First repeat region that could overlap (region end > hit start).
+    idx = bisect_right([rep[1] for rep in rep_regions], hit_s)
+    ol_nt = 0
+    while idx < len(rep_regions) and rep_regions[idx][0] < hit_e:
+        ol_nt += min(hit_e, rep_regions[idx][1]) - max(hit_s, rep_regions[idx][0])
+        idx += 1
+    return ol_nt / hit_len
+
+
+################################################################################
+
+def get_sub_rep_regions(rep_regions, sub_s, sub_e):
+    """
+    Get repeat regions inside subsequence sub_s (0-based) to sub_e (1-based),
+    in subsequence coordinates (e.g. to get 3'UTR repeat regions from
+    transcript repeat regions).
+
+    >>> get_sub_rep_regions([(0, 4), (6, 12), (15, 20)], 5, 16)
+    [(1, 7), (10, 11)]
+    >>> get_sub_rep_regions([(0, 4)], 5, 16)
+    []
+
+    """
+    sub_regions = []
+    for rep_s, rep_e in rep_regions:
+        new_s = max(rep_s, sub_s)
+        new_e = min(rep_e, sub_e)
+        if new_s < new_e:
+            sub_regions.append((new_s - sub_s, new_e - sub_s))
+    return sub_regions
+
+
+################################################################################
+
+def get_max_window_hits(hit_ivs, window=200):
+    """
+    Get maximum number of hits located completely inside a window of
+    window nt. hit_ivs: (start, end) tuples (1-based closed or 0-based
+    half-open, as long as consistent). Use non-overlapping hits (see
+    get_non_overlapping_hits()) to avoid counting nested / shifted hits.
+
+    >>> get_max_window_hits([(1, 8), (20, 27), (40, 47), (300, 307)], window=50)
+    3
+    >>> get_max_window_hits([(1, 8), (20, 27), (40, 47), (300, 307)], window=46)
+    2
+    >>> get_max_window_hits([(1, 8)], window=5)
+    0
+    >>> get_max_window_hits([], window=50)
+    0
+
+    """
+    if not hit_ivs:
+        return 0
+    hit_ivs = sorted(hit_ivs)
+    # Non-overlapping hits sorted by start are also sorted by end.
+    ends = [iv[1] for iv in hit_ivs]
+    max_c = 0
+    for i, (start, _) in enumerate(hit_ivs):
+        # Count hits starting at / after window start, ending before window end.
+        c = bisect_right(ends, start + window - 1) - i
+        if c > max_c:
+            max_c = c
+    return max_c
+
+
+################################################################################
+
+def get_scan_stat_pval(c_obs, n_hits, window_frac):
+    """
+    Get p-value for observing >= c_obs out of n_hits uniformly distributed
+    points inside any window of relative size window_frac (window length /
+    sequence length), i.e. the scan statistic p-value. Uses the approximation
+    of Wallenstein & Neff (1987):
+
+    P(S_w >= c) ~ (c/w - n - 1) * b(c; n, w) + 2 * G(c; n, w)
+
+    with b binomial pmf and G binomial upper tail probability. Accurate for
+    small p-values (the ones that matter), slightly conservative otherwise.
+    Returns 1.0 for c_obs <= 1, or if window_frac >= 1.
+
+    >>> round(get_scan_stat_pval(4, 10, 0.04), 4)
+    0.0383
+    >>> round(get_scan_stat_pval(8, 100, 0.01), 4)
+    0.0052
+    >>> get_scan_stat_pval(1, 10, 0.04)
+    1.0
+    >>> get_scan_stat_pval(5, 10, 1.0)
+    1.0
+
+    """
+    if c_obs <= 1 or n_hits < c_obs or window_frac >= 1:
+        return 1.0
+    pval = (c_obs / window_frac - n_hits - 1) * binom.pmf(c_obs, n_hits, window_frac) + 2 * binom.sf(c_obs - 1, n_hits, window_frac)
+    return float(min(1.0, max(0.0, pval)))
+
+
+################################################################################
+
+def get_nb_dispersion(counts, expected, trim_quantile=0.99):
+    """
+    Get negative binomial dispersion alpha (Var = mu + alpha * mu^2) of
+    observed counts given expected counts, using the method of moments
+    estimator. To limit the influence of the outliers we are looking for
+    (i.e., sponges), sequences with the top (1 - trim_quantile) Pearson
+    residuals are excluded from estimation. Returns 0.0 (== Poisson) if
+    no overdispersion is observed.
+
+    >>> get_nb_dispersion([1, 1, 1, 1], [1, 1, 1, 1])
+    0.0
+    >>> get_nb_dispersion([0, 2, 0, 2, 0, 2], [1, 1, 1, 1, 1, 1], trim_quantile=1.0)
+    0.0
+    >>> get_nb_dispersion([0, 4, 0, 4, 0, 4], [2, 2, 2, 2, 2, 2], trim_quantile=1.0)
+    0.5
+
+    """
+    counts = np.array(counts, dtype=float)
+    expected = np.array(expected, dtype=float)
+    mask = expected > 0
+    counts = counts[mask]
+    expected = expected[mask]
+    if len(counts) == 0:
+        return 0.0
+    if trim_quantile < 1.0:
+        resid = (counts - expected) / np.sqrt(expected)
+        keep = resid <= np.quantile(resid, trim_quantile)
+        counts = counts[keep]
+        expected = expected[keep]
+    denom = (expected ** 2).sum()
+    if denom == 0:
+        return 0.0
+    alpha = (((counts - expected) ** 2) - counts).sum() / denom
+    return float(max(0.0, alpha))
+
+
+################################################################################
+
+def get_count_enrichment_pvals(counts, expected, alpha=0.0):
+    """
+    Get one-sided p-values P(X >= observed count) for each sequence, given
+    expected counts and negative binomial dispersion alpha (alpha = 0:
+    Poisson). Sequences with expected count 0 get p-value 1.0 (no
+    information).
+
+    >>> [round(p, 4) for p in get_count_enrichment_pvals([0, 3, 10], [1, 1, 1])]
+    [1.0, 0.0803, 0.0]
+    >>> [round(p, 4) for p in get_count_enrichment_pvals([0, 3, 10], [1, 1, 1], alpha=0.5)]
+    [1.0, 0.1111, 0.0001]
+    >>> get_count_enrichment_pvals([2], [0])
+    [1.0]
+
+    """
+    pvals = []
+    for count, exp in zip(counts, expected):
+        if count <= 0 or exp <= 0:
+            pvals.append(1.0)
+            continue
+        if alpha > 0:
+            nb_n = 1.0 / alpha
+            nb_p = nb_n / (nb_n + exp)
+            pval = nbinom.sf(count - 1, nb_n, nb_p)
+        else:
+            pval = poisson.sf(count - 1, exp)
+        pvals.append(float(pval))
+    return pvals
+
+
+################################################################################
+
+def sponge_get_hits(seqs_dic, regex,
+                    regex_type="sequence",
+                    min_spacing=0,
+                    step_size_one=False,
+                    regex_spacer_min=5,
+                    regex_spacer_max=200,
+                    regex_max_gu=1.0,
+                    regex_min_gc=0.0,
+                    regex_maximal_stems=False,
+                    report_progress=True,
+                    digits_round=4):
+    """
+    Get regex / structure pattern hits for sequences in seqs_dic.
+    Return hits dictionary: seq_id -> [[start_0, end_1, match, ...], ...].
+
+    >>> sponge_get_hits({"s1": "ACGTTACGTT", "s2": "AAAA"}, "ACG")
+    {'s1': [[0, 3, 'ACG'], [5, 8, 'ACG']]}
+
+    """
+    assert regex_type in ["sequence", "structure"], "regex_type %s not in valid types" %(regex_type)
+    if regex_type == "sequence":
+        hit_dic = search_regex_in_seqs_dic(regex, seqs_dic,
+                                           step_size_one=step_size_one,
+                                           min_spacing=min_spacing,
+                                           report_progress=report_progress,
+                                           case_sensitive=True)
+    else:
+        hit_dic = search_str_pat_in_seqs_dic(regex, seqs_dic,
+                                    step_size_one=step_size_one,
+                                    regex_spacer_min=regex_spacer_min,
+                                    regex_spacer_max=regex_spacer_max,
+                                    regex_max_gu=regex_max_gu,
+                                    regex_min_gc=regex_min_gc,
+                                    allow_overlaps=step_size_one,
+                                    maximal_stems=regex_maximal_stems,
+                                    report_progress=report_progress,
+                                    digits_round=digits_round)
+    return hit_dic
+
+
+################################################################################
+
+def sponge_get_shuffled_hit_counts(seqs_dic, regex, out_folder,
+                                   shuff_k=2,
+                                   shuff_n=5,
+                                   random_seed=None,
+                                   search_params=None):
+    """
+    Get regex hit counts in k-nt shuffled sequences (shuff_n shuffled copies
+    per sequence, using fasta-shuffle-letters from MEME suite). Return
+    dictionary with seq_id -> summed hit count over the shuff_n copies.
+
+    search_params:
+        Dictionary with keyword arguments for sponge_get_hits().
+
+    """
+    assert seqs_dic, "given seqs_dic empty"
+    if search_params is None:
+        search_params = {}
+    tmp_in_fa = os.path.join(out_folder, "sponge_seqs_to_shuffle.tmp.fa")
+    tmp_out_fa = os.path.join(out_folder, "sponge_seqs_shuffled.tmp.fa")
+    idx2id_dic = {}
+    with open(tmp_in_fa, "w") as OUTFA:
+        for idx, seq_id in enumerate(seqs_dic):
+            idx2id_dic["s%i" %(idx)] = seq_id
+            OUTFA.write(">s%i\n%s\n" %(idx, seqs_dic[seq_id]))
+    run_k_nt_shuffling(tmp_in_fa, tmp_out_fa,
+                       kmer_size=shuff_k,
+                       params="-dna -copies %i" %(shuff_n),
+                       tag="_shuf",
+                       error_check=True,
+                       seed=random_seed)
+    shuff_seqs_dic = read_fasta_into_dic_fast(tmp_out_fa,
+                                              convert_seq_mode=2,
+                                              id_check=True)
+    shuff_hit_dic = sponge_get_hits(shuff_seqs_dic, regex,
+                                    report_progress=False,
+                                    **search_params)
+    shuff_counts_dic = {seq_id: 0 for seq_id in seqs_dic}
+    for shuff_id, hits in shuff_hit_dic.items():
+        seq_idx = shuff_id.split("_shuf")[0]
+        shuff_counts_dic[idx2id_dic[seq_idx]] += len(hits)
+    for tmp_fa in [tmp_in_fa, tmp_out_fa]:
+        if os.path.exists(tmp_fa):
+            os.remove(tmp_fa)
+    return shuff_counts_dic
+
+
+################################################################################
+
 def sponge_search_regex_hits(seqs_dic, regex,
                              min_seq_len=False,
                              min_spacing=0,
@@ -8860,57 +9148,105 @@ def sponge_search_regex_hits(seqs_dic, regex,
                              regex_max_gu=1.0,
                              regex_min_gc=0.0,
                              regex_maximal_stems=False,
+                             rep_regions_dic=None,
+                             rep_min_frac=0.5,
+                             exclude_rep_hits=False,
+                             bg_mode=1,
+                             bg_shuff_k=2,
+                             bg_shuff_n=5,
+                             random_seed=None,
+                             tmp_out_folder=".",
+                             count_model=1,
+                             cluster_window=200,
+                             cluster_min_hits=3,
+                             rank_by=1,
                              digits_round=4):
     """
-    Search for regex hits in sequences dictionary seqs_dic.
-    
-    """
+    Search for regex hits in sequences dictionary seqs_dic, and calculate
+    hit statistics for each sequence.
 
+    Hit count enrichment: expected hit count for each sequence is either
+    based on the global hit rate (bg_mode=1, expected = total hits / total
+    length * sequence length), or on the hit counts in k-nt shuffled copies
+    of each sequence (bg_mode=2, controls for sequence composition), scaled
+    so that total expected == total observed hits. One-sided p-value of
+    observed count from negative binomial (count_model=1, dispersion
+    estimated from the data, see get_nb_dispersion()) or Poisson
+    (count_model=2) distribution, Benjamini-Hochberg corrected (qval).
+
+    Hit cluster: maximum number of non-overlapping hits completely inside a
+    window of cluster_window nt (max_window_hits), and scan statistic
+    p-value (see get_scan_stat_pval()) testing whether hits are more
+    clustered than expected given the sequence's hit count (only for
+    sequences with >= cluster_min_hits hits, otherwise 1.0). Cluster
+    p-values are BH corrected over tested sequences only.
+
+    Repeat hits: if rep_regions_dic is given (seq_id -> soft-masked
+    regions), hits with >= rep_min_frac of their nucleotides inside
+    soft-masked regions are counted as repeat hits (rep_hits). If
+    exclude_rep_hits is set, these are excluded from all statistics
+    (they are still output to hits_bed_out, flagged in last column).
+
+    Return (results dataframe, hit dictionary used for statistics,
+    stats info dictionary).
+
+    >>> seqs_dic = {"t1": "TGTAAATA" * 5 + "C" * 60, "t2": "C" * 100, "t3": "TGTAAATA" + "C" * 92}
+    >>> df, hit_dic, info_dic = sponge_search_regex_hits(seqs_dic, "TGTA[ACGT]ATA")
+    >>> list(df["transcript_id"])
+    ['t1', 't3', 't2']
+    >>> list(df["hit_count"])
+    [5, 1, 0]
+    >>> list(df["expected_hits"])
+    [2.0, 2.0, 2.0]
+    >>> list(df["max_window_hits"])
+    [5, 1, 0]
+    >>> info_dic["c_tested"]
+    3
+
+    """
     assert seqs_dic, "given dictionary seqs_dic empty"
     assert regex_type in ["sequence", "structure"], "regex_type %s not in valid types" %(regex_type)
+    assert bg_mode in [1, 2], "invalid bg_mode %s" %(str(bg_mode))
+    assert count_model in [1, 2], "invalid count_model %s" %(str(count_model))
+    assert rank_by in [1, 2], "invalid rank_by %s" %(str(rank_by))
 
-    # Optionally filter sequences by minimum length.
+    # Optionally filter sequences by minimum length (always skip empty sequences).
+    seqs_dic = {seq_id: seq for seq_id, seq in seqs_dic.items() if len(seq) > 0}
     if min_seq_len:
-        # Filter sequences by minimum length.
         seqs_dic = {seq_id: seq for seq_id, seq in seqs_dic.items() if len(seq) >= min_seq_len}
-        if not seqs_dic:
-            raise ValueError(f"No sequences found with length >= {min_seq_len} in seqs_dic")
+    if not seqs_dic:
+        raise ValueError(f"No sequences found with length >= {min_seq_len} in seqs_dic")
 
+    search_params = {"regex_type": regex_type,
+                     "min_spacing": min_spacing,
+                     "step_size_one": step_size_one,
+                     "regex_spacer_min": regex_spacer_min,
+                     "regex_spacer_max": regex_spacer_max,
+                     "regex_max_gu": regex_max_gu,
+                     "regex_min_gc": regex_min_gc,
+                     "regex_maximal_stems": regex_maximal_stems,
+                     "digits_round": digits_round}
 
-    # Run regex search based on type.
-    if regex_type == "sequence":
+    # Run regex search.
+    all_hit_dic = sponge_get_hits(seqs_dic, regex, **search_params)
 
-        # hit_dic format: {seq_id: [[start, end, match], ...]}
-        hit_dic = search_regex_in_seqs_dic(regex, seqs_dic,  
-                                           step_size_one=step_size_one,
-                                           min_spacing=min_spacing,
-                                           case_sensitive=True)
-
-    else:  # structure pattern assumed.
-
-        # hit_dic format: {seq_id: [[start, end, match, ...], ...]}
-        hit_dic = search_str_pat_in_seqs_dic(regex, seqs_dic,
-                                    step_size_one=step_size_one,
-                                    regex_spacer_min=regex_spacer_min,
-                                    regex_spacer_max=regex_spacer_max,
-                                    regex_max_gu=regex_max_gu,
-                                    regex_min_gc=regex_min_gc,
-                                    allow_overlaps=step_size_one,
-                                    maximal_stems=regex_maximal_stems,
-                                    digits_round=digits_round)
+    # Repeat hit flags.
+    rep_flags_dic = {}
+    for seq_id, hits in all_hit_dic.items():
+        rep_regions = []
+        if rep_regions_dic is not None:
+            rep_regions = rep_regions_dic.get(seq_id, [])
+        rep_flags_dic[seq_id] = [get_hit_rep_frac(hit[0], hit[1], rep_regions) >= rep_min_frac for hit in hits]
 
     # Output regex hits to BED file if specified.
     if hits_bed_out:
-
         print("Output regex hits to BED ... ")
-
         HITOUT = open(hits_bed_out, "w")
-        for seq_id in hit_dic:
-            for hit in hit_dic[seq_id]:
+        for seq_id in all_hit_dic:
+            for hit_idx, hit in enumerate(all_hit_dic[seq_id]):
                 start = hit[0]
                 end = hit[1]
                 match = hit[2]
-                # start, end, match = hit  # 0-based start, 1-based end, match string.
                 hit_id = "%s:%i-%i(+)" % (seq_id, start, end)
                 mrna_region = "-"
                 tr_id = seq_id
@@ -8925,39 +9261,100 @@ def sponge_search_regex_hits(seqs_dic, regex,
                             cds_len = tid2regl_dic[seq_id][1]
                             utr3_len = tid2regl_dic[seq_id][2]
                             mrna_region = classify_mrna_site_region(start, end, utr5_len, cds_len, utr3_len)
-
-                HITOUT.write("%s\t%i\t%i\t%s\t0\t+\t-1.0\t-1.0\t-1.0\t-1.0\t%s\t%s\n" % (tr_id, start, end, hit_id, mrna_region, match))
+                rep_flag = 1 if rep_flags_dic[seq_id][hit_idx] else 0
+                HITOUT.write("%s\t%i\t%i\t%s\t0\t+\t-1.0\t-1.0\t-1.0\t-1.0\t%s\t%s\t%i\n" % (tr_id, start, end, hit_id, mrna_region, match, rep_flag))
         HITOUT.close()
 
-    # Compute hit stats.
+    # Hits used for statistics.
+    hit_dic = {}
+    for seq_id, hits in all_hit_dic.items():
+        if exclude_rep_hits:
+            hits = [hit for hit, is_rep in zip(hits, rep_flags_dic[seq_id]) if not is_rep]
+        if hits:
+            hit_dic[seq_id] = hits
+
+    seq_ids = list(seqs_dic.keys())
+    seq_lens = np.array([len(seqs_dic[seq_id]) for seq_id in seq_ids], dtype=float)
+    hit_counts = np.array([len(hit_dic.get(seq_id, [])) for seq_id in seq_ids], dtype=float)
+    rep_counts = [sum(rep_flags_dic.get(seq_id, [])) for seq_id in seq_ids]
+    all_counts = [len(all_hit_dic.get(seq_id, [])) for seq_id in seq_ids]
+
+    # Expected hit counts.
+    total_hits = hit_counts.sum()
+    total_len = seq_lens.sum()
+    global_rate = total_hits / total_len
+    if bg_mode == 1:
+        expected = global_rate * seq_lens
+    else:
+        print("Count hits in %i-nt shuffled sequences (%i copies per sequence) ... " %(bg_shuff_k, bg_shuff_n))
+        shuff_counts_dic = sponge_get_shuffled_hit_counts(seqs_dic, regex, tmp_out_folder,
+                                                          shuff_k=bg_shuff_k,
+                                                          shuff_n=bg_shuff_n,
+                                                          random_seed=random_seed,
+                                                          search_params=search_params)
+        shuff_counts = np.array([shuff_counts_dic[seq_id] for seq_id in seq_ids], dtype=float)
+        shuff_rate = shuff_counts.sum() / (total_len * bg_shuff_n)
+        # Shrink towards global shuffled rate (one pseudo copy), to avoid expected == 0.
+        expected = (shuff_counts + shuff_rate * seq_lens) / (bg_shuff_n + 1)
+        # Calibrate to observed total (composition only affects relative expectations).
+        if expected.sum() > 0:
+            expected = expected * (total_hits / expected.sum())
+
+    # Dispersion + p-values.
+    alpha = 0.0
+    if count_model == 1:
+        alpha = get_nb_dispersion(hit_counts, expected)
+    pvals = get_count_enrichment_pvals(hit_counts, expected, alpha=alpha)
+    qvals = get_corrected_pvals(pvals, 1)
+
+    # Hit clusters.
+    max_win_hits = []
+    clust_pvals = []
+    clust_tested = []  # Only sequences with >= cluster_min_hits hits are tested.
+    for seq_id, seq_len in zip(seq_ids, seq_lens):
+        hit_ivs = [(hit[0] + 1, hit[1]) for hit in hit_dic.get(seq_id, [])]  # 1-based.
+        hit_ivs = get_non_overlapping_hits(hit_ivs)
+        c_max = get_max_window_hits(hit_ivs, window=cluster_window)
+        max_win_hits.append(c_max)
+        clust_pval = 1.0
+        clust_tested.append(len(hit_ivs) >= cluster_min_hits)
+        if len(hit_ivs) >= cluster_min_hits:
+            hit_len = statistics.median([e - s + 1 for s, e in hit_ivs])
+            eff_window = cluster_window - hit_len + 1
+            eff_len = seq_len - hit_len + 1
+            if eff_window > 0 and eff_len > 0:
+                clust_pval = get_scan_stat_pval(c_max, len(hit_ivs), eff_window / eff_len)
+        clust_pvals.append(clust_pval)
+    # Multiple testing correction only over tested sequences.
+    tested_qvals = get_corrected_pvals([p for p, t in zip(clust_pvals, clust_tested) if t], 1)
+    clust_qvals = [1.0] * len(clust_pvals)
+    q_idx = 0
+    for i, is_tested in enumerate(clust_tested):
+        if is_tested:
+            clust_qvals[i] = tested_qvals[q_idx]
+            q_idx += 1
+
     data = []
-    for seq_id, seq in seqs_dic.items():
-        hits = hit_dic.get(seq_id, [])
-        count = len(hits)
-        length = len(seq)
-        if count < min_hit_count:
-            continue  # Skip sequences with hit count below minimum.
-        norm_hits = (count / length) * 1000 if length > 0 else 0  # hits per 1000 nt.
-        # norm_hits = round_to_n_significant_digits_v2(norm_hits, digits_round,
-        #                                              min_val=0)
-        norm_hits = round(norm_hits, digits_round)
-        # gene_id = "-"
-        # gene_name = "-"
-        # gene_biotype = "-"
-        # transcript_biotype = "-"
-        data.append((seq_id, length, count, norm_hits))
-
-    df = pd.DataFrame(data, columns=["transcript_id", "transcript_length", "hit_count", "hits_per_kb"])
-
+    for i, seq_id in enumerate(seq_ids):
+        length = int(seq_lens[i])
+        count = int(hit_counts[i])
+        norm_hits = round((count / length) * 1000, digits_round)
+        exp_hits = float(expected[i])
+        fold_enr = count / exp_hits if exp_hits > 0 else 0.0
+        perc_rep = (rep_counts[i] / all_counts[i] * 100) if all_counts[i] > 0 else 0.0
+        data.append((seq_id, length, count, norm_hits,
+                     round(exp_hits, digits_round), round(fold_enr, digits_round),
+                     pvals[i], qvals[i],
+                     int(rep_counts[i]), round(perc_rep, 2),
+                     max_win_hits[i], clust_pvals[i], clust_qvals[i]))
+    df = pd.DataFrame(data, columns=["transcript_id", "transcript_length", "hit_count", "hits_per_kb",
+                                     "expected_hits", "fold_enrichment", "pval", "qval",
+                                     "rep_hits", "perc_rep_hits",
+                                     "max_window_hits", "cluster_pval", "cluster_qval"])
+    # Percentile rank of hits per kb (non-parametric, over all tested sequences).
+    df.insert(4, "percentile_rank", df["hits_per_kb"].rank(pct=True).round(digits_round))
     if tr2gn_dic is not None:
-        df["gene_name"] = df["transcript_id"].map(tr2gn_dic).fillna("-")
-        new_order = ["transcript_id", "gene_name", "transcript_length", "hit_count", "hits_per_kb"]
-        df = df[new_order]
-
-    # Compute percentile rank (non-parametric).
-    df["percentile_rank"] = df["hits_per_kb"].rank(pct=True).round(digits_round)
-
-    # Only add if mRNA region labels are provided.
+        df.insert(1, "gene_name", df["transcript_id"].map(tr2gn_dic).fillna("-"))
     if tr2reg_dic:
         df["mRNA_region"] = df["transcript_id"].map(tr2reg_dic).fillna("-")
     if tr2type_dic is not None:
@@ -8967,40 +9364,244 @@ def sponge_search_regex_hits(seqs_dic, regex,
     if gn2type_dic is not None:
         df["gene_biotype"] = df["gene_id"].map(gn2type_dic).fillna("-")
 
-    # Sort descending by percentile
-    df_sorted = df.sort_values(by="hits_per_kb", ascending=False).reset_index(drop=True)
+    # Filter by minimum hit count (after statistics calculation).
+    if min_hit_count:
+        df = df[df["hit_count"] >= min_hit_count]
 
-    return df_sorted
+    if rank_by == 1:
+        df_sorted = df.sort_values(by=["pval", "fold_enrichment", "hits_per_kb"],
+                                   ascending=[True, False, False], kind="mergesort").reset_index(drop=True)
+    else:
+        df_sorted = df.sort_values(by="hits_per_kb", ascending=False, kind="mergesort").reset_index(drop=True)
+
+    info_dic = {"c_tested": len(seq_ids),
+                "c_clust_tested": int(sum(clust_tested)),
+                "c_total_hits": int(total_hits),
+                "c_total_rep_hits": int(sum(rep_counts)),
+                "c_all_hits": int(sum(all_counts)),
+                "global_rate_kb": global_rate * 1000,
+                "alpha": alpha,
+                "rep_flags_dic": rep_flags_dic,
+                "all_hit_dic": all_hit_dic}
+
+    return df_sorted, hit_dic, info_dic
 
 
 ################################################################################
 
-def plot_hit_distribution(df, save_path="hit_distribution.png"):
+def plot_sponge_hits_vs_length(df, save_path,
+                               global_rate_kb=None,
+                               qval_thr=0.05,
+                               label_top_n=10,
+                               rank_label="q-value"):
     """
-    Make a histogram plot of regex hits per kb across transcripts.
-    
+    Scatter plot of regex hit count vs. sequence length (log scale) for all
+    sequences in df (sponge_search_regex_hits() output). Sequences with
+    qval < qval_thr are highlighted, the top label_top_n ranked
+    significant sequences are labelled with gene name (or transcript ID).
+
     """
-    values = df["hits_per_kb"].dropna().values
+    lengths = df["transcript_length"].values
+    counts = df["hit_count"].values
+    sig_mask = (df["qval"] < qval_thr).values
 
-    plt.figure(figsize=(10, 6))
+    fig, ax = plt.subplots(figsize=(10, 7))
+    ax.scatter(lengths[~sig_mask], counts[~sig_mask], s=8, color="#b5b5b5",
+               alpha=0.5, linewidths=0, label="q >= %s" %(str(qval_thr)), rasterized=True)
+    ax.scatter(lengths[sig_mask], counts[sig_mask], s=22, color="#1f5fa8",
+               edgecolors="white", linewidths=0.6,
+               label="q < %s (%i of %i sequences)" %(str(qval_thr), int(sig_mask.sum()), len(df)), zorder=3)
+    if global_rate_kb is not None and global_rate_kb > 0 and len(lengths) > 0:
+        x_line = np.logspace(np.log10(max(1, lengths.min())), np.log10(lengths.max()), 200)
+        ax.plot(x_line, x_line * global_rate_kb / 1000, color="#333333", linewidth=1.2,
+                linestyle="--", label="Average expected (%.3g hits per kb)" %(global_rate_kb))
 
-    # Plot histogram (absolute counts)
-    plt.hist(
-        values,
-        bins=50,
-        color='skyblue',
-        edgecolor='black',
-        alpha=0.7
-    )
+    # Label top ranked significant sequences with rank numbers (key in text box).
+    df_sig = df[df["qval"] < qval_thr].head(label_top_n)
+    key_lines = []
+    for i, (_, row) in enumerate(df_sig.iterrows()):
+        label = row["transcript_id"]
+        if "gene_name" in df.columns and row["gene_name"] not in ["-", ""]:
+            label = row["gene_name"]
+        ax.annotate(str(i + 1), (row["transcript_length"], row["hit_count"]),
+                    xytext=(5, 3), textcoords="offset points",
+                    fontsize=8, color="#222222")
+        key_lines.append("%i: %s" %(i + 1, label))
+    if key_lines:
+        ax.text(0.99, 0.02, "\n".join(key_lines), transform=ax.transAxes,
+                ha="right", va="bottom", multialignment="left", fontsize=8, family="monospace",
+                bbox=dict(boxstyle="round,pad=0.4", facecolor="white", edgecolor="#cccccc"))
 
-    # Labels and styling
-    plt.title("Histogram Plot of Regex Hits per kb Across Transcripts")
-    plt.xlabel("Regex Hits per 1000 nt")
-    plt.ylabel("Number of Transcripts")
-    plt.grid(True, linestyle="--", alpha=0.5)
-    plt.tight_layout()
-    plt.savefig(save_path)
-    # plt.show()
+    ax.set_xscale("log")
+    if len(counts) > 0 and counts.max() > 30:
+        # Linear up to 10 hits, log above (keeps zero-hit sequences visible).
+        ax.set_yscale("symlog", linthresh=10)
+        y_ticks = [0, 2, 4, 6, 8, 10]
+        tick = 20
+        while tick <= counts.max() * 1.5:
+            y_ticks.append(tick)
+            tick = tick * 5 // 2 if str(tick)[0] == "2" else tick * 2
+        ax.set_yticks(y_ticks)
+        ax.yaxis.set_major_formatter(matplotlib.ticker.ScalarFormatter())
+        ax.yaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+    else:
+        ax.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
+    ax.set_ylim(bottom=-0.5)
+    ax.set_xlabel("Sequence length (nt)")
+    ax.set_ylabel("Regex hit count")
+    ax.set_title("Regex hit count vs. sequence length (top %i significant numbered, ranked by %s)" %(label_top_n, rank_label), fontsize=11)
+    ax.grid(True, linestyle="--", alpha=0.3)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.legend(loc="upper left", frameon=False, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(save_path, dpi=150)
+    plt.close(fig)
+
+
+################################################################################
+
+def plot_sponge_top_hit_positions(df, hit_dic, save_path,
+                                  rep_flags_dic=None,
+                                  all_hit_dic=None,
+                                  tid2regl_dic=None,
+                                  top_n=20):
+    """
+    Plot regex hit positions along the top_n ranked sequences (with >= 1
+    hit) in df. Positions are shown relative to sequence length (0: 5' end,
+    1: 3' end). For mRNAs (tid2regl_dic given), 5'UTR / CDS / 3'UTR are
+    shaded. If rep_flags_dic + all_hit_dic are given, repeat hits are shown
+    in a different color.
+
+    """
+    df_top = df[df["hit_count"] > 0].head(top_n)
+    n_rows = len(df_top)
+    if n_rows == 0:
+        return False
+
+    hit_color = "#1f5fa8"
+    rep_color = "#d9822b"
+    reg_colors = {"5'UTR": "#e9e9e9", "CDS": "#c9c9c9", "3'UTR": "#e9e9e9"}
+
+    fig_h = max(3.0, 0.42 * n_rows + 1.6)
+    fig, ax = plt.subplots(figsize=(11, fig_h))
+    y_labels = []
+    has_rep = False
+    has_mrna = False
+    for row_idx, (_, row) in enumerate(df_top.iterrows()):
+        y = n_rows - row_idx - 1
+        seq_id = row["transcript_id"]
+        seq_len = row["transcript_length"]
+        # Sequence backbone.
+        ax.plot([0, 1], [y, y], color="#8c8c8c", linewidth=1.0, zorder=1)
+        # mRNA regions.
+        if tid2regl_dic is not None and seq_id in tid2regl_dic and "mRNA_region" not in df.columns:
+            utr5_len, cds_len, utr3_len = tid2regl_dic[seq_id][:3]
+            reg_s = 0
+            for reg_label, reg_len in [("5'UTR", utr5_len), ("CDS", cds_len), ("3'UTR", utr3_len)]:
+                if reg_len > 0:
+                    h = 0.5 if reg_label == "CDS" else 0.3
+                    ax.add_patch(Rectangle((reg_s / seq_len, y - h / 2), reg_len / seq_len, h,
+                                           facecolor=reg_colors[reg_label], edgecolor="none", zorder=0))
+                reg_s += reg_len
+            has_mrna = True
+        # Hits (statistics hits + excluded repeat hits if any).
+        hits = hit_dic.get(seq_id, [])
+        plot_hits = []
+        if all_hit_dic is not None and rep_flags_dic is not None:
+            for hit, is_rep in zip(all_hit_dic.get(seq_id, []), rep_flags_dic.get(seq_id, [])):
+                plot_hits.append((hit, is_rep))
+        else:
+            plot_hits = [(hit, False) for hit in hits]
+        for hit, is_rep in plot_hits:
+            mid = ((hit[0] + hit[1]) / 2) / seq_len
+            color = rep_color if is_rep else hit_color
+            if is_rep:
+                has_rep = True
+            ax.plot([mid, mid], [y - 0.3, y + 0.3], color=color, linewidth=1.4, zorder=2)
+        label = seq_id
+        if "gene_name" in df.columns and row["gene_name"] not in ["-", ""]:
+            label = "%s (%s)" %(row["gene_name"], seq_id)
+        y_labels.append((y, "%s  %i nt, %i hits, q=%.2g" %(label, seq_len, row["hit_count"], row["qval"])))
+
+    ax.set_yticks([y for y, _ in y_labels])
+    ax.set_yticklabels([l for _, l in y_labels], fontsize=8)
+    ax.set_ylim(-0.8, n_rows - 0.2)
+    ax.set_xlim(-0.01, 1.01)
+    ax.set_xlabel("Relative position on sequence (0 = 5' end, 1 = 3' end)")
+    ax.set_title("Regex hit positions on top %i ranked sequences" %(n_rows), fontsize=11)
+    for spine in ["top", "right", "left"]:
+        ax.spines[spine].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+
+    legend_handles = [matplotlib.lines.Line2D([0], [0], color=hit_color, linewidth=2, label="Regex hit")]
+    if has_rep:
+        legend_handles.append(matplotlib.lines.Line2D([0], [0], color=rep_color, linewidth=2, label="Regex hit in repeat (soft-masked) region"))
+    if has_mrna:
+        legend_handles.append(matplotlib.patches.Patch(facecolor=reg_colors["CDS"], label="CDS"))
+        legend_handles.append(matplotlib.patches.Patch(facecolor=reg_colors["5'UTR"], label="5'UTR / 3'UTR"))
+    ax.legend(handles=legend_handles, loc="upper center", bbox_to_anchor=(0.5, -0.06 if n_rows > 10 else -0.2),
+              ncol=len(legend_handles), frameon=False, fontsize=8)
+    fig.tight_layout()
+    fig.savefig(save_path, dpi=150)
+    plt.close(fig)
+    return True
+
+
+################################################################################
+
+def plot_sponge_top_region_hits(df, hit_dic, tid2regl_dic, save_path,
+                                top_n=20):
+    """
+    For the top_n ranked mRNA sequences (with >= 1 hit, full transcripts
+    with tid2regl_dic entry), plot the percentage of regex hits in 5'UTR,
+    CDS and 3'UTR, compared to the percentage of mRNA length covered by
+    these regions (i.e., expected hit percentages if hits were uniformly
+    distributed). Return False if no mRNAs in top_n.
+
+    """
+    df_top = df[(df["hit_count"] > 0) & (df["transcript_id"].isin(list(tid2regl_dic.keys())))].head(top_n)
+    if len(df_top) == 0:
+        return False
+    reg_labels = ["5'UTR", "CDS", "3'UTR"]
+    hit_c = {r: 0 for r in reg_labels}
+    len_c = {r: 0 for r in reg_labels}
+    for seq_id in df_top["transcript_id"]:
+        utr5_len, cds_len, utr3_len = tid2regl_dic[seq_id][:3]
+        len_c["5'UTR"] += utr5_len
+        len_c["CDS"] += cds_len
+        len_c["3'UTR"] += utr3_len
+        for hit in hit_dic.get(seq_id, []):
+            reg = classify_mrna_site_region(hit[0], hit[1], utr5_len, cds_len, utr3_len)
+            if reg in hit_c:
+                hit_c[reg] += 1
+    total_hits = sum(hit_c.values())
+    total_len = sum(len_c.values())
+    if total_hits == 0 or total_len == 0:
+        return False
+    hit_perc = [hit_c[r] / total_hits * 100 for r in reg_labels]
+    len_perc = [len_c[r] / total_len * 100 for r in reg_labels]
+
+    x = np.arange(len(reg_labels))
+    bar_w = 0.36
+    fig, ax = plt.subplots(figsize=(7, 5))
+    b1 = ax.bar(x - bar_w / 2 - 0.01, hit_perc, bar_w, color="#1f5fa8", label="%% regex hits (%i hits)" %(total_hits))
+    b2 = ax.bar(x + bar_w / 2 + 0.01, len_perc, bar_w, color="#b5b5b5", label="% sequence length")
+    for bars in [b1, b2]:
+        for bar in bars:
+            ax.annotate("%.1f" %(bar.get_height()), (bar.get_x() + bar.get_width() / 2, bar.get_height()),
+                        xytext=(0, 2), textcoords="offset points", ha="center", fontsize=8)
+    ax.set_xticks(x)
+    ax.set_xticklabels(reg_labels)
+    ax.set_ylabel("Percentage (%)")
+    ax.set_title("Regex hits in mRNA regions (top %i ranked mRNAs)" %(len(df_top)), fontsize=11)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.legend(frameon=False, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(save_path, dpi=150)
+    plt.close(fig)
+    return True
 
 
 ################################################################################
@@ -11433,6 +12034,7 @@ def get_cds_exon_overlap(cds_s, cds_e, exon_s, exon_e,
 def get_transcript_sequences_from_gtf(tid2tio_dic, in_genome_fasta,
                                       tr_ids_dic=False,
                                       dna=True,
+                                      tr_rep_regions_dic=None,
                                       # all_uc=True,
                                       tmp_out_folder=False):
     """
@@ -11442,6 +12044,12 @@ def get_transcript_sequences_from_gtf(tid2tio_dic, in_genome_fasta,
 
     tr_ids_dic:
         Defines transcript IDs for which sequences should be extracted.
+    tr_rep_regions_dic:
+        If dictionary given, store soft-masked (lowercase, i.e. repeat) 
+        regions of each transcript sequence in it, i.e. transcript ID -> 
+        list of (start_0, end_0) tuples (0-based, end exclusive, transcript 
+        sequence coordinates). Requires soft-masked genome FASTA file 
+        (e.g. UCSC hg38.fa), otherwise lists stay empty.
     
     """
 
@@ -11519,8 +12127,13 @@ def get_transcript_sequences_from_gtf(tid2tio_dic, in_genome_fasta,
     if dna:
         convert_seq_mode = 2
 
+    exon_rep_regions_dic = None
+    if tr_rep_regions_dic is not None:
+        exon_rep_regions_dic = {}
+
     exon_seqs_dic = read_fasta_into_dic_fast(tmp_fa,
                                     convert_seq_mode=convert_seq_mode,
+                                    rep_regions_dic=exon_rep_regions_dic,
                                     id_check=True)
 
     """
@@ -11538,6 +12151,12 @@ def get_transcript_sequences_from_gtf(tid2tio_dic, in_genome_fasta,
 
             if extr_ex_id in exon_seqs_dic:
                 ex_seq = exon_seqs_dic[extr_ex_id]
+                if tr_rep_regions_dic is not None:
+                    # Shift exon repeat regions to transcript coordinates.
+                    offset = len(tr_seqs_dic.get(tr_id, ""))
+                    tr_rep_regions_dic.setdefault(tr_id, [])
+                    for rep_s, rep_e in exon_rep_regions_dic[extr_ex_id]:
+                        tr_rep_regions_dic[tr_id].append((rep_s + offset, rep_e + offset))
                 if tr_id not in tr_seqs_dic:
                     tr_seqs_dic[tr_id] = ex_seq
                 else:
@@ -11546,6 +12165,8 @@ def get_transcript_sequences_from_gtf(tid2tio_dic, in_genome_fasta,
                 print("WARNING: no sequence extracted for exon ID \"%s\". Skipping \"%s\" .. " %(ex_id, tr_id))
                 if tr_id in tr_seqs_dic:
                     del tr_seqs_dic[tr_id]
+                if tr_rep_regions_dic is not None and tr_id in tr_rep_regions_dic:
+                    del tr_rep_regions_dic[tr_id]
                 break
 
     assert tr_seqs_dic, "tr_seqs_dic empty (no FASTA sequences extracted?)"

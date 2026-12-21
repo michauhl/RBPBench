@@ -871,28 +871,36 @@ Inspecting the conservation score distribution plots in `mrna_region_end_pos_con
 
 #### Searching for sponge transcripts
 
-To search for sponge transcripts (i.e., transcripts that serve as sponges for RBPs or miRNAs by harboring larger numbers of potential binding sites), we can use `rbpbench sponge`. Transcript sequences can be provided either as FASTA file, or else we can use the representative transcripts from all annotated genes (GTF + genome FASTA file needed). For example, to look for annotated transcripts (>= 1000 nt) with high match counts of the PUM2 consensus motif (Pumilio Response Element (PRE) of PUM2: UGUANAUA), we can run:
+To search for sponge transcripts (i.e., transcripts that serve as sponges for RBPs or miRNAs by harboring larger numbers of potential binding sites), we can use `rbpbench sponge`. Transcript sequences can be provided either as FASTA file, or else we can use the representative transcripts from all annotated genes (GTF + genome FASTA file needed). For example, to look for annotated transcripts with high match counts of the PUM2 consensus motif (Pumilio Response Element (PRE) of PUM2: UGUANAUA), we can run:
 
 ```
-rbpbench sponge --regex 'TGTA[ACGT]ATA' --out test_sponge_search_gtf_out --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz  --min-seq-len 1000
+rbpbench sponge --regex 'TGTA[ACGT]ATA' --out test_sponge_search_gtf_out --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz
 ```
 
-The top 10 transcripts ranked by hits per kilo base (kb) nt we get are the following:
+For each transcript, `rbpbench sponge` reports the regex hit count, hits per kilo base (kb), and an expected hit count, which by default (`--bg-mode 1`) is the global hit rate (total hits / total length of all searched transcripts) times the transcript length. A one-sided p-value for observing at least the given hit count is then calculated from a negative binomial distribution (`--count-model 1`), with its dispersion estimated from the data. This accounts for hit counts varying more between transcripts than expected by chance. P-values are Benjamini-Hochberg corrected (`qval`), and transcripts are ranked by p-value (`--rank-by 1`). Contrary to ranking by hits per kb (`--rank-by 2`), this is not biased towards short transcripts (e.g. a 74 nt miRNA precursor with 2 hits has 27 hits per kb, but is not significant with q = 0.09), so no minimum transcript length needs to be set. The top 10 transcripts we get are the following:
 
-| Transcript ID | Gene Name | Transcript Length | Hit Count | Hits per kb | Transcript Biotype |
-|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|
-| ENST00000572876 | - | 1514 | 6 | 3.9630 | lncRNA |
-| ENST00000661959 | - | 4683 | 24 | 5.1249 | lncRNA |
-| ENST00000586020 | - | 1803 | 7 | 3.8824 | nonsense_mediated_decay |
-| ENST00000651116 | - | 1287 | 4 | 3.1080 | lncRNA |
-| ENST00000669865 | - | 2811 | 9 | 3.2017 | lncRNA |
-| ENST00000374865 | MRPL50 | 3336 | 10 | 2.9976 | protein_coding |
-| ENST00000690469 | - | 1390 | 4 | 2.8777 | lncRNA |
-| ENST00000641352 | - | 4068 | 12 | 2.9499 | lncRNA |
-| ENST00000369489 | CD58 | 1086 | 3 | 2.7624 | protein_coding |
-| ENST00000565493 | NORAD | 5401 | 15 | 2.7773 | lncRNA |
+| Transcript ID | Gene Name | Length | Hit Count | Hits per kb | Expected Hits | Fold Enrichment | q-value | % Repeat Hits | Max Window Hits | Transcript Biotype |
+|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|
+| ENST00000661959 | - | 4683 | 24 | 5.12 | 0.52 | 46.4 | 5.7e-14 | 100.0 | 8 | lncRNA |
+| ENST00000446992 | DPP10-AS2 | 624 | 10 | 16.03 | 0.07 | 145.0 | 4.5e-11 | 10.0 | 7 | lncRNA |
+| ENST00000411553 | HCG11 | 5696 | 16 | 2.81 | 0.63 | 25.4 | 8.5e-07 | 0.0 | 3 | lncRNA |
+| ENST00000565493 | NORAD | 5401 | 15 | 2.78 | 0.60 | 25.1 | 1.8e-06 | 0.0 | 3 | lncRNA |
+| ENST00000382440 | DAZ2 | 4065 | 12 | 2.95 | 0.45 | 26.7 | 1.2e-05 | 0.0 | 3 | protein_coding |
+| ENST00000641352 | - | 4068 | 12 | 2.95 | 0.45 | 26.7 | 1.2e-05 | 0.0 | 2 | lncRNA |
+| ENST00000407010 | CRPPA | 5742 | 13 | 2.26 | 0.63 | 20.5 | 6.1e-05 | 0.0 | 6 | protein_coding |
+| ENST00000374865 | MRPL50 | 3336 | 10 | 3.00 | 0.37 | 27.1 | 7.5e-05 | 60.0 | 6 | protein_coding |
+| ENST00000669865 | - | 2811 | 9 | 3.20 | 0.31 | 29.0 | 1.3e-04 | 0.0 | 7 | lncRNA |
+| ENST00000619558 | - | 447 | 5 | 11.19 | 0.05 | 101.2 | 1.3e-04 | 60.0 | 5 | lncRNA |
 
-It is known that NORAD, a highly conserved cytoplasmic lncRNA, can sequester PUMILIO proteins (PUM1 and PUM2) and modulate the expression of their target genes ([Lee et al. 2016](https://doi.org/10.1016/j.cell.2015.12.017)). This shows that a simple and fast search approach like this can be used to identify potential sponge transcripts for any given (RBP) motif of interest, which can then be further investigated. Additional options are available, such as defining a minimum spacer length between regex hits (`--min-spacer-len`), or a minimum regex hit count per transcript (`--min-hit-count`) for transcripts to be included in the output table. Moreover, if GTF annotated transcripts are used, specific subsets can be selected for search via `--select-mode` (all, only mRNAs, only 3'UTRs). Also note that regular expressions can describe complex binding patterns, including variable length spacers, such as the IGF2BP3 binding motif `GGC.{15,25}CA.{7,20}CA.{15,25}GGC.{2,8}[CA]{4}` described in [Schneider et al. 2019](https://doi.org/10.1038/s41467-019-09769-8), and even structure patterns (see [regular expressions](#regular-expressions) for more details).
+It is known that NORAD, a highly conserved cytoplasmic lncRNA, can sequester PUMILIO proteins (PUM1 and PUM2) and modulate the expression of their target genes ([Lee et al. 2016](https://doi.org/10.1016/j.cell.2015.12.017)). This shows that a simple and fast search approach like this can be used to identify potential sponge transcripts for any given (RBP) motif of interest, which can then be further investigated. Note that the representative transcript of a gene can change between annotation versions: e.g. in GENCODE v50, the representative NORAD transcript is a short 870 nt isoform without PREs, so to include specific isoforms, provide them via `--tr-list`.
+
+Several additional statistics help to judge the hits:
+
+- **Repeat hits** (`rep_hits`, `perc_rep_hits`): if the genome FASTA (or `--fasta`) is soft-masked (repeat regions in lowercase, e.g. UCSC hg38.fa), hits with >= 50% (`--rep-min-frac`) of their nucleotides in repeat regions are counted as repeat hits. In the above example, all 24 hits of the top transcript are repeat-derived, i.e., likely copies of the same repeat element rather than independent binding sites. Repeat hits are flagged in the hits BED file (last column), and can be excluded from all statistics via `--exclude-rep-hits`.
+- **Hit clusters** (`max_window_hits`, `cluster_pval`, `cluster_qval`): maximum number of non-overlapping hits inside a window of `--cluster-window` nt (default: 200), plus a scan statistic p-value (approximation by Wallenstein & Neff 1987, Statistics in Medicine) testing whether the hits on a transcript are more clustered than expected for uniformly distributed hits (for transcripts with >= `--cluster-min-hits` hits). Classical sponges like NORAD have their sites spread over the transcript, whereas significant clusters often point to repeats or other local sequence features.
+- **Composition-controlled background** (`--bg-mode 2`): instead of the global hit rate, expected hit counts are derived from k-nt shuffled copies of each transcript (`--bg-shuff-k`, `--bg-shuff-n`), controlling for sequence composition (e.g. AU-rich transcripts are expected to contain more AU-rich motif hits). This makes the expected counts transcript-specific, at the cost of additional run time.
+
+`rbpbench sponge` also produces a plot of hit count vs. transcript length (significant transcripts highlighted), a plot of hit positions along the top ranked transcripts (`--plot-top-n`, with UTR / CDS regions and repeat hits marked), and, for full transcripts, a plot comparing the percentages of hits in 5'UTR, CDS, and 3'UTR with the region length percentages over the top ranked mRNAs. Additional options are available, such as defining a minimum spacer length between regex hits (`--min-spacer-len`), or a minimum regex hit count per transcript (`--min-hit-count`) for transcripts to be included in the output table. Moreover, if GTF annotated transcripts are used, specific subsets can be selected for search via `--select-mode` (all, only mRNAs, only 3'UTRs). Also note that regular expressions can describe complex binding patterns, including variable length spacers, such as the IGF2BP3 binding motif `GGC.{15,25}CA.{7,20}CA.{15,25}GGC.{2,8}[CA]{4}` described in [Schneider et al. 2019](https://doi.org/10.1038/s41467-019-09769-8), and even structure patterns (see [regular expressions](#regular-expressions) for more details).
 
 #### Comparing motif hits between transcript isoforms
 
