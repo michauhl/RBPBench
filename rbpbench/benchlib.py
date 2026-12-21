@@ -21200,6 +21200,12 @@ def get_gtf_splice_events(tid2tio_dic, ref_ids_dic, gid2name_dic=None,
     retained:
         Reference introns completely inside an exon of a retained_intron
         transcript.
+    exitron:
+        Exitrons (exonic introns): reference introns inside the CDS of a
+        coding transcript using the intron (spliced isoform), which lie
+        completely inside a coding part (exon + CDS) of another protein-coding
+        transcript (reference transcript or basic tag) of the gene, i.e., the
+        intron is spliced in one isoform and protein-coding in another.
     spliced:
         Reference introns not inside any exon of any transcript of the gene.
 
@@ -21212,12 +21218,30 @@ def get_gtf_splice_events(tid2tio_dic, ref_ids_dic, gid2name_dic=None,
     ...     t[tid].cds_s, t[tid].cds_e, t[tid].cds_phase, t[tid].stop_codon = 11, cds_e, 0, 1
     >>> evs = get_gtf_splice_events(t, {"a": 1, "b": 1})
     >>> {k: [ev["focus"] for ev in evs[k]] for k in evs}
-    {'cassette': [(400, 450)], 'micro': [], 'nmd': [(140, 160)], 'const': [(200, 300), (600, 700)], 'retained': [(700, 800)], 'spliced': [(100, 200), (300, 400), (300, 600), (450, 600)]}
+    {'cassette': [(400, 450)], 'micro': [], 'nmd': [(140, 160)], 'const': [(200, 300), (600, 700)], 'retained': [(700, 800)], 'exitron': [], 'spliced': [(100, 200), (300, 400), (300, 600), (450, 600)]}
+
+    Exitron: intron (300, 400) of reference transcript "a" is coding sequence 
+    in basic transcript "b" (not a reference transcript). The same intron on 
+    the minus strand, and a non-coding retaining transcript (no exitron):
+
+    >>> t = {"a": tr("a", "protein_coding", [(1, 100), (201, 300), (401, 500)]),
+    ...      "b": tr("b", "protein_coding", [(1, 100), (201, 500)])}
+    >>> t["b"].basic_tag = 1
+    >>> for tid in t: t[tid].cds_s, t[tid].cds_e, t[tid].cds_phase = 51, 450, 0
+    >>> evs = get_gtf_splice_events(t, {"a": 1})
+    >>> [ev["focus"] for ev in evs["exitron"]], [ev["focus"] for ev in evs["spliced"]]
+    ([(300, 400)], [(100, 200)])
+    >>> for tid in t: t[tid].tr_pol = "-"
+    >>> [ev["focus"] for ev in get_gtf_splice_events(t, {"a": 1})["exitron"]]
+    [(300, 400)]
+    >>> t["b"].tr_pol = "+"; t["a"].tr_pol = "+"; t["b"].cds_s = None
+    >>> get_gtf_splice_events(t, {"a": 1})["exitron"]
+    []
 
     """
     if gid2name_dic is None:
         gid2name_dic = {}
-    res = {k: [] for k in ("cassette", "micro", "nmd", "const", "retained", "spliced")}
+    res = {k: [] for k in ("cassette", "micro", "nmd", "const", "retained", "exitron", "spliced")}
     seen_dic = {k: set() for k in res}
     nmd_dic = {}  # NMD exon -> premature stop codon type ("stop", "frameshift", None).
 
@@ -21303,6 +21327,24 @@ def get_gtf_splice_events(tid2tio_dic, ref_ids_dic, gid2name_dic=None,
                         nmd_dic[key] = ptc
                     add("nmd", "SE", tio, [flanks[0], ex[i], flanks[1]])
 
+        # Coding parts (exon + CDS overlaps, oriented) of protein-coding transcripts 
+        # (reference or basic tag), and CDS ranges (oriented) for exitrons.
+        tid2cds_dic = {}
+        coding_parts = []
+        for tid in tids:
+            t = tid2tio_dic[tid]
+            if t.tr_biotype != "protein_coding" or t.cds_s is None or t.cds_e is None:
+                continue
+            if tid not in ref_ids_dic and not t.basic_tag:
+                continue
+            cs, ce = splice_orient(t.cds_s - 1, t.cds_e, t.tr_pol)
+            tid2cds_dic[tid] = (cs, ce)
+            for a, b in get_splice_tr_exons(t):
+                a, b = max(a, cs), min(b, ce)
+                if a < b:
+                    coding_parts.append((a, b))
+        cp_arr = np.array(sorted(set(coding_parts)), dtype=np.int64).reshape(-1, 2)
+
         ri_arr = np.array(sorted(ri_exons), dtype=np.int64).reshape(-1, 2)
         all_arr = np.array(sorted(all_exons), dtype=np.int64)
         for (s, e), flanks in sorted(intron2flanks_dic.items()):
@@ -21310,6 +21352,10 @@ def get_gtf_splice_events(tid2tio_dic, ref_ids_dic, gid2name_dic=None,
                 add("retained", "RI", tio, list(flanks))
             elif not np.any((all_arr[:, 0] < s) & (all_arr[:, 1] > e)):
                 add("spliced", "RI", tio, list(flanks))
+            # Exitron: intron inside CDS of a spliced coding isoform, and coding in another isoform.
+            if np.any((cp_arr[:, 0] < s) & (cp_arr[:, 1] > e)):
+                if any(tid in tid2cds_dic and tid2cds_dic[tid][0] < s and tid2cds_dic[tid][1] > e for tid in intron2tids_dic[(s, e)]):
+                    add("exitron", "RI", tio, list(flanks))
 
     if nmd_stats_dic is not None:
         ptc_l = list(nmd_dic.values())

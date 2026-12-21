@@ -1030,7 +1030,7 @@ up- or downstream occurrence.
 `rbpbench splice` checks where input sites (e.g. CLIP-seq peak regions) lie relative to splice sites, and whether they 
 are enriched around certain splicing events. Events are divided into subregions (splice sites, branch point region, proximal and deep introns, 
 exons), and for each subregion the fraction of events with input sites is compared between target and control events.
-By default, events are derived from the GTF file (cassette exons, retained introns, microexons, poison exon candidates), 
+By default, events are derived from the GTF file (cassette exons, retained introns, exitrons, microexons, poison exon candidates), 
 and compared to matched control events (constitutive exons, introns not annotated as retained):
 
 ```
@@ -1049,6 +1049,14 @@ rbpbench splice --in peaks.bed --genome hg38.fa --gtf gencode.annotation.gtf.gz 
 Several datasets can be compared with `--in-table` (instead of `--in`), a table with two tab-separated columns (dataset ID, BED file path). 
 The HTML report then contains dataset x subregion heatmaps. Use the complete GTF annotation (including transcripts with biotypes `retained_intron` and 
 `nonsense_mediated_decay`). Reference transcripts can be changed via `--tr-mode` or `--tr-list`.
+
+**Exitrons** (exonic introns, [Marquez et al. 2015](https://doi.org/10.1101/gr.186585.114)) are introns inside protein-coding exons: 
+they are spliced out in one isoform, but are protein-coding sequence in another one. Unlike classical retained introns, 
+which usually introduce premature stop codons, exitron splicing changes the protein (and keeps the reading frame if the exitron length is a multiple of 3). 
+RBPBench derives exitrons from the GTF as reference introns inside the coding sequence (CDS) of a spliced coding isoform, 
+which lie completely inside a coding part (exon + CDS) of another protein-coding transcript of the gene (reference transcript or `basic` tag). 
+With GENCODE v50 and the default reference transcripts, this gives 246 exitrons (56% with length multiple of 3, compared to ~33% expected by chance). 
+Many exitrons are not annotated, so exitrons detected from RNA-seq data can be tested as well (`--events exitrons.bed --event-type RI`).
 
 ##### Checking for similar database motifs
 

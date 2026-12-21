@@ -26148,11 +26148,20 @@ def main_splice(args):
         print("  # premature stop codon (frameshift):", nmd_stats_dic["frameshift"])
         print("# constitutive exons (control):       ", len(gtf_evs_dic["const"]))
         print("# retained introns:                   ", len(gtf_evs_dic["retained"]))
+        c_exitrons = len(gtf_evs_dic["exitron"])
+        c_exitrons_3n = sum(1 for ev in gtf_evs_dic["exitron"] if (ev["focus"][1] - ev["focus"][0]) % 3 == 0)
+        print("# exitrons:                           ", c_exitrons)
+        print("  # length multiple of 3:             ", c_exitrons_3n)
         print("# introns w/o retention (control):    ", len(gtf_evs_dic["spliced"]))
 
         # Gene ID -> # introns (for gene site densities).
         gid2c_introns_dic = {}
-        for ev in gtf_evs_dic["spliced"] + gtf_evs_dic["retained"]:
+        seen_introns_dic = {}
+        for ev in gtf_evs_dic["spliced"] + gtf_evs_dic["retained"] + gtf_evs_dic["exitron"]:
+            key = (ev["chr"], ev["strand"], ev["focus"])
+            if key in seen_introns_dic:
+                continue
+            seen_introns_dic[key] = 1
             gid2c_introns_dic[ev["gene_id"]] = gid2c_introns_dic.get(ev["gene_id"], 0) + 1
 
     intron_dic, exon_dic = {}, {}
@@ -26245,6 +26254,7 @@ def main_splice(args):
         for cls, ev_type, title, label, info in (
                 ("cassette", "SE", "Cassette exons (GTF)", "Cassette exons", "Cassette exons: internal exons skipped in at least one other reference transcript."),
                 ("retained", "RI", "Retained introns (GTF)", "Retained introns", "Retained introns: introns of reference transcripts that are completely inside an exon of a transcript with biotype retained_intron. NOTE that the RNA of retained introns is usually more abundant than the RNA of spliced introns, so sites of any RBP are more likely to be found in them. A general enrichment over all intron subregions therefore does not imply a role of the RBP in retention. Enrichment in specific subregions, or differences between RBPs, are more informative."),
+                ("exitron", "RI", "Exitrons (GTF)", "Exitrons", "Exitrons (exonic introns, see [Marquez et al. 2015](https://doi.org/10.1101/gr.186585.114)): introns inside the coding sequence (CDS) of a reference transcript, which are completely inside a coding part (exon + CDS) of another protein-coding transcript of the gene (reference transcript or basic tag), i.e., the intron is spliced out in one isoform and protein-coding in another. Exitron splicing thus changes the protein (frame-preserving if the exitron length is a multiple of 3) instead of introducing a premature stop codon. %i exitrons found in --gtf, %i (%.1f%%) with length multiple of 3. NOTE that exitrons have exon-like sequence (e.g. higher GC content than most introns), and many exitrons are not annotated (detect them from RNA-seq data and supply them via --events exitrons.bed --event-type RI to test them)." %(c_exitrons, c_exitrons_3n, (100 * c_exitrons_3n / c_exitrons) if c_exitrons else 0.0)),
                 ("micro", "SE", "Microexons (GTF)", "Microexons", "Microexons: internal exons of reference transcripts with length 3 to 27 nt. NOTE that control exons are longer. Input sites at one splice site of a microexon often also reach the exon, the other splice site, and the adjacent intron part, which leads to enrichments in these subregions. Use --site-mode 1 or 3 (single positions) to avoid this."),
                 ("nmd", "SE", "Poison exon candidates (GTF)", "Poison exon candidates", "Poison exon candidates: internal exons of transcripts with biotype nonsense_mediated_decay (NMD), which are skipped in a coding reference transcript, do not overlap with reference exons, and whose inclusion explains the premature stop codon of the NMD transcript. For this, both transcripts need to have the same reading frame upstream of the exon, and the stop codon of the NMD transcript has to be inside the exon, or further downstream if the exon causes a frameshift. %i of %i NMD transcript specific exons in --gtf fulfill these conditions (%i with stop codon inside the exon, %i with frameshift)." %(nmd_stats_dic["stop"] + nmd_stats_dic["frameshift"], nmd_stats_dic["all"], nmd_stats_dic["stop"], nmd_stats_dic["frameshift"]))):
             ctrl_str = "Constitutive exons" if ev_type == "SE" else "Introns not annotated as retained"
