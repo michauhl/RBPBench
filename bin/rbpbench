@@ -136,8 +136,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database to use. 1: human RBP motifs (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 2: human RBP motifs + 23 ucRBP motifs (277 RBPs, 622 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 3: human RBP motifs from Ray et al 2013 (80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to use. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
     p_s.add_argument("--custom-db",
                    dest="custom_db",
                    type=str,
@@ -285,8 +285,8 @@ def setup_argument_parser():
                    dest="cmsearch_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2],
-                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits) (default: 1)")
+                   choices=[1, 2, 3],
+                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (e.g. RBFOX1, RBMS2, RC3H1 in --motif-db 1 and 2), with similar runtime as 1 (default: 1)")
     p_s.add_argument("--greatest-hits",
                    dest="greatest_hits",
                    default = False,
@@ -776,6 +776,13 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Manually set MEME's FIMO --no-pgc option (required for MEME version >= 5.5.4). Make sure that MEME >= 5.5.4 is installed! (default: False)")
+    p_s.add_argument("--plot-plotly-format",
+                   dest="plot_plotly_format",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["pdf", "svg", "png"],
+                   help="Additionally save plotly plots of HTML report in given image format(s) (next to their .html files in HTML report plots folder). Choose from pdf, svg, png, or set several (e.g. --plot-plotly-format pdf svg). svg is recommended for later editing (e.g. in Inkscape / Illustrator). Requires kaleido package (pip install -U kaleido), which also needs Chrome / Chromium (can be installed via plotly_get_chrome) (default: False, i.e., no additional image export)")
     p_s.add_argument("--plotly-js-mode",
                    dest="plotly_js_mode",
                    type=int,
@@ -824,7 +831,7 @@ def setup_argument_parser():
                    type=str,
                    metavar='str',
                    nargs='+',
-                   help="List of RBP names to define RBP motifs used for search. One --rbp-list RBP ID for each --bed BED file (NOTE: order needs to correspond to --bed)")
+                   help="List of RBP names to define RBP motifs used for search. One --rbp-list RBP ID for each --bed BED file (NOTE: order needs to correspond to --bed). RBP names not in motif database are allowed, but motif search + motif hit statistics are skipped for these datasets")
     p_b.add_argument("--data-list",
                    dest="list_data_ids",
                    type=str,
@@ -865,8 +872,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database to use. 1: human RBP motifs (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 2: human RBP motifs + 23 ucRBP motifs (277 RBPs, 622 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 3: human RBP motifs from Ray et al. 2013 (80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to use. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
     p_b.add_argument("--custom-db",
                    dest="custom_db",
                    type=str,
@@ -983,8 +990,8 @@ def setup_argument_parser():
                    dest="cmsearch_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2],
-                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits) (default: 1)")
+                   choices=[1, 2, 3],
+                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (e.g. RBFOX1, RBMS2, RC3H1 in --motif-db 1 and 2), with similar runtime as 1 (default: 1)")
     p_b.add_argument("--greatest-hits",
                    dest="greatest_hits",
                    default = False,
@@ -1075,6 +1082,17 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Do not produce transcript region occupancy heatmap plots in HTML report (default: False)")
+    p_b.add_argument("--no-prox-heatmap",
+                   dest="no_prox_heatmap",
+                   default = False,
+                   action = "store_true",
+                   help = "Do not calculate genomic proximities of input datasets (proximity heat map and closest dataset pairs table in HTML report) (default: False)")
+    p_b.add_argument("--prox-dist",
+                   dest="prox_dist",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help = "Maximum distance between the center positions of two --bed regions (on same strand) to count them as close to each other in the genomic proximity statistics (0 to 1000) (default: 50)")
     p_b.add_argument("--hk-gene-list",
                    dest="hk_gene_list",
                    type=str,
@@ -1273,6 +1291,13 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Also output .png plots as .pdf in plotting subfolder (default: False)")
+    p_b.add_argument("--plot-plotly-format",
+                   dest="plot_plotly_format",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["pdf", "svg", "png"],
+                   help="Additionally save plotly plots of HTML report in given image format(s) (next to their .html files in HTML report plots folder). Choose from pdf, svg, png, or set several (e.g. --plot-plotly-format pdf svg). svg is recommended for later editing (e.g. in Inkscape / Illustrator). Requires kaleido package (pip install -U kaleido), which also needs Chrome / Chromium (can be installed via plotly_get_chrome) (default: False, i.e., no additional image export)")
     p_b.add_argument("--plotly-js-mode",
                    dest="plotly_js_mode",
                    type=int,
@@ -1399,8 +1424,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database to use. 1: human RBP motifs (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 2: human RBP motifs + 23 ucRBP motifs (277 RBPs, 622 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 3: human RBP motifs from Ray et al. 2013 (80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to use. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
     p_ss.add_argument("--custom-db",
                    dest="custom_db",
                    type=str,
@@ -1548,8 +1573,8 @@ def setup_argument_parser():
                    dest="cmsearch_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2],
-                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits) (default: 1)")
+                   choices=[1, 2, 3],
+                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (e.g. RBFOX1, RBMS2, RC3H1 in --motif-db 1 and 2), with similar runtime as 1 (default: 1)")
     p_ss.add_argument("--greatest-hits",
                    dest="greatest_hits",
                    default = False,
@@ -1646,6 +1671,13 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Also output .png plots as .pdf in plotting subfolder (default: False)")
+    p_ss.add_argument("--plot-plotly-format",
+                   dest="plot_plotly_format",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["pdf", "svg", "png"],
+                   help="Additionally save plotly plots of HTML report in given image format(s) (next to their .html files in HTML report plots folder). Choose from pdf, svg, png, or set several (e.g. --plot-plotly-format pdf svg). svg is recommended for later editing (e.g. in Inkscape / Illustrator). Requires kaleido package (pip install -U kaleido), which also needs Chrome / Chromium (can be installed via plotly_get_chrome) (default: False, i.e., no additional image export)")
     p_ss.add_argument("--plotly-js-mode",
                    dest="plotly_js_mode",
                    type=int,
@@ -1832,8 +1864,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database to use. 1: human RBP motifs (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 2: human RBP motifs + 23 ucRBP motifs (277 RBPs, 622 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 3: human RBP motifs from Ray et al. 2013 (80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to use. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
     p_sl.add_argument("--custom-db",
                    dest="custom_db",
                    type=str,
@@ -1981,8 +2013,8 @@ def setup_argument_parser():
                    dest="cmsearch_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2],
-                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits) (default: 1)")
+                   choices=[1, 2, 3],
+                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (e.g. RBFOX1, RBMS2, RC3H1 in --motif-db 1 and 2), with similar runtime as 1 (default: 1)")
     p_sl.add_argument("--greatest-hits",
                    dest="greatest_hits",
                    default = False,
@@ -2173,8 +2205,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database to use. 1: human RBP motifs (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 2: human RBP motifs + 23 ucRBP motifs (277 RBPs, 622 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 3: human RBP motifs from Ray et al. 2013 (80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to use. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
     p_scr.add_argument("--custom-db",
                    dest="custom_db",
                    type=str,
@@ -2339,8 +2371,8 @@ def setup_argument_parser():
                    dest="cmsearch_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2],
-                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits) (default: 1)")
+                   choices=[1, 2, 3],
+                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (e.g. RBFOX1, RBMS2, RC3H1 in --motif-db 1 and 2), with similar runtime as 1 (default: 1)")
     p_scr.add_argument("--greatest-hits",
                    dest="greatest_hits",
                    default = False,
@@ -2630,6 +2662,13 @@ def setup_argument_parser():
                    metavar='int',
                    default=10,
                    help="Set top n matched sequences to be displayed in motif hit statistics HTML report (create via --plot-motifs) (default: 10)")
+    p_scr.add_argument("--plot-plotly-format",
+                   dest="plot_plotly_format",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["pdf", "svg", "png"],
+                   help="Additionally save plotly plots of HTML report in given image format(s) (next to their .html files in HTML report plots folder). Choose from pdf, svg, png, or set several (e.g. --plot-plotly-format pdf svg). svg is recommended for later editing (e.g. in Inkscape / Illustrator). Requires kaleido package (pip install -U kaleido), which also needs Chrome / Chromium (can be installed via plotly_get_chrome) (default: False, i.e., no additional image export)")
     p_scr.add_argument("--plotly-js-mode",
                    dest="plotly_js_mode",
                    type=int,
@@ -2719,8 +2758,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database to use. 1: human RBP motifs (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 2: human RBP motifs + 23 ucRBP motifs (277 RBPs, 622 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 3: human RBP motifs from Ray et al. 2013 (80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to use. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
     p_smr.add_argument("--custom-db",
                    dest="custom_db",
                    type=str,
@@ -2868,8 +2907,8 @@ def setup_argument_parser():
                    dest="cmsearch_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2],
-                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits) (default: 1)")
+                   choices=[1, 2, 3],
+                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (e.g. RBFOX1, RBMS2, RC3H1 in --motif-db 1 and 2), with similar runtime as 1 (default: 1)")
     p_smr.add_argument("--greatest-hits",
                    dest="greatest_hits",
                    default = False,
@@ -3063,8 +3102,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database to use. 1: human RBP motifs (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 2: human RBP motifs + 23 ucRBP motifs (277 RBPs, 622 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 3: human RBP motifs from Ray et al. 2013 (80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to use. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
     p_em.add_argument("--custom-db",
                    dest="custom_db",
                    type=str,
@@ -3234,6 +3273,11 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Set to allow annotation matched sampled sites (--bg-mode 1) to overlap. While not optimal, this can help to get desired number of samples if sampling space is tight (default: False)")
+    p_em.add_argument("--bg-same-genes",
+                   dest="bg_same_genes",
+                   default = False,
+                   action = "store_true",
+                   help = "Restrict annotation matched background sampling (--bg-mode 1) to genes overlapping with --in sites (or transcripts containing --in sites if --in sites are transcript sites). This controls for gene-specific sequence properties (e.g. GC content, repeat density), but reduces sampling space. Therefore the background size is capped at 10x the number of --in sites (overriding a larger --bg-min-size). If the sampling space of an annotation within these genes is exhausted, regions of the same annotation are sampled from all genes (transcripts), before resorting to the fallback annotation (default: False)")
     # p_em.add_argument("--bg-ada-sampling",
     #                dest="bg_adaptive_sampling",
     #                default = False,
@@ -3302,8 +3346,8 @@ def setup_argument_parser():
                    dest="cmsearch_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2],
-                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits) (default: 1)")
+                   choices=[1, 2, 3],
+                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (e.g. RBFOX1, RBMS2, RC3H1 in --motif-db 1 and 2), with similar runtime as 1 (default: 1)")
     p_em.add_argument("--greatest-hits",
                    dest="greatest_hits",
                    default = False,
@@ -3389,6 +3433,13 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Manually set MEME's FIMO --no-pgc option (required for MEME version >= 5.5.4). Make sure that MEME >= 5.5.4 is installed! (default: False)")
+    p_em.add_argument("--plot-plotly-format",
+                   dest="plot_plotly_format",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["pdf", "svg", "png"],
+                   help="Additionally save plotly plots of HTML report in given image format(s) (next to their .html files in HTML report plots folder). Choose from pdf, svg, png, or set several (e.g. --plot-plotly-format pdf svg). svg is recommended for later editing (e.g. in Inkscape / Illustrator). Requires kaleido package (pip install -U kaleido), which also needs Chrome / Chromium (can be installed via plotly_get_chrome) (default: False, i.e., no additional image export)")
     p_em.add_argument("--plotly-js-mode",
                    dest="plotly_js_mode",
                    type=int,
@@ -3472,8 +3523,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database to use. 1: human RBP motifs (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 2: human RBP motifs + 23 ucRBP motifs (277 RBPs, 622 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 3: human RBP motifs from Ray et al. 2013 (80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to use. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
     p_nm.add_argument("--custom-db",
                    dest="custom_db",
                    type=str,
@@ -3643,6 +3694,11 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Set to allow annotation matched sampled sites (--bg-mode 1) to overlap. While not optimal, this can help to get desired number of samples if sampling space is tight (default: False)")
+    p_nm.add_argument("--bg-same-genes",
+                   dest="bg_same_genes",
+                   default = False,
+                   action = "store_true",
+                   help = "Restrict annotation matched background sampling (--bg-mode 1) to genes overlapping with --in sites (or transcripts containing --in sites if --in sites are transcript sites). This controls for gene-specific sequence properties (e.g. GC content, repeat density), but reduces sampling space. Therefore the background size is capped at 10x the number of --in sites (overriding a larger --bg-min-size). If the sampling space of an annotation within these genes is exhausted, regions of the same annotation are sampled from all genes (transcripts), before resorting to the fallback annotation (default: False)")
     p_nm.add_argument("--bg-shuff-factor",
                    dest="bg_shuff_factor",
                    type=int,
@@ -3706,8 +3762,8 @@ def setup_argument_parser():
                    dest="cmsearch_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2],
-                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits) (default: 1)")
+                   choices=[1, 2, 3],
+                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (e.g. RBFOX1, RBMS2, RC3H1 in --motif-db 1 and 2), with similar runtime as 1 (default: 1)")
     p_nm.add_argument("--greatest-hits",
                    dest="greatest_hits",
                    default = False,
@@ -3798,6 +3854,13 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Manually set MEME's FIMO --no-pgc option (required for MEME version >= 5.5.4). Make sure that MEME >= 5.5.4 is installed! (default: False)")
+    p_nm.add_argument("--plot-plotly-format",
+                   dest="plot_plotly_format",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["pdf", "svg", "png"],
+                   help="Additionally save plotly plots of HTML report in given image format(s) (next to their .html files in HTML report plots folder). Choose from pdf, svg, png, or set several (e.g. --plot-plotly-format pdf svg). svg is recommended for later editing (e.g. in Inkscape / Illustrator). Requires kaleido package (pip install -U kaleido), which also needs Chrome / Chromium (can be installed via plotly_get_chrome) (default: False, i.e., no additional image export)")
     p_nm.add_argument("--plotly-js-mode",
                    dest="plotly_js_mode",
                    type=int,
@@ -4107,6 +4170,380 @@ def setup_argument_parser():
     #                help="Define to which chromosome ID style to convert chromosome IDs to. 1: do not change chromosome IDs. 2: convert to chr1,chr2,...,chrM style. 3: convert to 1,2,...,MT style (default: 1)")
 
     """
+    Repeat element analysis of genomic input regions.
+
+    """
+    p_rp = subparsers.add_parser('reps',
+                                help='Repeat element overlap analysis of genomic input regions')
+    p_rp.set_defaults(which='reps')
+    # Add required arguments group.
+    p_rpm = p_rp.add_argument_group("required arguments")
+    # Required arguments for reps.
+    p_rpm.add_argument("--in",
+                   dest="in_sites",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Genomic regions (e.g. CLIP-seq peak regions) to analyze for repeat element overlaps (BED format, 6-column)")
+    p_rpm.add_argument("--genome",
+                   dest="in_genome",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Genomic sequences file (currently supported formats: FASTA)")
+    p_rpm.add_argument("--gtf",
+                   dest="in_gtf",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Input GTF file with genomic region annotations, used for sampling annotation-matched background regions (i.e., background regions from same genomic region annotations as input regions, e.g. 3'UTR, CDS, intron classes)")
+    p_rpm.add_argument("--rep-bed",
+                   dest="rep_bed",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Repeat element annotations BED file (format: chr, start, end, repName;repClass;repFamily, score, strand; .bed or .bed.gz), e.g. created with ucsc_rmsk_to_bed.py from UCSC RepeatMasker (rmsk) table. Make sure chromosome IDs match --genome (see ucsc_rmsk_to_bed.py --chr-style)")
+    p_rpm.add_argument("--out",
+                   dest="out_folder",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Results output folder")
+    # Optional arguments for reps.
+    p_rp.add_argument("--ext",
+                   dest="ext_up_down",
+                   type=str,
+                   metavar='str',
+                   default="0",
+                   help="Up- and downstream extension of --in sites in nucleotides (nt). Set e.g. --ext 30 for 30 nt on both sides, or --ext 20,10 for different up- and downstream extension (default: 0)")
+    p_rp.add_argument("--rep-ol-mode",
+                   dest="rep_ol_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Define when an input / background region counts as overlapping a repeat element. 1: region center position lies inside the repeat (suited for transposable elements, which are typically longer than CLIP peak regions). 2: overlap >= --rep-min-ol nt (or whole repeat / region covered if shorter), more sensitive for short repeats (e.g. simple repeats) (default: 1)")
+    p_rp.add_argument("--rep-min-ol",
+                   dest="rep_min_ol",
+                   type=int,
+                   metavar='int',
+                   default=10,
+                   help="Minimum overlap in nt between region and repeat for --rep-ol-mode 2. If repeat or region is shorter than --rep-min-ol, it has to be fully covered (default: 10)")
+    p_rp.add_argument("--rep-bg-min-size",
+                   dest="rep_bg_min_size",
+                   type=int,
+                   metavar='int',
+                   default=5000,
+                   help="Minimum size of annotation-matched background set. Input set is multiplied until # of background regions >= --rep-bg-min-size. By default (background regions sampled from input region genes, see --rep-bg-all-genes), background size is capped at 10x the number of input regions (default: 5000)")
+    p_rp.add_argument("--rep-bg-all-genes",
+                   dest="rep_bg_all_genes",
+                   default = False,
+                   action = "store_true",
+                   help = "Sample annotation-matched background regions from all genes. By default, background regions are sampled from genes overlapping with input regions, which controls for gene-specific repeat densities (e.g. Alu elements are enriched in GC-rich, gene-dense regions, L1 elements in AT-rich regions). As this reduces sampling space, background size is capped at 10x the number of input regions (overriding a larger --rep-bg-min-size), and if the sampling space of an annotation within these genes is exhausted, regions of the same annotation are sampled from all genes (before resorting to the fallback annotation). Set --rep-bg-all-genes to sample from all genes right away, e.g. to also capture gene-level differences in repeat content (default: False)")
+    p_rp.add_argument("--rep-bg-mask-bed",
+                   dest="rep_bg_mask_bed",
+                   type=str,
+                   metavar='str',
+                   nargs='+',
+                   default=False,
+                   help="One or more BED files (.bed or .bed.gz, BED3 or BED6) with regions to exclude from background region sampling, e.g. low-mappability regions created with umap_low_mappability_bed.py (CLIP peaks cannot be called in regions where reads do not map uniquely, so background regions should not be sampled there either). Regions without strand information are applied to both strands (default: False)")
+    p_rp.add_argument("--rep-random-seed",
+                   dest="rep_random_seed",
+                   type=int,
+                   metavar='int',
+                   default=None,
+                   help="Set a fixed random seed number for background region sampling, to obtain reproducible results (default: None)")
+    p_rp.add_argument("--motif-db",
+                   dest="motif_db",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database used to find RBP motifs matching simple repeat units (simple repeat unit statistics). 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\"). Only sequence motifs are used (default: 1)")
+    p_rp.add_argument("--custom-db",
+                   dest="custom_db",
+                   type=str,
+                   metavar='str',
+                   default = False,
+                   help = "Provide custom motif database folder (instead of --motif-db). Alternatively, provide single files via --custom-db-meme, --custom-db-info. Only sequence motifs are used")
+    p_rp.add_argument("--custom-db-meme",
+                   dest="custom_db_meme",
+                   type=str,
+                   metavar='str',
+                   default = False,
+                   help = "Provide custom motif database MEME/DREME motif format file (plain text format, not XML) containing sequence motifs")
+    p_rp.add_argument("--custom-db-info",
+                   dest="custom_db_info",
+                   type=str,
+                   metavar='str',
+                   default = False,
+                   help = "Provide custom motif database info table file containing RBP ID -> motif ID -> motif type assignments")
+    p_rp.add_argument("--functions",
+                   dest="rbp_functions",
+                   type=str,
+                   metavar='str',
+                   nargs='+',
+                   default=False,
+                   help="Only use motifs of RBPs with given molecular functions (annotations available for most database RBPs). E.g. for RBPs in splicing regulation, set --functions SR (see rbpbench info for full function descriptions)")
+    p_rp.add_argument("--motif-min-len",
+                   dest="motif_min_len",
+                   type=int,
+                   metavar='int',
+                   default=False,
+                   help="Minimum MEME/DREME motif length to include. By default all database sequence motifs are used")
+    p_rp.add_argument("--motif-max-len",
+                   dest="motif_max_len",
+                   type=int,
+                   metavar='int',
+                   default=False,
+                   help="Maximum MEME/DREME motif length to include. By default all database sequence motifs are used")
+    p_rp.add_argument("--fimo-ntf-file",
+                   dest="fimo_user_ntf_file",
+                   type=str,
+                   metavar='str',
+                   default = False,
+                   help = "Provide FIMO nucleotide frequencies (FIMO option: --bfile) file (default: use internal frequencies file, see --fimo-ntf-mode)")
+    p_rp.add_argument("--fimo-ntf-mode",
+                   dest="fimo_ntf_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Set which internal nucleotide frequencies to use for FIMO search. 1: use frequencies from human ENSEMBL transcripts (excluding introns, A most prominent) 2: use frequencies from human ENSEMBL transcripts (including introns, resulting in lower G+C and T most prominent) 3: use uniform frequencies (same for every nucleotide) (default: 1)")
+    p_rp.add_argument("--fimo-pval",
+                   dest="fimo_pval",
+                   type=float,
+                   metavar='float',
+                   default=0.0005,
+                   help="FIMO p-value threshold (FIMO option: --thresh) for a motif to match a simple repeat unit (default: 0.0005)")
+    p_rp.add_argument("--plot-abs-paths",
+                   dest="plot_abs_paths",
+                   default = False,
+                   action = "store_true",
+                   help = "Store plot files with absolute paths in HTML files. Default is relative paths (default: False)")
+    p_rp.add_argument("--plot-plotly-format",
+                   dest="plot_plotly_format",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["pdf", "svg", "png"],
+                   help="Additionally save plotly plots of HTML report in given image format(s) (next to their .html files in HTML report plots folder). Choose from pdf, svg, png, or set several (e.g. --plot-plotly-format pdf svg). svg is recommended for later editing (e.g. in Inkscape / Illustrator). Requires kaleido package (pip install -U kaleido), which also needs Chrome / Chromium (can be installed via plotly_get_chrome) (default: False, i.e., no additional image export)")
+    p_rp.add_argument("--plotly-js-mode",
+                   dest="plotly_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3, 4, 5, 6, 7],
+                   help = "Define how to provide plotly .js file. 1: use online version via \"cdn\" (requires internet connection). 2: link to packaged plotly .js file. 3: copy plotly .js file to plots output folder. 4: include plotly .js code in plotly HTML. 5: put web version link and plotly plot codes into main HTML. 6: put local version link and plotly plot codes in main HTML. 7: put plotly js and plotly plot codes into main HTML! (default: 1)")
+    p_rp.add_argument("--sort-js-mode",
+                   dest="sort_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help = "Define how to provide sorttable.js file. 1: link to packaged .js file. 2: copy .js file to plots output folder. 3: include .js code in HTML (default: 1)")
+
+    """
+    Splicing analysis.
+
+    """
+    p_spl = subparsers.add_parser('splice',
+                                help='Check input sites for overlap with splicing events and regions')
+    p_spl.set_defaults(which='splice')
+    # Add required arguments group.
+    p_splm = p_spl.add_argument_group("required arguments")
+    p_spli = p_splm.add_mutually_exclusive_group(required=True)
+    # Required arguments for splice.
+    p_spli.add_argument("--in",
+                   dest="in_sites",
+                   type=str,
+                   metavar='str',
+                   help="Genomic regions (e.g. CLIP-seq peak regions) to check for overlap with splicing events and regions (BED format, 6-column)")
+    p_spli.add_argument("--in-table",
+                   dest="in_table",
+                   type=str,
+                   metavar='str',
+                   help="Input table to analyze several datasets (instead of --in), with two tab-separated columns: dataset ID, path to BED file (6-column). Dataset IDs need to be unique (e.g. RBFOX2_HepG2)")
+    p_splm.add_argument("--genome",
+                   dest="in_genome",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Genomic sequences file (currently supported formats: FASTA)")
+    p_splm.add_argument("--gtf",
+                   dest="in_gtf",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Input GTF file with transcript annotations (e.g. from GENCODE or Ensembl, all transcripts), used to define splicing events and regions, flanking exons, and control events")
+    p_splm.add_argument("--out",
+                   dest="out_folder",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Results output folder")
+    # Optional arguments for splice.
+    p_spl.add_argument("--data-id",
+                   dest="data_id",
+                   type=str,
+                   metavar='str',
+                   default="input",
+                   help="Dataset ID for --in sites (default: \"input\")")
+    p_spl.add_argument("--site-mode",
+                   dest="site_mode",
+                   type=int,
+                   default=2,
+                   choices=[1, 2, 3],
+                   help="Define which part of input regions to use for overlaps. 1: center position. 2: complete region. 3: upstream end position (e.g. for eCLIP, where the region start is often closest to the crosslink site) (default: 2)")
+    p_spl.add_argument("--ext",
+                   dest="ext_up_down",
+                   type=str,
+                   metavar='str',
+                   default="0",
+                   help="Up- and downstream extension of input sites (after --site-mode) in nucleotides (nt). Set e.g. --ext 30 for 30 nt on both sides, or --ext 20,10 for different up- and downstream extension (default: 0)")
+    p_spl.add_argument("--events",
+                   dest="events",
+                   type=str,
+                   metavar='str',
+                   nargs='+',
+                   default=False,
+                   help="One or more files with splicing events to test. Supported formats (automatically detected): rMATS output (SE, RI, A5SS, A3SS, MXE, *.MATS.JC.txt or *.MATS.JCEC.txt), IRFinder output (IRFinder-IR-dir.txt, IRFinder-IR-nondir.txt, or differential Audic and Claverie test output), or BED (6-column) with introns or exons (set --event-type). By default (no --events), splicing events are derived from --gtf")
+    p_spl.add_argument("--event-type",
+                   dest="event_type",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["RI", "SE"],
+                   help="Type of --events regions in BED format. RI: introns (e.g. retained introns). SE: exons (e.g. cassette exons). Set one type for all BED files, or one for each BED file")
+    p_spl.add_argument("--events-ctrl",
+                   dest="events_ctrl",
+                   type=str,
+                   metavar='str',
+                   nargs='+',
+                   default=False,
+                   help="BED file(s) with control regions for --events in BED format (one for each BED file, same order). By default, control events are selected from --gtf (RI: introns not annotated as retained, SE: constitutive exons), from the same genes, matched for GC content and lengths")
+    p_spl.add_argument("--gtf-events",
+                   dest="gtf_events",
+                   default = False,
+                   action = "store_true",
+                   help="If --events is set, also include the statistics for --gtf derived splicing events and regions (default: False)")
+    p_spl.add_argument("--all-genes",
+                   dest="all_genes",
+                   default = False,
+                   action = "store_true",
+                   help="For --gtf derived splicing events, use events from all genes. By default, only genes with input sites are used (for target and control events), since genes without sites are often not expressed (default: False)")
+    p_spl.add_argument("--ctrl-ratio",
+                   dest="ctrl_ratio",
+                   type=int,
+                   metavar='int',
+                   default=2,
+                   help="Maximum number of matched control events to select from --gtf for each target event (default: 2)")
+    p_spl.add_argument("--cobind-mode",
+                   dest="cobind_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Define how to calculate the expected number of events with input sites of two datasets (co-binding, requires --in-table with >= 2 datasets). 1: within each gene, given the number of events with sites of each dataset in the gene (strictest, accounts for gene expression). 2: over all events of genes with sites of both datasets. 3: over all events. Sites in deep introns are not used. NOTE that in modes 2 and 3, dataset pairs can appear co-bound only because their sites are in the same (expressed) genes (default: 1)")
+    p_spl.add_argument("--random-seed",
+                   dest="random_seed",
+                   type=int,
+                   metavar='int',
+                   default=1,
+                   help="Random seed for control event matching (defines order of target events) (default: 1)")
+    p_spl.add_argument("--ev-fdr",
+                   dest="ev_fdr",
+                   type=float,
+                   metavar='float',
+                   default=0.05,
+                   help="rMATS, IRFinder (differential): maximum FDR (IRFinder: BH-adjusted p-diff) of regulated events (default: 0.05)")
+    p_spl.add_argument("--ev-min-dpsi",
+                   dest="ev_min_dpsi",
+                   type=float,
+                   metavar='float',
+                   default=0.1,
+                   help="rMATS, IRFinder (differential): minimum absolute inclusion level difference (IRFinder: IR ratio difference) of regulated events (default: 0.1)")
+    p_spl.add_argument("--ev-ctrl-min-fdr",
+                   dest="ev_ctrl_min_fdr",
+                   type=float,
+                   metavar='float',
+                   default=0.5,
+                   help="rMATS, IRFinder (differential): minimum FDR of unchanged events (= control events) (default: 0.5)")
+    p_spl.add_argument("--ev-ctrl-max-dpsi",
+                   dest="ev_ctrl_max_dpsi",
+                   type=float,
+                   metavar='float',
+                   default=0.05,
+                   help="rMATS, IRFinder (differential): maximum absolute inclusion level difference of unchanged events (default: 0.05)")
+    p_spl.add_argument("--ev-min-reads",
+                   dest="ev_min_reads",
+                   type=float,
+                   metavar='float',
+                   default=10,
+                   help="rMATS: minimum average number of junction reads per replicate in both samples (default: 10)")
+    p_spl.add_argument("--ev-ir-min",
+                   dest="ev_ir_min",
+                   type=float,
+                   metavar='float',
+                   default=0.1,
+                   help="IRFinder (single sample): minimum IR ratio of retained introns (default: 0.1)")
+    p_spl.add_argument("--ev-ir-ctrl-max",
+                   dest="ev_ir_ctrl_max",
+                   type=float,
+                   metavar='float',
+                   default=0.01,
+                   help="IRFinder (single sample): maximum IR ratio of spliced introns (= control events) (default: 0.01)")
+    p_spl.add_argument("--ev-sample-labels",
+                   dest="ev_sample_labels",
+                   type=str,
+                   metavar='str',
+                   nargs=2,
+                   default=["sample 1", "sample 2"],
+                   help="Names of the two compared conditions for rMATS (sample 1 = --b1) or IRFinder differential output (sample 1 = condition A), used in report, e.g. --ev-sample-labels KD control (default: \"sample 1\" \"sample 2\")")
+    p_spl.add_argument("--intron-prox-len",
+                   dest="intron_prox_len",
+                   type=int,
+                   metavar='int',
+                   default=300,
+                   help="Length of proximal intron parts (distance to splice site in nt) (default: 300)")
+    p_spl.add_argument("--exon-flank-len",
+                   dest="exon_flank_len",
+                   type=int,
+                   metavar='int',
+                   default=100,
+                   help="Length of flanking exon parts to include (distance to splice site in nt) (default: 100)")
+    p_spl.add_argument("--tr-mode",
+                   dest="tr_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Define reference transcripts from --gtf (used to define introns, constitutive, and cassette exons). 1: transcripts with GENCODE_Primary tag (if not available: as 2). 2: transcripts with basic tag (if not available: as 3). 3: all transcripts. NOTE that the more transcripts are used, the more exons become cassette exons. Transcripts with biotypes retained_intron and nonsense_mediated_decay are only used to define retained introns and poison exon candidates (default: 1)")
+    p_spl.add_argument("--tr-list",
+                   dest="tr_list",
+                   type=str,
+                   metavar='str',
+                   default = False,
+                   help = "Supply file with transcript IDs (one ID per row), e.g. expressed transcripts, to define which transcripts to use from --gtf (instead of --tr-mode). Retained introns and poison exon candidates are then also only derived from these transcripts")
+    p_spl.add_argument("--plot-abs-paths",
+                   dest="plot_abs_paths",
+                   default = False,
+                   action = "store_true",
+                   help = "Store plot files with absolute paths in HTML files. Default is relative paths (default: False)")
+    p_spl.add_argument("--plot-plotly-format",
+                   dest="plot_plotly_format",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["pdf", "svg", "png"],
+                   help="Additionally save plotly plots of HTML report in given image format(s) (next to their .html files in HTML report plots folder). Requires kaleido package (pip install -U kaleido), which also needs Chrome / Chromium (default: False, i.e., no additional image export)")
+    p_spl.add_argument("--plotly-js-mode",
+                   dest="plotly_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3, 4, 5, 6, 7],
+                   help = "Define how to provide plotly .js file. 1: use online version via \"cdn\" (requires internet connection). 2: link to packaged plotly .js file. 3: copy plotly .js file to plots output folder. 4: include plotly .js code in plotly HTML. 5: put web version link and plotly plot codes into main HTML. 6: put local version link and plotly plot codes in main HTML. 7: put plotly js and plotly plot codes into main HTML! (default: 1)")
+    p_spl.add_argument("--sort-js-mode",
+                   dest="sort_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help = "Define how to provide sorttable.js file. 1: link to packaged .js file. 2: copy .js file to plots output folder. 3: include .js code in HTML (default: 1)")
+
+    """
     Run STREME on input sites for motif discovery.
     
     """
@@ -4210,8 +4647,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database used so search for motifs similar to --in. 1: human RBP motifs (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 2: human RBP motifs + 23 ucRBP motifs (277 RBPs, 622 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 3: human RBP motifs from Ray et al. 2013 (80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database used so search for motifs similar to --in. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
     p_to.add_argument("--custom-db",
                    dest="custom_db_meme",
                    type=str,
@@ -4418,8 +4855,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database to use. 1: human RBP motifs (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 2: human RBP motifs + 23 ucRBP motifs (277 RBPs, 622 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 3: human RBP motifs from Ray et al. 2013 (80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to use. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
     p_oe.add_argument("--fimo-ntf-file",
                    dest="fimo_user_ntf_file",
                    type=str,
@@ -4448,8 +4885,8 @@ def setup_argument_parser():
                    dest="cmsearch_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2],
-                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits) (default: 1)")
+                   choices=[1, 2, 3],
+                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (e.g. RBFOX1, RBMS2, RC3H1 in --motif-db 1 and 2), with similar runtime as 1 (default: 1)")
     p_oe.add_argument("--greatest-hits",
                    dest="greatest_hits",
                    default = False,
@@ -4559,8 +4996,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database to use. 1: human RBP motifs (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 2: human RBP motifs + 23 ucRBP motifs (277 RBPs, 622 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 3: human RBP motifs from Ray et al. 2013 (80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to use. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
     p_i.add_argument("--custom-db",
                    dest="custom_db",
                    type=str,
@@ -4578,32 +5015,37 @@ def specify_motif_db(motif_db_nr, db_path="./"):
     Returns
     sequence motif database file
     structure motif database file
+    RBP + motif infos file
     motif database string
 
-    motif_db_nr: motif database string
-    1: catrapid_omics_v2.1_human_6plus_ext
-    2: catrapid_omics_v2.1_human_6plus_ext_ucrbps
-    3: ray2013_human_rbps_rnacompete
-    File names:
-    1: catRAPID_omics_v2.1_6plus_motifs.weak_rounded.ext.meme
-    2: catRAPID_omics_v2.1_6plus_motifs.weak_rounded.ext.ucrbps.meme
-    3: Ray2013_rbp_Homo_sapiens.dna_encoded.meme
+    motif_db_nr: motif database number
+    1: human_rbp_motifs_compact (at most 2 sequence + 2 structure motifs per RBP, 
+       selected from 2)
+    2: human_rbp_motifs_comprehensive
+    Databases of earlier RBPBench versions (were 1, 2, 3 before):
+    11: catrapid_omics_v2.1_human_6plus_ext
+    12: catrapid_omics_v2.1_human_6plus_ext_ucrbps
+    13: ray2013_human_rbps_rnacompete (no structure motifs)
+
+    How databases 1 + 2 were built: see motif_db_check/build_motif_db_1_2.py
 
     """
 
-    seq_motifs_db_file = os.path.join(db_path, "catRAPID_omics_v2.1_6plus_motifs.weak_rounded.ext.meme")
-    str_motifs_db_file = os.path.join(db_path, "str_motifs.cm")
-    rbp2ids_file = os.path.join(db_path, "rbp_motif2name_ids.1.txt")
-    motif_db_str = "catrapid_omics_v2.1_human_6plus_ext"
-    if motif_db_nr == 2:
-        seq_motifs_db_file = os.path.join(db_path, "catRAPID_omics_v2.1_6plus_motifs.weak_rounded.ext.ucrbps.meme")
-        rbp2ids_file = os.path.join(db_path, "rbp_motif2name_ids.2.txt")
-        motif_db_str = "catrapid_omics_v2.1_human_6plus_ext_ucrbps"
-    if motif_db_nr == 3:
-        seq_motifs_db_file = os.path.join(db_path, "Ray2013_rbp_Homo_sapiens.dna_encoded.meme")
-        rbp2ids_file = os.path.join(db_path, "rbp_motif2name_ids.3.txt")
-        motif_db_str = "ray2013_human_rbps_rnacompete"
-        str_motifs_db_file = False
+    # motif_db_nr: [sequence motifs file, structure motifs file, motif database string]
+    motif_db_dic = {
+        1: ["human_rbp_motifs_compact.meme", "str_motifs.1.cm", "human_rbp_motifs_compact"],
+        2: ["human_rbp_motifs_comprehensive.meme", "str_motifs.2.cm", "human_rbp_motifs_comprehensive"],
+        11: ["catRAPID_omics_v2.1_6plus_motifs.weak_rounded.ext.meme", "str_motifs.11.cm", "catrapid_omics_v2.1_human_6plus_ext"],
+        12: ["catRAPID_omics_v2.1_6plus_motifs.weak_rounded.ext.ucrbps.meme", "str_motifs.12.cm", "catrapid_omics_v2.1_human_6plus_ext_ucrbps"],
+        13: ["Ray2013_rbp_Homo_sapiens.dna_encoded.meme", False, "ray2013_human_rbps_rnacompete"]
+    }
+    assert motif_db_nr in motif_db_dic, "invalid motif database number %s given" %(str(motif_db_nr))
+
+    seq_motifs_file, str_motifs_file, motif_db_str = motif_db_dic[motif_db_nr]
+    seq_motifs_db_file = os.path.join(db_path, seq_motifs_file)
+    str_motifs_db_file = os.path.join(db_path, str_motifs_file) if str_motifs_file else False
+    rbp2ids_file = os.path.join(db_path, "rbp_motif2name_ids.%i.txt" %(motif_db_nr))
+
     return seq_motifs_db_file, str_motifs_db_file, rbp2ids_file, motif_db_str
 
 
@@ -4614,12 +5056,9 @@ def get_local_tomtom_sim_file(motif_db_nr, db_path="./"):
     Get local TOMTOM motif pair similarities file path.
 
     """
-    tomtom_sim_file = os.path.join(db_path, "catRAPID_omics_v2.1_6plus_motifs.weak_rounded.ext.tomtom_sim.tsv.gz")
-    if motif_db_nr == 2:
-        tomtom_sim_file = os.path.join(db_path, "catRAPID_omics_v2.1_6plus_motifs.weak_rounded.ext.ucrbps.tomtom_sim.tsv.gz")
-    elif motif_db_nr == 3:
-        tomtom_sim_file = os.path.join(db_path, "Ray2013_rbp_Homo_sapiens.dna_encoded.tomtom_sim.tsv.gz")
-    return tomtom_sim_file
+    seq_motifs_db_file, _, _, _ = specify_motif_db(motif_db_nr, db_path=db_path)
+
+    return re.sub(r"\.meme$", ".tomtom_sim.tsv.gz", seq_motifs_db_file)
 
 
 ################################################################################
@@ -4659,6 +5098,11 @@ def main_search(args):
 
     print("Running for you in SEARCH mode ... ")
 
+    # Additional image export of plotly plots (checks kaleido availability).
+    if args.plot_plotly_format:
+        print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
+        benchlib.set_plotly_export_formats(args.plot_plotly_format)
+
 
     assert os.path.exists(args.in_sites), "--in file \"%s\" not found" % (args.in_sites)
     assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
@@ -4678,7 +5122,6 @@ def main_search(args):
     assert benchlib.boundary_check(args.kmer_pca_plot_k, 1, 7), "set --kmer-pca-plot-k expected to be >= 1 and <= 7"
     assert benchlib.boundary_check(args.kmer_enr_min_reg_perc, 0.0, 100.0), "set --kmer-enr-min-reg-perc expected to be >= 0.0 and <= 100.0"
     assert benchlib.boundary_check(args.kmer_enr_plot_k, 3, 6), "set --kmer-enr-plot-k expected to be >= 3 and <= 6"
-
     # Make sure 1,2 mers are in set.
     args.kmer_enr_k = sorted(set(args.kmer_enr_k) | {1, 2})
 
@@ -5555,9 +5998,21 @@ def main_search(args):
     #                                    empty_check=False,
     #                                    skip_n_seqs=False)
 
+    # Get lowercase (repeat) stats from input sequences.
+    # Mapping: region ID -> repeat nucleotide percentage of region (i.e. lowercase percentage, values from 0.0 to 100.0).
+    rep_stats_dic = {}
+    # Mapping: region ID -> list of repeat (lowercase) regions (start_0, end_0) in region sequence (for k-mer enrichment plot repeats track).
+    reg2rep_dic = {}
+
     out_seqs_dic = benchlib.read_fasta_into_dic_fast(filtered_sites_fa,
                                                      convert_seq_mode=2,  # convert to DNA.
+                                                     rep_stats_dic=rep_stats_dic,
+                                                     rep_regions_dic=reg2rep_dic,
                                                      id_check=True)
+
+    # No soft-masked regions in any input sequence (e.g. --genome not soft-masked) -> no repeats track.
+    if not any(reg2rep_dic.values()):
+        reg2rep_dic = None
 
     assert out_seqs_dic, "no sequences extracted from FASTA file for --in BED sites. Make sure to use compatible FASTA/BED files!"
 
@@ -5694,6 +6149,8 @@ def main_search(args):
             cmsh_mode = "--default"
         elif args.cmsearch_mode == 2:
             cmsh_mode = "--max"
+        elif args.cmsearch_mode == 3:
+            cmsh_mode = "--default --F6 0.001"
         else:
             assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
         cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
@@ -5936,7 +6393,6 @@ def main_search(args):
         print("WARNING: all site scores identical. Reported p-values meaningless! (i.e., equal 1.0)")
 
     wc_pval_dic = {}
-    wc_rbc_es_dic = {}
     wc_cl_es_dic = {}
 
     for rbp_id in regions_with_motifs_dic:
@@ -5973,8 +6429,9 @@ def main_search(args):
             wc_stat, wc_pval = benchlib.mann_whitney_u_test(hit_reg_scores, non_hit_reg_scores, alternative=wrs_alt_hypo)
             # wc_stat_less, wc_pval_less = benchlib.mann_whitney_u_test(hit_reg_scores, non_hit_reg_scores, alternative="less")
 
-            rbc_eff_size, cl_eff_size = benchlib.get_eff_sizes(hit_reg_scores, non_hit_reg_scores, wc_stat,
-                                                               round=True, round_n=4)
+            # Effect size: common language effect size (CL ES). RBC ES (= 2 * CL ES - 1) not used.
+            _, cl_eff_size = benchlib.get_eff_sizes(hit_reg_scores, non_hit_reg_scores, wc_stat,
+                                                    round=True, round_n=4)
 
             # rbc_eff_size = benchlib.calc_rbc_effect_size(c_hit_reg, c_non_hit_reg, wc_stat)
             # cl_eff_size = benchlib.calc_cl_effect_size(c_hit_reg, c_non_hit_reg, wc_stat)
@@ -5994,11 +6451,9 @@ def main_search(args):
             #print("non_hit_reg_scores:", non_hit_reg_scores)
             # search_rbps_dic[rbp_id].ks_pval = ks_pval
             search_rbps_dic[rbp_id].wc_pval = wc_pval
-            search_rbps_dic[rbp_id].wc_rbc_es = rbc_eff_size
             search_rbps_dic[rbp_id].wc_cl_es = cl_eff_size
             # search_rbps_dic[rbp_id].wc_pval_less = wc_pval_less
             wc_pval_dic[rbp_id] = wc_pval
-            wc_rbc_es_dic[rbp_id] = rbc_eff_size
             wc_cl_es_dic[rbp_id] = cl_eff_size
             
         # print("KS p-value (%s):" %(rbp_id), p_value)
@@ -6006,18 +6461,17 @@ def main_search(args):
 
     # Print out RBPs sorted by Wilcoxon p-value.
     sorted_wc_pval_dic = dict(sorted(wc_pval_dic.items(), key=lambda item: item[1], reverse=False))
-    print("Compact hit stats (RBP ID, # unique hits, Wilcoxon p-value, effect sizes (RBC, CL)):")
+    print("Compact hit stats (RBP ID, # unique hits, Wilcoxon p-value (effect size)):")
     for rbp_id, p_value in sorted_wc_pval_dic.items():
         # print("KS p-value (%s):" %(rbp_id), p_value)
         # print(rbp_id, ":", p_value)
         c_hits = search_rbps_dic[rbp_id].c_uniq_motif_hits
-        rbc_eff_size = wc_rbc_es_dic[rbp_id]
         cl_eff_size = wc_cl_es_dic[rbp_id]
         # ks_pval = search_rbps_dic[rbp_id].ks_pval
         # wc_pval_less = search_rbps_dic[rbp_id].wc_pval_less
         # print("RBP:", rbp_id, "# hits:", c_uniq_motif_hits, "KS p-value:", p_value)
         # print("%s\t%i\t%s\t%s" %(rbp_id, c_hits, str(p_value), str(wc_pval_less)))
-        print("%s\t%i\t%s (%s, %s)" %(rbp_id, c_hits, str(p_value), str(rbc_eff_size), str(cl_eff_size)))
+        print("%s\t%i\t%s (%s)" %(rbp_id, c_hits, str(p_value), str(cl_eff_size)))
     print("")
     """
     Output RBP hit stats (ie one row per RBP).
@@ -6050,7 +6504,7 @@ def main_search(args):
     rbp_stats_header = "data_id\tmethod_id\trun_id\tmotif_db\trbp_id\tc_regions\tmean_reg_len\tmedian_reg_len\tmin_reg_len\tmax_reg_len\t"
     rbp_stats_header += "called_reg_size\teffective_reg_size\tc_reg_with_hits\tperc_reg_with_hits\t"
     rbp_stats_header += "c_motif_hits\tc_uniq_motif_hits\tc_uniq_motif_nts\tperc_uniq_motif_nts_cal_reg\tperc_uniq_motif_nts_eff_reg\tuniq_motif_hits_cal_1000nt\t"
-    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\twc_rbc_eff_size\twc_cl_eff_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
+    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\teffect_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
     OUTSTATS.write(rbp_stats_header)
 
     for rbp_id in search_rbps_dic:
@@ -6070,7 +6524,6 @@ def main_search(args):
         uniq_motif_hits_cal_1000nt = search_rbps_dic[rbp_id].uniq_motif_hits_cal_1000nt
         uniq_motif_hits_eff_1000nt = search_rbps_dic[rbp_id].uniq_motif_hits_eff_1000nt
         wc_pval = search_rbps_dic[rbp_id].wc_pval
-        wc_rbc_es = search_rbps_dic[rbp_id].wc_rbc_es
         wc_cl_es = search_rbps_dic[rbp_id].wc_cl_es
         internal_id = search_rbps_dic[rbp_id].internal_id
 
@@ -6114,7 +6567,6 @@ def main_search(args):
         row_str += str(uniq_motif_hits_cal_1000nt) + "\t"
         row_str += str(uniq_motif_hits_eff_1000nt) + "\t"
         row_str += str(wc_pval) + "\t"
-        row_str += str(wc_rbc_es) + "\t"
         row_str += str(wc_cl_es) + "\t"
         row_str += seq_motif_ids + "\t"
         row_str += seq_motif_hits + "\t"
@@ -7071,6 +7523,10 @@ def main_search(args):
         add_annot_stats_dic["prom_ext_up"] = prom_ext_up
         add_annot_stats_dic["prom_ext_down"] = prom_ext_down
 
+        # Repeat region stats.
+        c_rep_regions, avg_rep_perc = benchlib.count_repeat_regions(rep_stats_dic)
+        add_annot_stats_dic["c_rep_regions"] = c_rep_regions
+        add_annot_stats_dic["avg_rep_perc"] = avg_rep_perc
 
         """
         Output region annotations.
@@ -7873,6 +8329,7 @@ def main_search(args):
                                     mrna_prof_dic=mrna_prof_dic,
                                     ei_ol_stats_dic=ei_ol_stats_dic,
                                     seq_motif_blocks_dic=seq_motif_blocks_dic,
+                                    str_motif_blocks_dic=str_motif_blocks_dic,
                                     reg2annot_dic=reg2annot_dic,
                                     annot2color_dic=annot2color_dic,
                                     goa_results_df=goa_results_df,
@@ -7880,6 +8337,7 @@ def main_search(args):
                                     html_report_out=html_report_out,
                                     reg_seq_str="regions",
                                     reg2seq_dic=out_seqs_dic,
+                                    reg2rep_dic=reg2rep_dic,
                                     reg2sc_dic=reg2sc_dic,
                                     kmer_enr_df=kmer_enr_df,
                                     reg_annot_fn=reg_annot_fn,
@@ -7984,6 +8442,11 @@ def main_batch(args):
     """
 
     print("Running for you in BATCH mode ... ")
+
+    # Additional image export of plotly plots (checks kaleido availability).
+    if args.plot_plotly_format:
+        print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
+        benchlib.set_plotly_export_formats(args.plot_plotly_format)
 
 
     assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
@@ -8298,11 +8761,35 @@ def main_batch(args):
     Check if RBP IDs are in database.
 
     """
-    for rbp_id in rbp_ids_list:
-        assert rbp_id in name2ids_dic, "given RBP ID \"%s\" not in motif database. Please provide RBP IDs with motifs in database (check available RBPs via rbpbench info)" %(rbp_id)
+    # RBP IDs not in the motif database are allowed. For their datasets, motif search 
+    # and motif hit statistics are skipped (motif-independent statistics are still reported).
+    no_motif_rbps_dic = {}
+    uc2rbp_id_dic = {}
+    for rbp_id in name2ids_dic:
+        uc2rbp_id_dic[rbp_id.upper()] = rbp_id
+
+    for idx, rbp_id in enumerate(rbp_ids_list):
+        if rbp_id in name2ids_dic:
+            continue
+        # IDs are used in output tables and (comma-separated) dataset IDs, so remove special characters.
+        new_rbp_id = benchlib.remove_special_chars_from_str(rbp_id)
+        assert new_rbp_id, "empty string after removing special chars from RBP ID \"%s\". Please provide alphanumeric string for RBP ID (- or _ are okay as well)" %(rbp_id)
+        if new_rbp_id != rbp_id:
+            print("NOTE: special characters removed from RBP ID \"%s\" (new RBP ID: \"%s\")" %(rbp_id, new_rbp_id))
+            rbp_ids_list[idx] = new_rbp_id
+        if new_rbp_id not in name2ids_dic:
+            no_motif_rbps_dic[new_rbp_id] = 1
+
+    for rbp_id in no_motif_rbps_dic:
+        print("WARNING: RBP ID \"%s\" not in motif database. Motif search + motif hit statistics are skipped for its dataset(s) (check available RBPs via rbpbench info)" %(rbp_id))
+        if rbp_id.upper() in uc2rbp_id_dic:
+            print("         Did you mean \"%s\"? (RBP IDs are case-sensitive)" %(uc2rbp_id_dic[rbp_id.upper()]))
+
+    if args.goa_only_cooc:
+        assert [rbp_id for rbp_id in rbp_ids_list if rbp_id in name2ids_dic], "--goa-only-cooc requires motif hits, but none of the given RBP IDs is in motif database"
 
     for rbp_id in rbp_ids_list:
-        for motif_id in name2ids_dic[rbp_id]:
+        for motif_id in name2ids_dic.get(rbp_id, []):
             found = 0
             if motif_id in seq_motif_blocks_dic:
                 found += 1
@@ -8397,6 +8884,7 @@ def main_batch(args):
     """
 
     # Process extension info.
+    assert benchlib.boundary_check(args.prox_dist, 0, 1000), "set --prox-dist expected to be >= 0 and <= 1000"
     ext_up, ext_down = benchlib.get_ext_parts(args.ext_up_down)
 
     args.ext_up = ext_up
@@ -8443,6 +8931,7 @@ def main_batch(args):
 
     # For gene/representative transcript region occupancy PCA plot.
     id2occ_list_dic = {}  # internal ID -> transcript/gene occupancy labels list.
+    id2centers_dic = {}  # internal ID -> region center positions per chromosome + strand.
     occ_mode = 1  # 1: binary occupancy, 2: continuous value occupancy.
     occ_all_tr = False  # Store all transcript occupancy values for PCA plot.
     id2occ_tr_ids_dic = {}  # internal ID -> transcript ID -> occupancy value.
@@ -8690,7 +9179,7 @@ def main_batch(args):
     rbp_stats_header = "data_id\tmethod_id\trun_id\tmotif_db\trbp_id\tc_regions\tmean_reg_len\tmedian_reg_len\tmin_reg_len\tmax_reg_len\t"
     rbp_stats_header += "called_reg_size\teffective_reg_size\tc_reg_with_hits\tperc_reg_with_hits\t"
     rbp_stats_header += "c_motif_hits\tc_uniq_motif_hits\tc_uniq_motif_nts\tperc_uniq_motif_nts_cal_reg\tperc_uniq_motif_nts_eff_reg\tuniq_motif_hits_cal_1000nt\t"
-    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\twc_rbc_eff_size\twc_cl_eff_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
+    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\teffect_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
     OUTRBPSTATS.write(rbp_stats_header)
 
     # Motif batch stats file.
@@ -8750,6 +9239,7 @@ def main_batch(args):
     id2c_regions_dic = {}  # Internal ID to number of sequences / regions in input BED file + numbers with hits, so format: [c_all, c_with_hits]
     id2reg_annot_dic = {}  # Store internal ID to region annotation dictionary (all sites, with and without hits).
     id2hit_reg_annot_dic = {}  # Store internal ID to region annotation dictionary (only sites with hits).
+    no_motif_int_ids_dic = {}  # Store internal IDs of datasets with RBP IDs not in motif database.
     id2infos_dic = {}  # Store internal ID to list containing RBP ID, data ID, method ID, database ID, BED file path.
     id2motif_enrich_stats_dic = {}  # Store internal ID to RBP motif enrichment stats dictionary.
     id2wc_pval_dic = {}  # Store internal ID to Wilcoxon rank-sum test p-value and effect sizes.
@@ -8796,9 +9286,10 @@ def main_batch(args):
         if method_ids_list:
             method_id = method_ids_list[idx]
 
-        # Motif IDs for search.
+        # Motif IDs for search (empty if RBP ID not in motif database).
+        rbp_has_motifs = rbp_id in name2ids_dic
         loaded_motif_ids_dic = {}
-        for motif_id in name2ids_dic[rbp_id]:
+        for motif_id in name2ids_dic.get(rbp_id, []):
             loaded_motif_ids_dic[motif_id] = motif_db_str
 
         # Store motif IDs for search.
@@ -8821,9 +9312,13 @@ def main_batch(args):
         id2infos_dic[internal_id] = [rbp_id, data_id, method_id, motif_db_str, bed_file_path]
         id2ol_annot_dic[internal_id] = {}
 
+        if not rbp_has_motifs:
+            print("RBP ID not in motif database. Skip motif search + motif hit statistics ... ")
+            no_motif_int_ids_dic[internal_id] = 1
+
         rbp = benchlib.RBP(rbp_id, internal_id)
 
-        for motif_id in name2ids_dic[rbp_id]:
+        for motif_id in name2ids_dic.get(rbp_id, []):
             if id2type_dic[motif_id] == "meme":
                 rbp.seq_motif_ids.append(motif_id)
                 motif_id2idx_dic[motif_id] = len(rbp.seq_motif_ids) - 1
@@ -8860,6 +9355,10 @@ def main_batch(args):
 
         assert reg_stats_dic["c_out"], "no --in BED sites remain after chromosome ID (or optionally score) filtering"
 
+        # Region center positions for genomic proximity statistics.
+        if not args.no_prox_heatmap:
+            id2centers_dic[internal_id] = benchlib.get_region_centers(reg2sc_dic)
+
         """
         Calculate effective size of genomic regions.
         
@@ -8890,8 +9389,11 @@ def main_batch(args):
         #                                             empty_check=False,
         #                                             skip_n_seqs=False)
 
+        rep_stats_dic = {}
+
         out_seqs_dic = benchlib.read_fasta_into_dic_fast(filtered_sites_fa,
                                                          convert_seq_mode=2,  # convert to DNA.
+                                                         rep_stats_dic=rep_stats_dic,
                                                          id_check=True)
 
         assert out_seqs_dic, "no sequences extracted from FASTA file for --in BED sites. Make sure to use compatible FASTA/BED files!"
@@ -8982,6 +9484,8 @@ def main_batch(args):
                 cmsh_mode = "--default"
             elif args.cmsearch_mode == 2:
                 cmsh_mode = "--max"
+            elif args.cmsearch_mode == 3:
+                cmsh_mode = "--default --F6 0.001"
             else:
                 assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
             cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
@@ -9235,55 +9739,55 @@ def main_batch(args):
 
         """
 
-        print("Calculate Wilcoxon rank-sum test statistics ... ")
+        if rbp_has_motifs:
 
-        # Check if all scores same (e.g. 0).
-        reg_scores_dic = {}
-        for reg_id in reg2sc_dic:
-            reg_scores_dic[reg2sc_dic[reg_id]] = 1
-        if len(reg_scores_dic) == 1:
-            print("WARNING: all site scores identical. Reported p-values meaningless! (i.e., equal 1.0)")
+            print("Calculate Wilcoxon rank-sum test statistics ... ")
 
-        hit_reg_scores = []
-        non_hit_reg_scores = []
+            # Check if all scores same (e.g. 0).
+            reg_scores_dic = {}
+            for reg_id in reg2sc_dic:
+                reg_scores_dic[reg2sc_dic[reg_id]] = 1
+            if len(reg_scores_dic) == 1:
+                print("WARNING: all site scores identical. Reported p-values meaningless! (i.e., equal 1.0)")
 
-        for reg_id in reg2sc_dic:
-            reg_sc = reg2sc_dic[reg_id] # float value.
-            if reg_id in regions_with_motifs_dic:
-                hit_reg_scores.append(reg_sc)
-            else:
-                non_hit_reg_scores.append(reg_sc)
+            hit_reg_scores = []
+            non_hit_reg_scores = []
 
-        wc_pval = 1.0
-        wc_rbc_es = 0.0
-        wc_cl_es = 0.0
-        # In case no regions without motif hits.
-        if not non_hit_reg_scores:
-            print("WARNING: all input regions contain motifs. Adding dummy scores (median) ... ")
-            dummy_val = statistics.median(hit_reg_scores)
-            hit_reg_scores.append(dummy_val)
-            non_hit_reg_scores.append(dummy_val)
+            for reg_id in reg2sc_dic:
+                reg_sc = reg2sc_dic[reg_id] # float value.
+                if reg_id in regions_with_motifs_dic:
+                    hit_reg_scores.append(reg_sc)
+                else:
+                    non_hit_reg_scores.append(reg_sc)
 
-        print("# hit regions:    ", len(hit_reg_scores))
-        print("# non-hit regions:", len(non_hit_reg_scores))
+            wc_pval = 1.0
+            wc_cl_es = 0.5  # 0.5: no effect.
+            # In case no regions without motif hits.
+            if not non_hit_reg_scores:
+                print("WARNING: all input regions contain motifs. Adding dummy scores (median) ... ")
+                dummy_val = statistics.median(hit_reg_scores)
+                hit_reg_scores.append(dummy_val)
+                non_hit_reg_scores.append(dummy_val)
 
-        if unique_motifs_dic:
-            wc_stat, wc_pval = benchlib.mann_whitney_u_test(hit_reg_scores, non_hit_reg_scores, alternative=wrs_alt_hypo)
+            print("# hit regions:    ", len(hit_reg_scores))
+            print("# non-hit regions:", len(non_hit_reg_scores))
 
-            wc_pval = benchlib.round_to_n_significant_digits_v2(wc_pval, 4)
-            rbp.wc_pval = wc_pval
-            # Get effect sizes.
-            wc_rbc_es, wc_cl_es = benchlib.get_eff_sizes(hit_reg_scores, non_hit_reg_scores, wc_stat,
-                                                         round=True, round_n=4)
+            if unique_motifs_dic:
+                wc_stat, wc_pval = benchlib.mann_whitney_u_test(hit_reg_scores, non_hit_reg_scores, alternative=wrs_alt_hypo)
 
-            rbp.wc_rbc_es = wc_rbc_es
-            rbp.wc_cl_es = wc_cl_es
+                wc_pval = benchlib.round_to_n_significant_digits_v2(wc_pval, 4)
+                rbp.wc_pval = wc_pval
+                # Get effect sizes.
+                _, wc_cl_es = benchlib.get_eff_sizes(hit_reg_scores, non_hit_reg_scores, wc_stat,
+                                                     round=True, round_n=4)
 
-        print("Compact hit stats (RBP ID, # unique hits, Wilcoxon p-value, effect sizes (RBC, CL)):")
-        print("%s\t%i\t%s (%s, %s)" %(rbp_id, rbp.c_uniq_motif_hits, str(wc_pval), str(wc_rbc_es), str(wc_cl_es)))
+                rbp.wc_cl_es = wc_cl_es
 
-        # Store RBP Wilcoxon rank-sum test p-value + effect sizes.
-        id2wc_pval_dic[internal_id] = [str(wc_pval), str(wc_rbc_es), str(wc_cl_es)]
+            print("Compact hit stats (RBP ID, # unique hits, Wilcoxon p-value (effect size)):")
+            print("%s\t%i\t%s (%s)" %(rbp_id, rbp.c_uniq_motif_hits, str(wc_pval), str(wc_cl_es)))
+
+            # Store RBP Wilcoxon rank-sum test p-value + effect size (common language effect size).
+            id2wc_pval_dic[internal_id] = [str(wc_pval), str(wc_cl_es)]
 
         """
         Motif enrichment test for regex motifs.
@@ -9304,8 +9808,7 @@ def main_batch(args):
                     non_hit_reg_scores.append(reg_sc)
 
             wc_pval = 1.0
-            wc_rbc_es = 0.0
-            wc_cl_es = 0.0
+            wc_cl_es = 0.5  # 0.5: no effect.
             # In case no regions without motif hits.
             if not non_hit_reg_scores:
                 print("WARNING: all input regions contain motifs. Adding dummy scores (median) ... ")
@@ -9322,33 +9825,35 @@ def main_batch(args):
                 wc_stat, wc_pval = benchlib.mann_whitney_u_test(hit_reg_scores, non_hit_reg_scores, alternative=wrs_alt_hypo)
                 wc_pval = benchlib.round_to_n_significant_digits_v2(wc_pval, 4)
                 # Get effect sizes.
-                wc_rbc_es, wc_cl_es = benchlib.get_eff_sizes(hit_reg_scores, non_hit_reg_scores, wc_stat,
-                                                             round=True, round_n=4)
+                _, wc_cl_es = benchlib.get_eff_sizes(hit_reg_scores, non_hit_reg_scores, wc_stat,
+                                                     round=True, round_n=4)
 
-            print("Compact hit stats (RBP ID, # unique hits, Wilcoxon p-value, effect sizes (RBC, CL)):")
-            print("regex\t%i\t%s (%s, %s)" %(c_uniq_regex_hits, str(wc_pval), str(wc_rbc_es), str(wc_cl_es)))
+            print("Compact hit stats (RBP ID, # unique hits, Wilcoxon p-value (effect size)):")
+            print("regex\t%i\t%s (%s)" %(c_uniq_regex_hits, str(wc_pval), str(wc_cl_es)))
 
             c_regex_hit_reg = len(hit_reg_scores)
             c_regex_no_hit_reg = len(non_hit_reg_scores)
 
-            id2regex_stats_dic[internal_id] = [c_regex_hit_reg, c_regex_no_hit_reg, c_uniq_regex_hits, wc_pval, wc_rbc_es, wc_cl_es]
+            id2regex_stats_dic[internal_id] = [c_regex_hit_reg, c_regex_no_hit_reg, c_uniq_regex_hits, wc_pval, wc_cl_es]
 
-            # Calculate Fisher exact test for regex vs RBP hits.
-            print("Calculate Fisher exact test statistics for --regex ... ")
+            if rbp_has_motifs:
 
-            table, avg_min_dist, perc_close_hits = benchlib.make_contingency_table_2x2_v2(
-                                                        region_rbp_binds_dic, 1, 0,
-                                                        rid2rbpidx2hcp_dic,
-                                                        max_motif_dist=args.max_motif_dist)
+                # Calculate Fisher exact test for regex vs RBP hits.
+                print("Calculate Fisher exact test statistics for --regex ... ")
 
-            odds_ratio, p_value = fisher_exact(table, alternative=fisher_alt_hypo)
+                table, avg_min_dist, perc_close_hits = benchlib.make_contingency_table_2x2_v2(
+                                                            region_rbp_binds_dic, 1, 0,
+                                                            rid2rbpidx2hcp_dic,
+                                                            max_motif_dist=args.max_motif_dist)
 
-            p_value = benchlib.round_to_n_significant_digits_v2(p_value, 4)
+                odds_ratio, p_value = fisher_exact(table, alternative=fisher_alt_hypo)
 
-            id2regex_stats_dic[internal_id].append(avg_min_dist)
-            id2regex_stats_dic[internal_id].append(perc_close_hits)
-            id2regex_stats_dic[internal_id].append(str(table))
-            id2regex_stats_dic[internal_id].append(str(p_value))
+                p_value = benchlib.round_to_n_significant_digits_v2(p_value, 4)
+
+                id2regex_stats_dic[internal_id].append(avg_min_dist)
+                id2regex_stats_dic[internal_id].append(perc_close_hits)
+                id2regex_stats_dic[internal_id].append(str(table))
+                id2regex_stats_dic[internal_id].append(str(p_value))
 
         """
         Output RBP hit stats (one row per RBP).
@@ -9364,7 +9869,6 @@ def main_batch(args):
         uniq_motif_hits_cal_1000nt = rbp.uniq_motif_hits_cal_1000nt
         uniq_motif_hits_eff_1000nt = rbp.uniq_motif_hits_eff_1000nt
         wc_pval = rbp.wc_pval
-        wc_rbc_es = rbp.wc_rbc_es
         wc_cl_es = rbp.wc_cl_es
 
         seq_motif_hits = ",".join(str(hc) for hc in rbp.seq_motif_hits)
@@ -9407,7 +9911,6 @@ def main_batch(args):
         row_str += str(uniq_motif_hits_cal_1000nt) + "\t"
         row_str += str(uniq_motif_hits_eff_1000nt) + "\t"
         row_str += str(wc_pval) + "\t"
-        row_str += str(wc_rbc_es) + "\t"
         row_str += str(wc_cl_es) + "\t"
         row_str += seq_motif_ids + "\t"
         row_str += seq_motif_hits + "\t"
@@ -9415,10 +9918,11 @@ def main_batch(args):
         row_str += str_motif_hits + "\t"
         row_str += internal_id + "\n"
 
-        OUTRBPSTATS.write(row_str)
+        if rbp_has_motifs:
+            OUTRBPSTATS.write(row_str)
 
-        # For motif enrichment stats table in HTML report.
-        id2motif_enrich_stats_dic[internal_id] = [c_reg_with_hits, perc_reg_with_hits, c_uniq_motif_hits, wc_pval, wc_rbc_es, wc_cl_es]
+            # For motif enrichment stats table in HTML report.
+            id2motif_enrich_stats_dic[internal_id] = [c_reg_with_hits, perc_reg_with_hits, c_uniq_motif_hits, wc_pval, wc_cl_es]
 
         """
         Output motif region stats (one row per motif hit).
@@ -9486,7 +9990,7 @@ def main_batch(args):
             # Store motif hit as BED.
             hit_id = "%s:%s-%s(%s)%s;%s" %(cmsh.chr_id, str(cmsh.start), str(cmsh.end), cmsh.strand, cmsh.motif_id, internal_id)
             if hit_id not in motif_reg_dic:
-                bed_row = "%s\t%i\t%i\t%s:%s;%i;%s:%s\t0\t%s\t-1.0\t-1.0\t%s\t%s\t-\t%s" %(cmsh.chr_id, cmsh.start-1, cmsh.end, rbp_id, cmsh.motif_id, uniq_count, cmsh.strand, method_id, data_id, str(cmsh.score), str(cmsh.e_value), matched_seq)
+                bed_row = "%s\t%i\t%i\t%s:%s;%i;%s:%s\t0\t%s\t-1.0\t-1.0\t%s\t%s\t-\t%s" %(cmsh.chr_id, cmsh.start-1, cmsh.end, rbp_id, cmsh.motif_id, uniq_count, method_id, data_id, cmsh.strand, str(cmsh.score), str(cmsh.e_value), matched_seq)
                 motif_reg_dic[hit_id] = bed_row
 
             row_str = data_id + "\t"
@@ -9579,10 +10083,15 @@ def main_batch(args):
                 # else:
                 #     print("# input regions overlapping with --add-annot-bed regions: %i" %(c_add_annot))
 
+            # Repeat region stats.
+            c_rep_regions, avg_rep_perc = benchlib.count_repeat_regions(rep_stats_dic)
+
             dsid2add_annot_stats_dic[internal_id] = {"c_outside_genes": c_outside_genes,
                                                      "c_inside_prom": c_inside_prom,
                                                      "c_add_annot": c_add_annot,
-                                                     "c_regions": c_regions}
+                                                     "c_regions": c_regions,
+                                                     "c_rep_regions": c_rep_regions,
+                                                     "avg_rep_perc": avg_rep_perc}
 
             # reg2annot_dic format right now: 
             # reg_id -> [annot_id, tr_id, border_dist, us_ds_label, annot_reg_len, exon_intron_nr]
@@ -9649,7 +10158,8 @@ def main_batch(args):
                 else:
                     id2hit_reg_annot_dic[internal_id][annot] = 1
 
-            id2occ_hits_tr_ids_dic[internal_id] = occ_hits_tr_ids_dic
+            if rbp_has_motifs:
+                id2occ_hits_tr_ids_dic[internal_id] = occ_hits_tr_ids_dic
 
             # Record transcript ID occupancies for all transcripts in --gtf annotation.
             if occ_all_tr:
@@ -9982,6 +10492,7 @@ def main_batch(args):
 
     """
 
+    prox_stats_out = os.path.join(args.out_folder, "dataset_proximity_stats.tsv")
     gene_occ_table_out = os.path.join(args.out_folder, "gene_region_occupancies.tsv")
 
     if args.in_gtf:
@@ -10121,12 +10632,15 @@ def main_batch(args):
         c_datasets = len(dataset_ids_list)
         assert c_datasets, "no datasets found to determine genes occupied in all datasets"
         assert len(id2occ_tr_ids_dic) == c_datasets, "number of datasets and id2occ_tr_ids_dic entries do not match"
-        assert len(id2occ_hits_tr_ids_dic) == c_datasets, "number of datasets and id2occ_hits_tr_ids_dic entries do not match"
+        assert len(id2occ_hits_tr_ids_dic) + len(no_motif_int_ids_dic) == c_datasets, "number of datasets and id2occ_hits_tr_ids_dic entries do not match"
 
         tid2c_dic = {}
         if args.goa_only_cooc:
             print("--goa-only-cooc set:")
             print("Use only genes covered by regions with motif hits from all datasets ...")
+            if no_motif_int_ids_dic:
+                print("WARNING: datasets with RBP IDs not in motif database (# = %i) are ignored for --goa-only-cooc" %(len(no_motif_int_ids_dic)))
+            c_datasets = len(id2occ_hits_tr_ids_dic)
             for internal_id in id2occ_hits_tr_ids_dic:
                 for tid in id2occ_hits_tr_ids_dic[internal_id]:
                     if tid in tid2c_dic:
@@ -10266,6 +10780,12 @@ def main_batch(args):
         print("Only one input dataset. Disable gene regions similarity heat map ... ")
         gene_occ_cooc_plot = False
 
+    prox_list = None
+    if id2centers_dic and len(id2centers_dic) > 1:
+        print("Calculate genomic proximities of input datasets ... ")
+        prox_list = benchlib.get_dataset_proximities(id2centers_dic, max_dist=args.prox_dist)
+        benchlib.output_dataset_proximities(prox_list, id2infos_dic, prox_stats_out)
+
     print("Create HTML report ... ")
     benchlib.batch_generate_html_report(args, dataset_ids_list, kmer_list,
                                         kmer_freqs_ll,
@@ -10281,6 +10801,7 @@ def main_batch(args):
                                         id2hk_gene_stats_dic=id2hk_gene_stats_dic,
                                         id2motif_enrich_stats_dic=id2motif_enrich_stats_dic,
                                         id2regex_stats_dic=id2regex_stats_dic,
+                                        no_motif_int_ids_dic=no_motif_int_ids_dic,
                                         regex_annot_dic=regex_annot_dic,
                                         id2occ_list_dic=id2occ_list_dic,
                                         gene_occ_cooc_plot=gene_occ_cooc_plot,
@@ -10291,6 +10812,7 @@ def main_batch(args):
                                         goa_stats_dic=goa_stats_dic,
                                         dsid2add_annot_stats_dic=dsid2add_annot_stats_dic,
                                         id2ol_annot_dic=id2ol_annot_dic,
+                                        prox_list=prox_list,
                                         kmer_enr_df=kmer_enr_df,
                                         plots_subfolder=plots_subfolder)
 
@@ -10322,7 +10844,7 @@ def main_batch(args):
 
         # Write header.
         header_annot_str = "\t".join(annot_list)
-        OUTRBP.write("rbp_id\tmethod_id\tdata_id\tc_hit_regions\tc_all_regions\tperc_hit_reg\twc_pval\twc_rbc_es\twc_cl_es\t%s\tinternal_id\n" %(header_annot_str))
+        OUTRBP.write("rbp_id\tmethod_id\tdata_id\tc_hit_regions\tc_all_regions\tperc_hit_reg\twc_pval\teffect_size\t%s\tinternal_id\n" %(header_annot_str))
         OUTALL.write("rbp_id\tmethod_id\tdata_id\tc_all_regions\t%s\tinternal_id\n" %(header_annot_str))
 
         for internal_id in id2reg_annot_dic:
@@ -10334,10 +10856,6 @@ def main_batch(args):
 
             id_infos = id2infos_dic[internal_id]
 
-            wc_pval = id2wc_pval_dic[internal_id][0]
-            wc_rbc_es = id2wc_pval_dic[internal_id][1]
-            wc_cl_es = id2wc_pval_dic[internal_id][2]
-
             rbp_id = id_infos[0]
             data_id = id_infos[1]
             method_id = id_infos[2]
@@ -10348,18 +10866,22 @@ def main_batch(args):
                 data_id = id_infos[2]
                 method_id = id_infos[3]
 
-            id_rbp_annot_list = []
-            for annot in annot_list:
-                perc_annot = 0.0
-                if annot in id2hit_reg_annot_dic[internal_id]:
-                    # Calculate percentage of annotation counts over RBP motif hit annotation counts.
-                    perc_annot = (id2hit_reg_annot_dic[internal_id][annot] / c_hit_regions) * 100
-                id_rbp_annot_list.append(perc_annot)
+            if internal_id not in no_motif_int_ids_dic:
+                wc_pval = id2wc_pval_dic[internal_id][0]
+                wc_cl_es = id2wc_pval_dic[internal_id][1]
 
-            perc_rbp_annot_str = "\t".join(str(round(perc, 2)) for perc in id_rbp_annot_list)
-            perc_hit_all = (c_hit_regions / c_all_regions) * 100
-            perc_hit_all = str(round(perc_hit_all, 2))
-            OUTRBP.write("%s\t%s\t%s\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\n" %(rbp_id, method_id, data_id, c_hit_regions, c_all_regions, perc_hit_all, wc_pval, wc_rbc_es, wc_cl_es, perc_rbp_annot_str, internal_id))
+                id_rbp_annot_list = []
+                for annot in annot_list:
+                    perc_annot = 0.0
+                    if annot in id2hit_reg_annot_dic[internal_id]:
+                        # Calculate percentage of annotation counts over RBP motif hit annotation counts.
+                        perc_annot = (id2hit_reg_annot_dic[internal_id][annot] / c_hit_regions) * 100
+                    id_rbp_annot_list.append(perc_annot)
+
+                perc_rbp_annot_str = "\t".join(str(round(perc, 2)) for perc in id_rbp_annot_list)
+                perc_hit_all = (c_hit_regions / c_all_regions) * 100
+                perc_hit_all = str(round(perc_hit_all, 2))
+                OUTRBP.write("%s\t%s\t%s\t%i\t%i\t%s\t%s\t%s\t%s\t%s\n" %(rbp_id, method_id, data_id, c_hit_regions, c_all_regions, perc_hit_all, wc_pval, wc_cl_es, perc_rbp_annot_str, internal_id))
 
             id_all_annot_list = []
             for annot in annot_list:
@@ -10421,6 +10943,8 @@ def main_batch(args):
         print("All region annotation stats .tsv:\n%s" %(all_annot_out))
         print("Gene region occupancies .tsv:\n%s" %(gene_occ_table_out))
 
+    if prox_list is not None:
+        print("Dataset proximity stats .tsv:\n%s" %(prox_stats_out))
     print("Batch report .html:\n%s" %(html_report_out))
     print("")
 
@@ -10821,6 +11345,11 @@ def main_searchseq(args):
     """
 
     print("Running for you in SEARCHSEQ mode ... ")
+
+    # Additional image export of plotly plots (checks kaleido availability).
+    if args.plot_plotly_format:
+        print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
+        benchlib.set_plotly_export_formats(args.plot_plotly_format)
 
 
     assert os.path.exists(args.in_seqs), "--in FASTA file \"%s\" not found" % (args.in_seqs)
@@ -11624,6 +12153,8 @@ def main_searchseq(args):
             cmsh_mode = "--default"
         elif args.cmsearch_mode == 2:
             cmsh_mode = "--max"
+        elif args.cmsearch_mode == 3:
+            cmsh_mode = "--default --F6 0.001"
         else:
             assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
         cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
@@ -11849,7 +12380,7 @@ def main_searchseq(args):
     rbp_stats_header = "data_id\tmethod_id\trun_id\tmotif_db\trbp_id\tc_regions\tmean_reg_len\tmedian_reg_len\tmin_reg_len\tmax_reg_len\t"
     rbp_stats_header += "called_reg_size\teffective_reg_size\tc_reg_with_hits\tperc_reg_with_hits\t"
     rbp_stats_header += "c_motif_hits\tc_uniq_motif_hits\tc_uniq_motif_nts\tperc_uniq_motif_nts_cal_reg\tperc_uniq_motif_nts_eff_reg\tuniq_motif_hits_cal_1000nt\t"
-    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\twc_rbc_eff_size\twc_cl_eff_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
+    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\teffect_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
     OUTSTATS.write(rbp_stats_header)
 
     for rbp_id in search_rbps_dic:
@@ -11869,10 +12400,8 @@ def main_searchseq(args):
         uniq_motif_hits_cal_1000nt = search_rbps_dic[rbp_id].uniq_motif_hits_cal_1000nt
         uniq_motif_hits_eff_1000nt = search_rbps_dic[rbp_id].uniq_motif_hits_eff_1000nt
         # wc_pval = search_rbps_dic[rbp_id].wc_pval
-        # wc_rbc_es = search_rbps_dic[rbp_id].wc_rbc_es
         # wc_cl_es = search_rbps_dic[rbp_id].wc_cl_es
         wc_pval = "-"
-        wc_rbc_es = "-"
         wc_cl_es = "-"
 
         internal_id = search_rbps_dic[rbp_id].internal_id
@@ -11917,7 +12446,6 @@ def main_searchseq(args):
         row_str += str(uniq_motif_hits_cal_1000nt) + "\t"
         row_str += str(uniq_motif_hits_eff_1000nt) + "\t"
         row_str += str(wc_pval) + "\t"
-        row_str += str(wc_rbc_es) + "\t"
         row_str += str(wc_cl_es) + "\t"
         row_str += seq_motif_ids + "\t"
         row_str += seq_motif_hits + "\t"
@@ -13540,6 +14068,8 @@ def main_searchlong(args):
             cmsh_mode = "--default"
         elif args.cmsearch_mode == 2:
             cmsh_mode = "--max"
+        elif args.cmsearch_mode == 3:
+            cmsh_mode = "--default --F6 0.001"
         else:
             assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
         cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
@@ -13766,7 +14296,7 @@ def main_searchlong(args):
     rbp_stats_header = "data_id\tmethod_id\trun_id\tmotif_db\trbp_id\tc_regions\tmean_reg_len\tmedian_reg_len\tmin_reg_len\tmax_reg_len\t"
     rbp_stats_header += "called_reg_size\teffective_reg_size\tc_reg_with_hits\tperc_reg_with_hits\t"
     rbp_stats_header += "c_motif_hits\tc_uniq_motif_hits\tc_uniq_motif_nts\tperc_uniq_motif_nts_cal_reg\tperc_uniq_motif_nts_eff_reg\tuniq_motif_hits_cal_1000nt\t"
-    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\twc_rbc_eff_size\twc_cl_eff_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
+    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\teffect_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
     OUTSTATS.write(rbp_stats_header)
 
     for rbp_id in search_rbps_dic:
@@ -13786,7 +14316,6 @@ def main_searchlong(args):
         uniq_motif_hits_cal_1000nt = search_rbps_dic[rbp_id].uniq_motif_hits_cal_1000nt
         uniq_motif_hits_eff_1000nt = search_rbps_dic[rbp_id].uniq_motif_hits_eff_1000nt
         wc_pval = "-"
-        wc_rbc_es = "-"
         wc_cl_es = "-"
         internal_id = search_rbps_dic[rbp_id].internal_id
 
@@ -13830,7 +14359,6 @@ def main_searchlong(args):
         row_str += str(uniq_motif_hits_cal_1000nt) + "\t"
         row_str += str(uniq_motif_hits_eff_1000nt) + "\t"
         row_str += wc_pval + "\t"
-        row_str += wc_rbc_es + "\t"
         row_str += wc_cl_es + "\t"
         row_str += seq_motif_ids + "\t"
         row_str += seq_motif_hits + "\t"
@@ -14320,6 +14848,11 @@ def main_searchrna(args):
     """
 
     print("Running for you in SEARCHRNA mode ... ")
+
+    # Additional image export of plotly plots (checks kaleido availability).
+    if args.plot_plotly_format:
+        print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
+        benchlib.set_plotly_export_formats(args.plot_plotly_format)
 
     assert os.path.exists(args.in_sites), "--in file \"%s\" not found" % (args.in_sites)
     assert os.path.exists(args.in_gtf), "--gtf file \"%s\" not found" % (args.in_gtf)
@@ -15426,6 +15959,8 @@ def main_searchrna(args):
             cmsh_mode = "--default"
         elif args.cmsearch_mode == 2:
             cmsh_mode = "--max"
+        elif args.cmsearch_mode == 3:
+            cmsh_mode = "--default --F6 0.001"
         else:
             assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
         cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
@@ -15652,7 +16187,7 @@ def main_searchrna(args):
     rbp_stats_header = "data_id\tmethod_id\trun_id\tmotif_db\trbp_id\tc_regions\tmean_reg_len\tmedian_reg_len\tmin_reg_len\tmax_reg_len\t"
     rbp_stats_header += "called_reg_size\teffective_reg_size\tc_reg_with_hits\tperc_reg_with_hits\t"
     rbp_stats_header += "c_motif_hits\tc_uniq_motif_hits\tc_uniq_motif_nts\tperc_uniq_motif_nts_cal_reg\tperc_uniq_motif_nts_eff_reg\tuniq_motif_hits_cal_1000nt\t"
-    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\twc_rbc_eff_size\twc_cl_eff_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
+    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\teffect_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
     OUTSTATS.write(rbp_stats_header)
 
     for rbp_id in search_rbps_dic:
@@ -15672,7 +16207,6 @@ def main_searchrna(args):
         uniq_motif_hits_cal_1000nt = search_rbps_dic[rbp_id].uniq_motif_hits_cal_1000nt
         uniq_motif_hits_eff_1000nt = search_rbps_dic[rbp_id].uniq_motif_hits_eff_1000nt
         wc_pval = search_rbps_dic[rbp_id].wc_pval
-        wc_rbc_es = search_rbps_dic[rbp_id].wc_rbc_es
         wc_cl_es = search_rbps_dic[rbp_id].wc_cl_es
         internal_id = search_rbps_dic[rbp_id].internal_id
 
@@ -15716,7 +16250,6 @@ def main_searchrna(args):
         row_str += str(uniq_motif_hits_cal_1000nt) + "\t"
         row_str += str(uniq_motif_hits_eff_1000nt) + "\t"
         row_str += str(wc_pval) + "\t"
-        row_str += str(wc_rbc_es) + "\t"
         row_str += str(wc_cl_es) + "\t"
         row_str += seq_motif_ids + "\t"
         row_str += seq_motif_hits + "\t"
@@ -16706,6 +17239,7 @@ def main_searchrna(args):
                                     reg_ids_list,
                                     seq_len_df=seq_len_df,
                                     seq_motif_blocks_dic=seq_motif_blocks_dic,
+                                    str_motif_blocks_dic=str_motif_blocks_dic,
                                     reg2annot_dic=reg2annot_dic,
                                     annot2color_dic=annot2color_dic,
                                     goa_results_df=goa_results_df,
@@ -17720,6 +18254,8 @@ def main_searchlongrna(args):
             cmsh_mode = "--default"
         elif args.cmsearch_mode == 2:
             cmsh_mode = "--max"
+        elif args.cmsearch_mode == 3:
+            cmsh_mode = "--default --F6 0.001"
         else:
             assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
         cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
@@ -17947,7 +18483,7 @@ def main_searchlongrna(args):
     rbp_stats_header = "data_id\tmethod_id\trun_id\tmotif_db\trbp_id\tc_regions\tmean_reg_len\tmedian_reg_len\tmin_reg_len\tmax_reg_len\t"
     rbp_stats_header += "called_reg_size\teffective_reg_size\tc_reg_with_hits\tperc_reg_with_hits\t"
     rbp_stats_header += "c_motif_hits\tc_uniq_motif_hits\tc_uniq_motif_nts\tperc_uniq_motif_nts_cal_reg\tperc_uniq_motif_nts_eff_reg\tuniq_motif_hits_cal_1000nt\t"
-    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\twc_rbc_eff_size\twc_cl_eff_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
+    rbp_stats_header += "uniq_motif_hits_eff_1000nt\twc_pval\teffect_size\tseq_motif_ids\tseq_motif_hits\tstr_motif_ids\tstr_motif_hits\tinternal_id\n"
     OUTSTATS.write(rbp_stats_header)
 
     for rbp_id in search_rbps_dic:
@@ -17967,7 +18503,6 @@ def main_searchlongrna(args):
         uniq_motif_hits_cal_1000nt = search_rbps_dic[rbp_id].uniq_motif_hits_cal_1000nt
         uniq_motif_hits_eff_1000nt = search_rbps_dic[rbp_id].uniq_motif_hits_eff_1000nt
         wc_pval = "-"
-        wc_rbc_es = "-"
         wc_cl_es = "-"
         internal_id = search_rbps_dic[rbp_id].internal_id
 
@@ -18011,7 +18546,6 @@ def main_searchlongrna(args):
         row_str += str(uniq_motif_hits_cal_1000nt) + "\t"
         row_str += str(uniq_motif_hits_eff_1000nt) + "\t"
         row_str += wc_pval + "\t"
-        row_str += wc_rbc_es + "\t"
         row_str += wc_cl_es + "\t"
         row_str += seq_motif_ids + "\t"
         row_str += seq_motif_hits + "\t"
@@ -18728,6 +19262,11 @@ def main_enmo(args):
     """
 
     print("Running for you in ENMO mode ... ")
+
+    # Additional image export of plotly plots (checks kaleido availability).
+    if args.plot_plotly_format:
+        print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
+        benchlib.set_plotly_export_formats(args.plot_plotly_format)
 
 
     assert os.path.exists(args.in_sites), "--in file \"%s\" not found" % (args.in_sites)
@@ -19663,11 +20202,17 @@ def main_enmo(args):
     size_factor = 1
 
     if args.bg_mode in [1, 2]:
-        if c_pos >= args.bg_min_size:
+        bg_min_size = args.bg_min_size
+        # With --bg-same-genes, cap background size at 10x input size (limited sampling space; 
+        # larger backgrounds add little power but can exhaust small annotation classes -> fallbacks).
+        if args.bg_mode == 1 and args.bg_same_genes and bg_min_size > 10 * c_pos:
+            bg_min_size = 10 * c_pos
+            print("--bg-same-genes set: cap background size at 10x # input regions (%i instead of --bg-min-size %i) ... " %(bg_min_size, args.bg_min_size))
+        if c_pos >= bg_min_size:
             shuffle_list.append(filtered_sites_bed)
             c_pos_total = c_pos
         else:
-            while c_pos_total < args.bg_min_size:
+            while c_pos_total < bg_min_size:
                 shuffle_list.append(filtered_sites_bed)
                 size_factor += 1
                 c_pos_total += c_pos
@@ -19958,6 +20503,7 @@ def main_enmo(args):
                     in_sites_bed_path=bg_shuffle_in_bed,
                     bg_excl_bed_path=bg_excl_bed,
                     random_seed=args.random_seed,
+                    same_genes=args.bg_same_genes,
                     no_sampled_overlap=no_sampled_overlap)
 
         elif args.bg_mode == 2:
@@ -20335,6 +20881,8 @@ def main_enmo(args):
         cmsh_mode = "--default"
     elif args.cmsearch_mode == 2:
         cmsh_mode = "--max"
+    elif args.cmsearch_mode == 3:
+        cmsh_mode = "--default --F6 0.001"
     else:
         assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
     cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
@@ -20649,7 +21197,7 @@ def main_enmo(args):
     sig_motif_ids_list = []  # significant motif IDs list.
 
     COSOUT = open(enmo_stats_out, "w")
-    COSOUT.write("motif_id\trbp_id\tc_in_fg\tc_not_in_fg\tc_in_bg\tc_not_in_bg\tfisher_pval\tfisher_pval_corr\n")
+    COSOUT.write("motif_id\trbp_id\tc_in_fg\tc_not_in_fg\tc_in_bg\tc_not_in_bg\tfisher_pval\tfisher_pval_corr\tc_hits_fg\tc_hits_bg\tperc_in_fg\tperc_in_bg\tlog2_enr\n")
 
     for idx, motif_id in enumerate(motif_ids_list):
 
@@ -20660,6 +21208,11 @@ def main_enmo(args):
         c_not_in_fg = con_table[0][1]
         c_in_bg = con_table[1][0]
         c_not_in_bg = con_table[1][1]
+        c_hits_fg = motif_enrich_stats_dic[motif_id].c_pos_hits
+        c_hits_bg = motif_enrich_stats_dic[motif_id].c_neg_hits
+        perc_in_fg = round(c_in_fg / (c_in_fg + c_not_in_fg) * 100, 2)
+        perc_in_bg = round(c_in_bg / (c_in_bg + c_not_in_bg) * 100, 2)
+        log2_enr = round(benchlib.calc_shrunk_log2_enrichment(c_in_fg, c_in_fg + c_not_in_fg, c_in_bg, c_in_bg + c_not_in_bg), 3)
         
         p_value_corr = benchlib.round_to_n_significant_digits_v2(p_value_corr, 4)
 
@@ -20673,7 +21226,7 @@ def main_enmo(args):
             sig_motif_ids_list.append(motif_id)
         c_all_fisher_pval += 1
 
-        COSOUT.write("%s\t%s\t%i\t%i\t%i\t%i\t%s\t%s\n" %(motif_id, rbp_id, c_in_fg, c_not_in_fg, c_in_bg, c_not_in_bg, str(p_value), str(p_value_corr)))
+        COSOUT.write("%s\t%s\t%i\t%i\t%i\t%i\t%s\t%s\t%i\t%i\t%s\t%s\t%s\n" %(motif_id, rbp_id, c_in_fg, c_not_in_fg, c_in_bg, c_not_in_bg, str(p_value), str(p_value_corr), c_hits_fg, c_hits_bg, str(perc_in_fg), str(perc_in_bg), str(log2_enr)))
 
     COSOUT.close()
 
@@ -21130,6 +21683,7 @@ def main_enmo(args):
     benchlib.enmo_generate_html_report(args, motif_enrich_stats_dic, 
                                        seq_motif_blocks_dic,
                                        benchlib_path,
+                                       str_motif_blocks_dic=str_motif_blocks_dic,
                                        df_pval=df_pval,
                                        pval_cont_lll=pval_cont_lll,
                                        motif_pair2sim_dic=motif_pair2sim_dic,
@@ -21188,6 +21742,11 @@ def main_nemo(args):
     """
 
     print("Running for you in NEMO mode ... ")
+
+    # Additional image export of plotly plots (checks kaleido availability).
+    if args.plot_plotly_format:
+        print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
+        benchlib.set_plotly_export_formats(args.plot_plotly_format)
 
     assert os.path.exists(args.in_sites), "--in file \"%s\" not found" % (args.in_sites)
     assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
@@ -22181,11 +22740,17 @@ def main_nemo(args):
     c_pos = len(pos_seqs_dic)
     c_pos_total = 0
     if args.bg_mode in [1, 2]:
-        if c_pos >= args.bg_min_size:
+        bg_min_size = args.bg_min_size
+        # With --bg-same-genes, cap background size at 10x input size (limited sampling space; 
+        # larger backgrounds add little power but can exhaust small annotation classes -> fallbacks).
+        if args.bg_mode == 1 and args.bg_same_genes and bg_min_size > 10 * c_pos:
+            bg_min_size = 10 * c_pos
+            print("--bg-same-genes set: cap background size at 10x # input regions (%i instead of --bg-min-size %i) ... " %(bg_min_size, args.bg_min_size))
+        if c_pos >= bg_min_size:
             shuffle_list.append(filtered_sites_bed)
             c_pos_total = c_pos
         else:
-            while c_pos_total < args.bg_min_size:
+            while c_pos_total < bg_min_size:
                 shuffle_list.append(filtered_sites_bed)
                 c_pos_total += c_pos
     elif args.bg_mode == 3:
@@ -22475,6 +23040,7 @@ def main_nemo(args):
                     random_seed=args.random_seed,
                     gid2gio_dic=gid2gio_dic,
                     new_reg_ids=False,  # to preserve negative IDs in format: pos1;neg1 pos1;neg2 ...
+                    same_genes=args.bg_same_genes,
                     no_sampled_overlap=no_sampled_overlap)
 
         elif args.bg_mode == 2:
@@ -22930,6 +23496,8 @@ def main_nemo(args):
         cmsh_mode = "--default"
     elif args.cmsearch_mode == 2:
         cmsh_mode = "--max"
+    elif args.cmsearch_mode == 3:
+        cmsh_mode = "--default --F6 0.001"
     else:
         assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
     cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
@@ -23380,7 +23948,7 @@ def main_nemo(args):
     sig_motif_ids_list = []  # significant motif IDs list.
 
     COSOUT = open(nemo_stats_out, "w")
-    COSOUT.write("motif_id\trbp_id\tc_in_fg\tc_not_in_fg\tc_in_bg\tc_not_in_bg\tpos_avg_dist\tpos_max_dist\tpos_max_dist_c\tneg_avg_dist\tneg_max_dist\tneg_max_dist_c\tfisher_pval\tfisher_pval_corr\n")
+    COSOUT.write("motif_id\trbp_id\tc_in_fg\tc_not_in_fg\tc_in_bg\tc_not_in_bg\tpos_avg_dist\tpos_max_dist\tpos_max_dist_c\tneg_avg_dist\tneg_max_dist\tneg_max_dist_c\tfisher_pval\tfisher_pval_corr\tc_hits_fg\tc_hits_bg\tperc_in_fg\tperc_in_bg\tlog2_enr\n")
 
     for idx, motif_id in enumerate(motif_ids_list):
 
@@ -23391,6 +23959,11 @@ def main_nemo(args):
         c_not_in_fg = con_table[0][1]
         c_in_bg = con_table[1][0]
         c_not_in_bg = con_table[1][1]
+        c_hits_fg = motif_enrich_stats_dic[motif_id].c_pos_hits
+        c_hits_bg = motif_enrich_stats_dic[motif_id].c_neg_hits
+        perc_in_fg = round(c_in_fg / (c_in_fg + c_not_in_fg) * 100, 2)
+        perc_in_bg = round(c_in_bg / (c_in_bg + c_not_in_bg) * 100, 2)
+        log2_enr = round(benchlib.calc_shrunk_log2_enrichment(c_in_fg, c_in_fg + c_not_in_fg, c_in_bg, c_in_bg + c_not_in_bg), 3)
         
         p_value_corr = benchlib.round_to_n_significant_digits_v2(p_value_corr, 4)
 
@@ -23415,7 +23988,7 @@ def main_nemo(args):
             sig_motif_ids_list.append(motif_id)
         c_all_fisher_pval += 1
 
-        COSOUT.write("%s\t%s\t%i\t%i\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(motif_id, rbp_id, c_in_fg, c_not_in_fg, c_in_bg, c_not_in_bg, pos_set_avg_center_dist, pos_set_max_center_dist, pos_set_max_center_dist_c, neg_set_avg_center_dist, neg_set_max_center_dist, neg_set_max_center_dist_c, str(p_value), str(p_value_corr)))
+        COSOUT.write("%s\t%s\t%i\t%i\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%i\t%i\t%s\t%s\t%s\n" %(motif_id, rbp_id, c_in_fg, c_not_in_fg, c_in_bg, c_not_in_bg, pos_set_avg_center_dist, pos_set_max_center_dist, pos_set_max_center_dist_c, neg_set_avg_center_dist, neg_set_max_center_dist, neg_set_max_center_dist_c, str(p_value), str(p_value_corr), c_hits_fg, c_hits_bg, str(perc_in_fg), str(perc_in_bg), str(log2_enr)))
 
     COSOUT.close()
 
@@ -23852,6 +24425,7 @@ def main_nemo(args):
     benchlib.nemo_generate_html_report(args, motif_enrich_stats_dic, 
                                        seq_motif_blocks_dic,
                                        benchlib_path,
+                                       str_motif_blocks_dic=str_motif_blocks_dic,
                                        df_pval=df_pval,
                                        pval_cont_lll=pval_cont_lll,
                                        motif_pair2sim_dic=motif_pair2sim_dic,
@@ -24750,6 +25324,944 @@ def main_isocomp(args):
     print("")
     print("Regex hits in transcript sequences .bed:\n%s" %(hits_bed_out))
     print("Compared isoforms .tsv:\n%s" %(compared_isoforms_out))
+    print("")
+
+
+################################################################################
+
+def load_seq_motif_db(args, db_path):
+    """
+    Load sequence (MEME) motifs from built-in (--motif-db) or custom motif 
+    database (--custom-db, or --custom-db-meme + --custom-db-info), 
+    optionally filtered by RBP functions (--functions) and motif lengths 
+    (--motif-min-len, --motif-max-len). Structure motifs (covariance 
+    models) are not loaded.
+
+    Return dictionary with:
+    "seq_motif_blocks_dic": motif ID -> MEME motif block
+    "motif_ids": list of selected motif IDs
+    "id2name_dic": motif ID -> RBP ID
+    "motif_db_str": motif database string
+    "c_rbps": number of RBPs with selected motifs
+
+    """
+    seq_motifs_db_file, _, rbp2ids_file, motif_db_str = specify_motif_db(args.motif_db, db_path=db_path)
+    if args.custom_db:
+        assert not args.custom_db_meme and not args.custom_db_info, "--custom-db folder set incompatible with --custom-db-meme / --custom-db-info. Provide custom motif database either via folder (--custom-db) or as single files"
+        seq_motifs_db_file, _, rbp2ids_file = specify_custom_motif_db(args.custom_db)
+        motif_db_str = "custom"
+    if args.custom_db_meme or args.custom_db_info:
+        assert args.custom_db_meme and args.custom_db_info, "--custom-db-meme and --custom-db-info both needed to define custom motif database"
+        assert os.path.exists(args.custom_db_meme), "--custom-db-meme file \"%s\" not found" %(args.custom_db_meme)
+        assert os.path.exists(args.custom_db_info), "--custom-db-info file \"%s\" not found" %(args.custom_db_info)
+        seq_motifs_db_file = args.custom_db_meme
+        rbp2ids_file = args.custom_db_info
+        motif_db_str = "custom"
+    assert os.path.exists(seq_motifs_db_file), "no sequence motifs file (MEME format) found for selected motif database (%s)" %(seq_motifs_db_file)
+
+    name2ids_dic, _, _, name2fids_dic, _, _ = benchlib.get_rbp_id_mappings(rbp2ids_file)
+    id2name_dic = {}
+    for rbp_id in name2ids_dic:
+        for motif_id in name2ids_dic[rbp_id]:
+            id2name_dic[motif_id] = rbp_id
+
+    seq_motif_blocks_dic = benchlib.read_in_meme_motifs(seq_motifs_db_file, empty_check=True)
+    for motif_id in seq_motif_blocks_dic:
+        assert motif_id in id2name_dic, "MEME motif ID \"%s\" not found in motif database info table (RBP ID -> motif ID mapping)" %(motif_id)
+
+    motif_ids = sorted(seq_motif_blocks_dic)
+
+    # Filter by RBP functions.
+    if args.rbp_functions:
+        fid2desc_dic, _ = benchlib.get_fid2desc_mapping(os.path.join(db_path, "rbp_function_list.32728246.tsv"))
+        for fid in args.rbp_functions:
+            assert fid in fid2desc_dic, "function ID \"%s\" provided via --functions not found in internal function ID -> description mapping. Please provide valid function IDs (see rbpbench info for a detailed description)" %(fid)
+        motif_ids = [mid for mid in motif_ids
+                     if any(fid in name2fids_dic.get(id2name_dic[mid], []) for fid in args.rbp_functions)]
+        assert motif_ids, "no sequence motifs left after filtering by --functions"
+
+    # Filter by motif lengths.
+    if args.motif_min_len or args.motif_max_len:
+        if args.motif_min_len and args.motif_max_len:
+            assert args.motif_min_len <= args.motif_max_len, "set --motif-min-len needs to be <= --motif-max-len!"
+        id2len_dic = benchlib.get_seq_motif_lengths(seq_motif_blocks_dic)
+        motif_ids = [mid for mid in motif_ids
+                     if (not args.motif_min_len or id2len_dic[mid] >= args.motif_min_len)
+                     and (not args.motif_max_len or id2len_dic[mid] <= args.motif_max_len)]
+        assert motif_ids, "no sequence motifs left after length filtering (--motif-min-len, --motif-max-len)"
+
+    return {"seq_motif_blocks_dic": seq_motif_blocks_dic,
+            "motif_ids": motif_ids,
+            "id2name_dic": id2name_dic,
+            "motif_db_str": motif_db_str,
+            "c_rbps": len(set(id2name_dic[mid] for mid in motif_ids))}
+
+
+################################################################################
+
+def main_reps(args):
+    """
+    Repeat element overlap analysis of genomic input regions
+    (input regions vs. annotation-matched background regions).
+
+    """
+
+    print("Running for you in REPS mode ... ")
+
+    # Additional image export of plotly plots (checks kaleido availability).
+    if args.plot_plotly_format:
+        print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
+        benchlib.set_plotly_export_formats(args.plot_plotly_format)
+
+    assert os.path.exists(args.in_sites), "--in file \"%s\" not found" % (args.in_sites)
+    assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
+    assert os.path.exists(args.in_gtf), "--gtf file \"%s\" not found" % (args.in_gtf)
+    assert os.path.exists(args.rep_bed), "--rep-bed file \"%s\" not found" % (args.rep_bed)
+    assert benchlib.boundary_check(args.rep_bg_min_size, 1, 200000), "set --rep-bg-min-size expected to be >= 1 and <= 200000"
+    assert benchlib.boundary_check(args.rep_min_ol, 1, 10000), "set --rep-min-ol expected to be >= 1 and <= 10000"
+    if args.rep_bg_mask_bed:
+        for mask_bed in args.rep_bg_mask_bed:
+            assert os.path.exists(mask_bed), "--rep-bg-mask-bed file \"%s\" not found" % (mask_bed)
+
+    # Check --in BED format.
+    benchlib.bed_check_format(args.in_sites, param_str="--in")
+
+    benchlib_path = os.path.dirname(benchlib.__file__)
+    db_path = os.path.join(benchlib_path, "content")
+
+    """
+    Sequence motifs (to find RBP motifs matching simple repeat units).
+
+    """
+    assert benchlib.is_tool("fimo"), "fimo not in PATH"
+    fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt.txt")
+    if args.fimo_ntf_mode == 2:
+        fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt_with_introns.txt")
+    elif args.fimo_ntf_mode == 3:
+        fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.uniform.txt")
+    if args.fimo_user_ntf_file:
+        fimo_freqs_file = args.fimo_user_ntf_file
+    assert os.path.exists(fimo_freqs_file), "set FIMO nucleotide frequencies file \"%s\" not found" % (fimo_freqs_file)
+    assert args.fimo_pval > 0 and args.fimo_pval <= 1, "set --fimo-pval expected to be > 0 and <= 1"
+    # Same FIMO parameters as in search (MEME >= 5.5.4: --no-pgc to produce same results).
+    fimo_params = "--norc --verbosity 1 --skip-matched-sequence --text"
+    check, _ = benchlib.check_tool_version("meme -version", "5.5.4")
+    if check:
+        fimo_params += " --no-pgc"
+
+    print("Load sequence motifs ... ")
+    motif_db_res = load_seq_motif_db(args, db_path)
+    args.motif_db_str = motif_db_res["motif_db_str"]
+    print("# sequence motifs used:", len(motif_db_res["motif_ids"]))
+    print("# RBPs with motifs:    ", motif_db_res["c_rbps"])
+
+    """
+    Output files.
+
+    """
+    if not os.path.exists(args.out_folder):
+        os.makedirs(args.out_folder)
+
+    filtered_sites_bed = os.path.join(args.out_folder, "in_sites.filtered.bed")
+    settings_file = os.path.join(args.out_folder, "settings.rbpbench_reps.out")
+    html_report_out = os.path.join(args.out_folder, "report.rbpbench_reps.html")
+    if args.plot_abs_paths:
+        html_report_out = os.path.join(os.path.abspath(args.out_folder), "report.rbpbench_reps.html")
+    if os.path.exists(html_report_out):
+        os.remove(html_report_out)
+
+    """
+    Get chromosome IDs + lengths from --genome, guess chromosome ID style.
+
+    """
+    print("Get --genome chromosome IDs + lengths ... ")
+    chr_len_dic = benchlib.get_fasta_seq_lengths(args.in_genome)
+    assert chr_len_dic, "no sequences found in --genome FASTA"
+    chr_ids_dic = {chr_id: 1 for chr_id in chr_len_dic}
+    print("Guess chromosome ID style (based on --genome FASTA headers) ... ")
+    chr_style = benchlib.guess_chr_id_style(chr_ids_dic)
+
+    """
+    Filter / extend --in genomic regions BED file.
+
+    """
+    ext_up, ext_down = benchlib.get_ext_parts(args.ext_up_down)
+    args.ext_up = ext_up
+    args.ext_down = ext_down
+
+    print("Preprocess --in sites ... ")
+    reg_stats_dic = benchlib.bed_filter_extend_bed(args.in_sites, filtered_sites_bed,
+                                          ext_up=ext_up,
+                                          ext_down=ext_down,
+                                          remove_dupl=True,
+                                          chr_ids_dic=chr_ids_dic,
+                                          chr_len_dic=chr_len_dic,
+                                          use_region_ids=True)  # Output col4 ID in format: chr20:62139082-62139128(-)
+
+    print("# --in regions pre-filtering:  ", reg_stats_dic["c_in"])
+    print("# --in regions post-filtering: ", reg_stats_dic["c_out"])
+    print("# regions with invalid chr_id: ", reg_stats_dic["c_chr_filter"])
+    print("# duplicated regions removed:  ", reg_stats_dic["c_dupl_filter"])
+
+    assert reg_stats_dic["c_out"], "no --in BED sites remain after chromosome ID filtering. Make sure chromosome IDs in --genome FASTA and --in BED files are compatible (i.e., \"chr1\" vs. \"1\" notation)"
+
+    """
+    Read in gene + transcript infos from --gtf (most prominent transcripts).
+
+    """
+    print("Read in gene features from --gtf ... ")
+    tr2gid_dic = {}
+    tr_types_dic = {}
+    gid2gio_dic = benchlib.gtf_read_in_gene_infos(args.in_gtf,
+                                                  tr2gid_dic=tr2gid_dic,
+                                                  tr_types_dic=tr_types_dic,
+                                                  check_chr_ids_dic=chr_ids_dic,
+                                                  chr_style=chr_style,
+                                                  empty_check=False)
+    assert gid2gio_dic, "no gene infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
+    print("# gene features read in from --gtf:", len(gid2gio_dic))
+
+    tr_ids_dic = benchlib.select_mpts_from_gene_infos(gid2gio_dic,
+                            basic_tag=False,
+                            ensembl_canonical_tag=False,
+                            prior_basic_tag=True,
+                            prior_mane_select=True,
+                            prior_lncrna_primary_tag=True,
+                            only_tsl=False)
+    assert tr_ids_dic, "most prominent transcript selection from gene infos failed. Please contact developers"
+    print("# of transcript IDs (most prominent transcripts): ", len(tr_ids_dic))
+
+    print("Check minus-strand exon order in --gtf ... ")
+    correct_min_ex_order = benchlib.gtf_check_exon_order(args.in_gtf)
+
+    print("Read in transcript infos from --gtf ... ")
+    tid2tio_dic = benchlib.gtf_read_in_transcript_infos(args.in_gtf,
+                                                        tr_ids_dic=tr_ids_dic,
+                                                        correct_min_ex_order=correct_min_ex_order,
+                                                        chr_style=chr_style,
+                                                        empty_check=False)
+    assert tid2tio_dic, "no transcript infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
+    print("# transcript features read in from --gtf:", len(tid2tio_dic))
+
+    """
+    Repeat element overlap statistics (--rep-bed).
+
+    Compare repeat overlaps of input regions with annotation-matched background regions.
+
+    """
+    rep_stats_out = os.path.join(args.out_folder, "repeat_overlap_stats.tsv")
+    rep_unit_stats_out = os.path.join(args.out_folder, "simple_repeat_unit_stats.tsv")
+    rep_annot_stats_out = os.path.join(args.out_folder, "repeat_annotation_stats.tsv")
+    rep_annot_min_c = 10  # Min # input regions with annotation for per-annotation statistics.
+    rep_annot_max_cols = 20  # Max # repeat families (+ orientation) for per-annotation statistics.
+
+
+    print("Repeat element overlap statistics ... ")
+
+    # Check chromosome ID compatibility (first rows of --rep-bed).
+    rep_chr_ids_dic = {}
+    rep_bed_open = gzip.open if args.rep_bed.endswith(".gz") else open
+    with rep_bed_open(args.rep_bed, "rt") as f:
+        for idx, line in enumerate(f):
+            if idx >= 10000:
+                break
+            cols = line.strip().split("\t")
+            if len(cols) >= 6:
+                rep_chr_ids_dic[cols[0]] = 1
+                benchlib.get_rep_ol_key_labels(cols[3])  # Check column 4 format.
+    assert rep_chr_ids_dic, "no valid BED6 rows found in --rep-bed file"
+    assert any(chr_id in chr_ids_dic for chr_id in rep_chr_ids_dic), "--rep-bed chromosome IDs (e.g. %s) not found in --genome. Please provide compatible files (see ucsc_rmsk_to_bed.py --chr-style)" %(", ".join(sorted(rep_chr_ids_dic)[:3]))
+
+    rep_out_folder = os.path.join(args.out_folder, "repeat_bg")
+    if not os.path.exists(rep_out_folder):
+        os.makedirs(rep_out_folder)
+
+    rep_bg_excl_bed = os.path.join(rep_out_folder, "background_excluded_regions.bed")
+    rep_bg_shuffle_in_bed = os.path.join(rep_out_folder, "background_shuffle_in.bed")
+    rep_bg_bed = os.path.join(rep_out_folder, "background_regions.bed")
+
+    # No background regions sampled from input regions.
+    benchlib.merge_files([filtered_sites_bed], rep_bg_excl_bed)
+
+    # Additional mask regions (e.g. low-mappability regions).
+    mask_info = ""
+    if args.rep_bg_mask_bed:
+        print("Add --rep-bg-mask-bed regions to background exclusion regions ... ")
+        rep_bg_mask_bed = os.path.join(rep_out_folder, "background_mask_regions.tmp.bed")
+        mask_stats = benchlib.bed_prepare_mask_regions(args.rep_bg_mask_bed, chr_len_dic, rep_bg_mask_bed)
+        print("# mask regions read in:                    %i" %(mask_stats["c_in"]))
+        print("# mask regions on chromosomes not in --genome: %i" %(mask_stats["c_unknown_chr"]))
+        assert mask_stats["c_out"], "no valid --rep-bg-mask-bed regions found (chromosome IDs compatible with --genome?)"
+        # Input regions overlapping mask regions (same strand), for information.
+        c_in_masked = benchlib.bed_intersect_files_count_lines(filtered_sites_bed, rep_bg_mask_bed, params="-s -u")
+        print("# input regions overlapping mask regions:   %i" %(c_in_masked))
+        benchlib.merge_files([filtered_sites_bed, rep_bg_mask_bed], rep_bg_excl_bed)
+        os.remove(rep_bg_mask_bed)
+        mask_info = "Background regions were not sampled from regions supplied via --rep-bg-mask-bed (%s), e.g. low-mappability regions." %(", ".join(os.path.basename(f) for f in args.rep_bg_mask_bed))
+
+    # Sample background regions from input region genes (default) or all genes (--rep-bg-all-genes).
+    same_genes = not args.rep_bg_all_genes
+
+    # Multiply input set until >= --rep-bg-min-size.
+    c_in_regions = benchlib.count_lines_in_file(filtered_sites_bed)
+    assert c_in_regions, "no filtered input regions for --rep-bed statistics"
+    rep_bg_min_size = args.rep_bg_min_size
+    # Same genes sampling: cap background size at 10x input size (limited sampling space).
+    if same_genes and rep_bg_min_size > 10 * c_in_regions:
+        rep_bg_min_size = 10 * c_in_regions
+        print("Background sampling from input region genes: cap background size at 10x # input regions (%i instead of --rep-bg-min-size %i) ... " %(rep_bg_min_size, args.rep_bg_min_size))
+    shuffle_list = [filtered_sites_bed]
+    while len(shuffle_list) * c_in_regions < rep_bg_min_size:
+        shuffle_list.append(filtered_sites_bed)
+    benchlib.merge_files(shuffle_list, rep_bg_shuffle_in_bed)
+    print("# background regions to sample:", len(shuffle_list) * c_in_regions)
+
+    # Add gene_s and gene_e to tio (for gene region annotations).
+    for tid in tid2tio_dic:
+        gid = tr2gid_dic[tid]
+        tid2tio_dic[tid].gene_s = gid2gio_dic[gid].gene_s
+        tid2tio_dic[tid].gene_e = gid2gio_dic[gid].gene_e
+
+    print("Sample annotation-matched background regions ... ")
+    sampling_res = benchlib.sample_matched_annotation_random_regions(
+            tid2tio_dic, chr_len_dic, rep_out_folder,
+            genomic_sites=True,
+            use_ncrna_class_map=True,
+            neg_seqs_bed_path=rep_bg_bed,
+            in_sites_bed_path=rep_bg_shuffle_in_bed,
+            bg_excl_bed_path=rep_bg_excl_bed,
+            random_seed=args.rep_random_seed,
+            no_sampled_overlap=True,
+            same_genes=same_genes)
+
+    c_bg_regions = benchlib.count_lines_in_file(rep_bg_bed)
+    assert c_bg_regions, "no background regions sampled for --rep-bed statistics. Please contact developers"
+
+    # Background sampling info for report (from sampling summary).
+    sampling_summary = sampling_res["summary"]
+    c_bg_sampled = sampling_summary["sampled"]
+    c_bg_alt_pool = sampling_summary.get("alt_pool_sampled", 0)
+    c_bg_fallback = sampling_summary["fallback_sampled"]
+    if same_genes:
+        bg_genes_info = "Background regions were sampled from genes overlapping with input regions (to sample from all genes, set --rep-bg-all-genes), "
+        bg_genes_info += "which controls for gene-specific repeat densities (e.g. Alu elements are enriched in GC-rich, gene-dense regions), "
+        bg_genes_info += "i.e., differences reflect repeat overlaps within the bound genes rather than between bound and other genes. "
+        bg_genes_info += "Background size is capped at 10x the number of input regions. "
+        if c_bg_alt_pool:
+            bg_genes_info += "Since the sampling space of some annotations within these genes was exhausted, %i of %i background regions (%.2f%%) were sampled from other genes (same annotation, or fallback annotation if exhausted as well). " %(c_bg_alt_pool, c_bg_sampled, c_bg_alt_pool / c_bg_sampled * 100)
+    else:
+        bg_genes_info = "Background regions were sampled from all genes (--rep-bg-all-genes), i.e., differences can also reflect gene-level differences in repeat content between bound and other genes. "
+    if c_bg_fallback:
+        bg_genes_info += "%i of %i background regions (%.2f%%) were sampled from fallback annotation intron_10001-plus (sampling space of requested annotation exhausted). " %(c_bg_fallback, c_bg_sampled, c_bg_fallback / c_bg_sampled * 100)
+
+    print("Overlap input and background regions with --rep-bed repeat elements ... ")
+    set2units_dic = {}
+    set2c_dic, set2hits_dic = benchlib.get_repeat_overlaps({"fg": filtered_sites_bed, "bg": rep_bg_bed},
+                                                          args.rep_bed, rep_out_folder,
+                                                          ol_mode=args.rep_ol_mode,
+                                                          min_ol=args.rep_min_ol,
+                                                          set2units_dic=set2units_dic)
+
+    rep_enr_rows = benchlib.calc_repeat_enrichment_stats(set2hits_dic["fg"], set2hits_dic["bg"],
+                                                         set2c_dic["fg"], set2c_dic["bg"])
+    benchlib.output_repeat_enrichment_stats(rep_enr_rows, rep_stats_out)
+
+    # Simple repeat units (on region / RNA strand, canonical rotation).
+    print("Simple repeat unit statistics ... ")
+    rep_unit_rows = benchlib.calc_repeat_enrichment_stats(
+        {("unit", unit, "unstranded"): idxs for unit, idxs in set2units_dic["fg"].items()},
+        {("unit", unit, "unstranded"): idxs for unit, idxs in set2units_dic["bg"].items()},
+        set2c_dic["fg"], set2c_dic["bg"])
+    # RBP motifs matching simple repeat units (FIMO on tandem repeat unit sequences).
+    print("Get RBP motifs matching simple repeat units ... ")
+    unit2motifs_dic = benchlib.get_repeat_unit_motif_matches([r["label"] for r in rep_unit_rows],
+                                                             motif_db_res["seq_motif_blocks_dic"],
+                                                             motif_db_res["motif_ids"],
+                                                             rep_out_folder,
+                                                             pval_thr=args.fimo_pval,
+                                                             nt_freqs_file=fimo_freqs_file,
+                                                             fimo_params=fimo_params)
+    unit2rbps_dic = benchlib.get_repeat_unit_rbp_matches(unit2motifs_dic, motif_db_res["id2name_dic"])
+    print("# simple repeat units with matching RBP motifs: %i (of %i)" %(len(unit2rbps_dic), len(rep_unit_rows)))
+    benchlib.output_simple_repeat_unit_stats(rep_unit_rows, rep_unit_stats_out,
+                                             unit2rbps_dic=unit2rbps_dic)
+
+    # Repeat family statistics per region annotation.
+    print("Repeat family statistics per region annotation ... ")
+    # Input region annotations (as assigned for background sampling, input regions = first pos IDs of oversampled input).
+    pos_id2annot_id_dic = sampling_res["pos_id2annot_id_dic"]
+    fg_idx2annot = [pos_id2annot_id_dic["pos%i" %(i + 1)] for i in range(set2c_dic["fg"])]
+    # Background region annotations (actually sampled annotation).
+    bg_id2annot_dic = {smp["id"]: smp["annotation"] for smp in sampling_summary["samples"]}
+    bg_idx2annot = []
+    with open(rep_bg_bed) as f:
+        for line in f:
+            cols = line.strip().split("\t")
+            if len(cols) < 6:
+                continue
+            bg_idx2annot.append(bg_id2annot_dic[cols[3]])
+    assert len(bg_idx2annot) == set2c_dic["bg"], "# background regions != # background region annotations. Please contact developers"
+    rep_annot_keys = benchlib.get_rep_annot_heatmap_keys(rep_enr_rows, max_cols=rep_annot_max_cols)
+    rep_annot_rows = benchlib.calc_repeat_annot_enrichment_stats(set2hits_dic["fg"], set2hits_dic["bg"],
+                                                                 fg_idx2annot, bg_idx2annot,
+                                                                 rep_annot_keys,
+                                                                 min_c_fg=rep_annot_min_c)
+    benchlib.output_repeat_annot_enrichment_stats(rep_annot_rows, rep_annot_stats_out)
+
+    bg_note = mask_info
+    if set2c_dic["fg"] < 30:
+        bg_note += " **NOTE** that the number of input regions is small (< 30), i.e., statistical power to detect enrichments is limited."
+
+    rep_enr_info = {
+        "c_fg": set2c_dic["fg"],
+        "c_bg": set2c_dic["bg"],
+        "bg_note": bg_note,
+        "bg_genes_info": bg_genes_info,
+        "out_tsv_name": os.path.basename(rep_stats_out),
+        "unit_tsv_name": os.path.basename(rep_unit_stats_out),
+        "unit2rbps_dic": unit2rbps_dic,
+        "c_motifs": len(motif_db_res["motif_ids"]),
+        "c_motif_rbps": motif_db_res["c_rbps"],
+        "motif_db_str": motif_db_res["motif_db_str"],
+        "fimo_pval": args.fimo_pval,
+        "annot_tsv_name": os.path.basename(rep_annot_stats_out),
+        "annot_min_c": rep_annot_min_c,
+        "annot_max_cols": rep_annot_max_cols,
+        "ol_mode": args.rep_ol_mode,
+        "min_ol": args.rep_min_ol,
+    }
+
+    # Console summary (top entries).
+    print("# input regions:     ", set2c_dic["fg"])
+    print("# background regions:", set2c_dic["bg"])
+    print("Top repeat overlap statistics (repeat, orientation, % input, % background, log2 enrichment, adj. p-value):")
+    for r in rep_enr_rows[:10]:
+        print("%s\t%s\t%s\t%s\t%.3f\t%.3g" %(r["label"], r["orientation"], str(r["perc_fg_ol"]), str(r["perc_bg_ol"]), r["log2_enr"], r["adj_pval"]))
+
+
+
+    """
+    Generate HTML report.
+
+    """
+    print("Create report ... ")
+    benchlib.reps_generate_html_report(args, rep_enr_rows, rep_enr_info, benchlib_path,
+                                       rep_unit_rows=rep_unit_rows,
+                                       rep_annot_rows=rep_annot_rows,
+                                       html_report_out=html_report_out)
+
+    """
+    Output parameter settings.
+
+    """
+    print("Output parameter settings ... ")
+    with open(settings_file, "w") as out:
+        for arg in vars(args):
+            out.write("%s\t%s\n" %(arg, str(getattr(args, arg))))
+
+    """
+    Inform about outputs.
+
+    """
+    print("")
+    print("OUTPUT FILES")
+    print("============")
+    print("")
+    print("Run parameter settings:\n%s" %(settings_file))
+    print("Filtered input regions .bed:\n%s" %(filtered_sites_bed))
+    print("Background regions .bed:\n%s" %(rep_bg_bed))
+    print("Repeat overlap stats .tsv:\n%s" %(rep_stats_out))
+    print("Simple repeat unit stats .tsv:\n%s" %(rep_unit_stats_out))
+    print("Repeat overlap stats per region annotation .tsv:\n%s" %(rep_annot_stats_out))
+    print("Repeat elements analysis report .html:\n%s" %(html_report_out))
+    print("")
+
+
+################################################################################
+
+def main_splice(args):
+    """
+    Splicing analysis: compare input site overlaps between target and control
+    splicing events, for each event subregion (splice sites, proximal introns, ..).
+
+    Event sets:
+    --events: rMATS, IRFinder, BED.
+    --gtf: cassette exons, microexons, poison exon candidates, retained introns.
+
+    """
+
+    print("Running for you in SPLICE mode ... ")
+
+    if args.plot_plotly_format:
+        print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
+        benchlib.set_plotly_export_formats(args.plot_plotly_format)
+
+    assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
+    assert os.path.exists(args.in_gtf), "--gtf file \"%s\" not found" % (args.in_gtf)
+    assert benchlib.boundary_check(args.intron_prox_len, 60, 10000), "set --intron-prox-len expected to be >= 60 and <= 10000"
+    assert benchlib.boundary_check(args.exon_flank_len, 10, 1000), "set --exon-flank-len expected to be >= 10 and <= 1000"
+    assert benchlib.boundary_check(args.ctrl_ratio, 1, 100), "set --ctrl-ratio expected to be >= 1 and <= 100"
+    assert args.ev_fdr < args.ev_ctrl_min_fdr, "--ev-fdr needs to be < --ev-ctrl-min-fdr"
+    assert args.ev_ctrl_max_dpsi < args.ev_min_dpsi, "--ev-ctrl-max-dpsi needs to be < --ev-min-dpsi"
+    assert args.ev_ir_ctrl_max < args.ev_ir_min, "--ev-ir-ctrl-max needs to be < --ev-ir-min"
+
+    # Input datasets.
+    dataset2bed_dic = {}
+    if args.in_table:
+        assert os.path.exists(args.in_table), "--in-table file \"%s\" not found" % (args.in_table)
+        with open(args.in_table) as f:
+            for line in f:
+                if line.startswith("#") or not line.strip():
+                    continue
+                cols = line.rstrip("\r\n").split("\t")
+                assert len(cols) >= 2, "invalid --in-table row (expected two tab-separated columns: dataset ID, BED file path): %s" %(line.strip())
+                assert cols[0] not in dataset2bed_dic, "dataset ID \"%s\" appears more than once in --in-table" %(cols[0])
+                dataset2bed_dic[cols[0]] = cols[1].strip()
+        assert dataset2bed_dic, "no datasets found in --in-table file"
+    else:
+        dataset2bed_dic[args.data_id] = args.in_sites
+    for ds, bed in dataset2bed_dic.items():
+        assert os.path.exists(bed), "BED file \"%s\" (dataset %s) not found" % (bed, ds)
+        benchlib.bed_check_format(bed, param_str="--in-table" if args.in_table else "--in")
+
+    # Event files.
+    ev_files = []  # (file path, format, event type, control file)
+    if args.events:
+        for ev_file in args.events:
+            assert os.path.exists(ev_file), "--events file \"%s\" not found" % (ev_file)
+            ev_files.append([ev_file, benchlib.detect_splice_events_format(ev_file), False, False])
+        bed_evs = [x for x in ev_files if x[1] == "bed"]
+        if bed_evs:
+            assert args.event_type, "--events in BED format requires --event-type (RI: introns, SE: exons)"
+            assert len(args.event_type) in (1, len(bed_evs)), "set one --event-type for all --events BED files, or one for each file"
+            for i, x in enumerate(bed_evs):
+                x[2] = args.event_type[i] if len(args.event_type) > 1 else args.event_type[0]
+        if args.events_ctrl:
+            assert len(args.events_ctrl) == len(bed_evs), "# of --events-ctrl files (%i) needs to be equal to # of --events files in BED format (%i)" %(len(args.events_ctrl), len(bed_evs))
+            for x, ctrl_bed in zip(bed_evs, args.events_ctrl):
+                assert os.path.exists(ctrl_bed), "--events-ctrl file \"%s\" not found" % (ctrl_bed)
+                assert benchlib.detect_splice_events_format(ctrl_bed) == "bed", "--events-ctrl file \"%s\" needs to be in BED format" % (ctrl_bed)
+                x[3] = ctrl_bed
+    else:
+        assert not args.events_ctrl, "--events-ctrl requires --events"
+        assert not args.event_type, "--event-type requires --events"
+    use_gtf_events = args.gtf_events or not args.events
+
+    benchlib_path = os.path.dirname(benchlib.__file__)
+
+    if not os.path.exists(args.out_folder):
+        os.makedirs(args.out_folder)
+    sites_folder = os.path.join(args.out_folder, "in_sites")
+    if not os.path.exists(sites_folder):
+        os.makedirs(sites_folder)
+
+    settings_file = os.path.join(args.out_folder, "settings.rbpbench_splice.out")
+    stats_out = os.path.join(args.out_folder, "splice_event_stats.tsv")
+    groups_out = os.path.join(args.out_folder, "splice_event_groups.tsv")
+    bound_out = os.path.join(args.out_folder, "splice_bound_events.tsv")
+    profiles_out = os.path.join(args.out_folder, "splice_profiles.tsv")
+    cobind_out = os.path.join(args.out_folder, "splice_cobinding_stats.tsv")
+    shared_out = os.path.join(args.out_folder, "splice_shared_events.tsv")
+    distr_out = os.path.join(args.out_folder, "splice_region_distribution.tsv")
+    html_report_out = os.path.join(os.path.abspath(args.out_folder) if args.plot_abs_paths else args.out_folder, "report.rbpbench_splice.html")
+    for out_file in (html_report_out, distr_out, cobind_out, shared_out):
+        if os.path.exists(out_file):
+            os.remove(out_file)
+
+    print("Get --genome chromosome IDs + lengths ... ")
+    chr_len_dic = benchlib.get_fasta_seq_lengths(args.in_genome)
+    assert chr_len_dic, "no sequences found in --genome FASTA"
+    chr_style = benchlib.guess_chr_id_style({chr_id: 1 for chr_id in chr_len_dic})
+    gi = benchlib.SpliceGenomeIndex(chr_len_dic)
+
+    """
+    Input sites.
+
+    """
+    args.ext_up, args.ext_down = benchlib.get_ext_parts(args.ext_up_down)
+
+    print("Preprocess input sites ... ")
+    dataset_infos = []
+    dataset2sites_dic = {}
+    dataset2centers_dic = {}
+    for i, (ds, bed) in enumerate(dataset2bed_dic.items()):
+        sites_bed = os.path.join(sites_folder, "in_sites.%i.bed" %(i + 1))
+        tmp_bed = os.path.join(sites_folder, "in_sites.%i.pos.tmp.bed" %(i + 1))
+        st = benchlib.bed_define_sites(bed, sites_bed, mode=args.site_mode, ext_up=args.ext_up, ext_down=args.ext_down,
+                                       chr_len_dic=chr_len_dic)
+        assert st["c_out"], "no input regions remain for dataset \"%s\" after filtering. Make sure chromosome IDs in --genome and BED file are compatible (i.e., \"chr1\" vs. \"1\" notation)" %(ds)
+        # Single positions (center, or upstream end) for distribution over splicing regions.
+        benchlib.bed_define_sites(bed, tmp_bed, mode=3 if args.site_mode == 3 else 1, chr_len_dic=chr_len_dic)
+        sites_l = []
+        for in_file in (sites_bed, tmp_bed):
+            with open(in_file) as f:
+                rows = [line.rstrip("\n").split("\t") for line in f]
+            sites_l.append(sorted({(r[0], int(r[1]), int(r[2]), r[5]) for r in rows}))
+        os.remove(tmp_bed)
+        dataset2sites_dic[ds] = gi.merge_sites(sites_l[0])
+        dataset2centers_dic[ds] = [(x[0], x[1], x[3]) for x in sites_l[1]]
+        dataset_infos.append({"dataset": ds, "c_in": st["c_in"], "c_sites": len(sites_l[0]), "c_genes": 0})
+        print("Dataset %s: # input regions: %i, # sites: %i" %(ds, st["c_in"], len(sites_l[0])))
+
+    """
+    Transcript annotations.
+
+    """
+    tr_ids_dic = None
+    if args.tr_list:
+        assert os.path.exists(args.tr_list), "--tr-list file \"%s\" not found" % (args.tr_list)
+        tr_ids_dic = benchlib.read_ids_into_dic(args.tr_list, check_dic=False)
+        assert tr_ids_dic, "no IDs read in from --tr-list file"
+
+    print("Read in transcript infos from --gtf (this can take some time) ... ")
+    correct_min_ex_order = benchlib.gtf_check_exon_order(args.in_gtf)
+    tid2tio_dic = benchlib.gtf_read_in_transcript_infos(args.in_gtf,
+                                                        tr_ids_dic=tr_ids_dic,
+                                                        correct_min_ex_order=correct_min_ex_order,
+                                                        chr_style=chr_style,
+                                                        empty_check=False)
+    # Only chromosomes in --genome.
+    tid2tio_dic = {tid: tio for tid, tio in tid2tio_dic.items() if tio.chr_id in chr_len_dic}
+    assert tid2tio_dic, "no transcript infos read in from --gtf. Please provide a valid/compatible GTF file (and IDs, if --tr-list is set)"
+    gid2name_dic = benchlib.gtf_get_gene_names(args.in_gtf)
+    ref_ids_dic, ref_info = benchlib.select_splice_ref_transcripts(tid2tio_dic, tr_mode=args.tr_mode, tr_ids_dic=tr_ids_dic)
+    assert ref_ids_dic, "no reference transcripts selected from --gtf"
+    ref_info = "%s, n = %i" %(ref_info, len(ref_ids_dic))
+    print("# transcripts read in:  ", len(tid2tio_dic))
+    print("Reference transcripts:  ", ref_info)
+
+    # Genes with input sites.
+    gid2reg_dic = benchlib.get_splice_gene_regions(tid2tio_dic)
+    gids = list(gid2reg_dic)
+    g_s, g_e = gi.to_global([gid2reg_dic[g][0] for g in gids], [gid2reg_dic[g][1] for g in gids],
+                            [gid2reg_dic[g][2] for g in gids], [gid2reg_dic[g][3] for g in gids])
+    dataset2gids_dic = {}
+    for info in dataset_infos:
+        counts = gi.count_overlaps(g_s, g_e, dataset2sites_dic[info["dataset"]])
+        # Gene ID -> # input sites.
+        dataset2gids_dic[info["dataset"]] = {gids[i]: int(counts[i]) for i in np.flatnonzero(counts)}
+        info["c_genes"] = len(dataset2gids_dic[info["dataset"]])
+
+    """
+    Define event sets.
+
+    Event set dictionary:
+    title, type, desc, notes, group_labels, target_groups,
+    targets, ctrls: target + control events.
+    match: None (use all control events), "bound" (control events matched for
+    each dataset, from genes with sites), "target_genes" (matched, from genes
+    of target events), "all" (matched, from all genes).
+    match_exon_len: use exon length for matching.
+
+    """
+    evsets = []
+
+    gtf_evs_dic = None
+    if use_gtf_events or any(x[1] == "bed" and not x[3] for x in ev_files):
+        print("Derive splicing events from --gtf ... ")
+        nmd_stats_dic = {}
+        gtf_evs_dic = benchlib.get_gtf_splice_events(tid2tio_dic, ref_ids_dic, gid2name_dic=gid2name_dic,
+                                                     nmd_stats_dic=nmd_stats_dic)
+        print("# cassette exons:                     ", len(gtf_evs_dic["cassette"]))
+        print("# microexons:                         ", len(gtf_evs_dic["micro"]))
+        print("# NMD transcript specific exons:      ", nmd_stats_dic["all"])
+        print("# poison exon candidates:             ", len(gtf_evs_dic["nmd"]))
+        print("  # premature stop codon in exon:     ", nmd_stats_dic["stop"])
+        print("  # premature stop codon (frameshift):", nmd_stats_dic["frameshift"])
+        print("# constitutive exons (control):       ", len(gtf_evs_dic["const"]))
+        print("# retained introns:                   ", len(gtf_evs_dic["retained"]))
+        print("# introns w/o retention (control):    ", len(gtf_evs_dic["spliced"]))
+
+        # Gene ID -> # introns (for gene site densities).
+        gid2c_introns_dic = {}
+        for ev in gtf_evs_dic["spliced"] + gtf_evs_dic["retained"]:
+            gid2c_introns_dic[ev["gene_id"]] = gid2c_introns_dic.get(ev["gene_id"], 0) + 1
+
+    intron_dic, exon_dic = {}, {}
+    if any(x[1] in ("bed", "irfinder") for x in ev_files):
+        intron_dic, exon_dic = benchlib.get_gtf_splice_lookup(tid2tio_dic, ref_ids_dic)
+
+    lab1, lab2 = args.ev_sample_labels
+    ctrl_desc_dic = {"SE": "constitutive exons (contained in all overlapping reference transcripts, at least two)",
+                     "RI": "introns not annotated as retained (not inside any annotated exon of the gene)"}
+
+    for ev_file, ev_format, ev_type, ctrl_file in ev_files:
+        file_name = os.path.basename(ev_file)
+        print("Read in --events file %s (format: %s) ... " %(file_name, ev_format))
+        notes = []
+        match = None
+        if ev_format == "rmats":
+            ev_type, events, c_dic = benchlib.read_rmats_events(ev_file, chr_len_dic, chr_style=chr_style,
+                                                                fdr_thr=args.ev_fdr, min_dpsi=args.ev_min_dpsi,
+                                                                ctrl_min_fdr=args.ev_ctrl_min_fdr, ctrl_max_dpsi=args.ev_ctrl_max_dpsi,
+                                                                min_reads=args.ev_min_reads)
+            assert ev_type, "no events found in rMATS file \"%s\"" %(ev_file)
+            incl = {"RI": "retention", "MXE": "inclusion of first exon", "A5SS": "usage of long exon form", "A3SS": "usage of long exon form"}.get(ev_type, "inclusion")
+            target_groups = ["up", "down"]
+            group_labels = {"up": "Higher %s in %s" %(incl, lab1), "down": "Lower %s in %s" %(incl, lab1), "ctrl": "Unchanged"}
+            desc = "Events from rMATS file *%s* (event type %s: %s). Regulated events: FDR <= %s and absolute inclusion level difference (%s - %s) >= %s. " %(file_name, ev_type, benchlib.SPLICE_EVENT_TYPES[ev_type], str(args.ev_fdr), lab1, lab2, str(args.ev_min_dpsi))
+            desc += "Control events (unchanged): FDR >= %s and absolute difference <= %s. Events with < %s junction reads (average per replicate) in one of the samples, and events between these thresholds are not used." %(str(args.ev_ctrl_min_fdr), str(args.ev_ctrl_max_dpsi), str(args.ev_min_reads))
+        elif ev_format == "irfinder":
+            ev_type = "RI"
+            is_diff, events, c_dic = benchlib.read_irfinder_events(ev_file, chr_len_dic, intron_dic, chr_style=chr_style,
+                                                                   gid2name_dic=gid2name_dic, exon_flank=args.exon_flank_len,
+                                                                   fdr_thr=args.ev_fdr, min_dpsi=args.ev_min_dpsi,
+                                                                   ctrl_min_fdr=args.ev_ctrl_min_fdr, ctrl_max_dpsi=args.ev_ctrl_max_dpsi,
+                                                                   ir_min=args.ev_ir_min, ir_ctrl_max=args.ev_ir_ctrl_max)
+            if is_diff:
+                target_groups = ["up", "down"]
+                group_labels = {"up": "Higher retention in %s" %(lab1), "down": "Lower retention in %s" %(lab1), "ctrl": "Unchanged"}
+                desc = "Introns from IRFinder differential test file *%s*. Regulated introns: BH-adjusted p-value <= %s and absolute IR ratio difference (%s - %s) >= %s. Control introns (unchanged): adjusted p-value >= %s and absolute difference <= %s." %(file_name, str(args.ev_fdr), lab1, lab2, str(args.ev_min_dpsi), str(args.ev_ctrl_min_fdr), str(args.ev_ctrl_max_dpsi))
+            else:
+                target_groups = ["target"]
+                group_labels = {"target": "Retained", "ctrl": "Spliced"}
+                desc = "Introns from IRFinder file *%s* (only introns without IRFinder warnings). Retained introns: IR ratio >= %s. Control introns (spliced): IR ratio <= %s." %(file_name, str(args.ev_ir_min), str(args.ev_ir_ctrl_max))
+        else:
+            type_str = "introns" if ev_type == "RI" else "exons"
+            events, c_dic = benchlib.read_bed_splice_events(ev_file, ev_type, chr_len_dic, intron_dic, exon_dic, chr_style=chr_style,
+                                                            exon_flank=args.exon_flank_len, gid2name_dic=gid2name_dic)
+            target_groups = ["target"]
+            group_labels = {"target": "Input " + type_str, "ctrl": "Control " + type_str}
+            desc = "%s from BED file *%s*. " %(type_str.capitalize(), file_name)
+            if ctrl_file:
+                ctrls, c2_dic = benchlib.read_bed_splice_events(ctrl_file, ev_type, chr_len_dic, intron_dic, exon_dic, chr_style=chr_style,
+                                                                exon_flank=args.exon_flank_len, gid2name_dic=gid2name_dic, group="ctrl")
+                # Regions in both files: target.
+                keys_dic = {(ev["chr"], ev["strand"], ev["focus"]): 1 for ev in events}
+                c_ctrls = len(ctrls)
+                ctrls = [ev for ev in ctrls if (ev["chr"], ev["strand"], ev["focus"]) not in keys_dic]
+                if len(ctrls) < c_ctrls:
+                    notes.append("%i control regions were removed, since they are also part of the input events." %(c_ctrls - len(ctrls)))
+                if c2_dic["c_unannot"]:
+                    c_dic["c_unannot_ctrl"] = c2_dic["c_unannot"]
+                events += ctrls
+                desc += "Control %s from BED file *%s*." %(type_str, os.path.basename(ctrl_file))
+            else:
+                match = "target_genes"
+                keys_dic = {(ev["chr"], ev["strand"], ev["focus"]): 1 for ev in events}
+                ctrls = [dict(ev, group="ctrl") for ev in gtf_evs_dic["const" if ev_type == "SE" else "spliced"]
+                         if (ev["chr"], ev["strand"], ev["focus"]) not in keys_dic]
+                events += ctrls
+                desc += "Control %s: %s, selected from --gtf (genes with input events only), and matched for GC content and %s (max. %i per input event, preferably from the same gene)." %(type_str, ctrl_desc_dic[ev_type], "intron length" if ev_type == "RI" else "exon and flanking intron lengths", args.ctrl_ratio)
+
+        print("  " + ", ".join("%s: %i" %(k[2:], v) for k, v in c_dic.items()))
+        for key, name in (("c_unannot", "target / control" if ev_format == "irfinder" else "input"), ("c_unannot_ctrl", "control")):
+            if c_dic.get(key):
+                notes.append("%i %s %s not found in --gtf. %s" %(c_dic[key], name, "introns are" if ev_type == "RI" else "exons are",
+                    "For these, %i nt windows next to the intron are used as flanking exons." %(args.exon_flank_len) if ev_type == "RI" else "For these, only the exon and its adjacent intron parts are used."))
+        targets = [ev for ev in events if ev["group"] != "ctrl"]
+        ctrls = [ev for ev in events if ev["group"] == "ctrl"]
+        assert targets, "no target events remain for --events file \"%s\" after filtering" %(ev_file)
+        if not ctrls:
+            notes.append("No control events found.")
+        for g in target_groups:
+            print("  # %s: %i" %(group_labels[g], sum(1 for ev in targets if ev["group"] == g)))
+        print("  # %s%s: %i" %(group_labels["ctrl"], " (before matching)" if match else "", len(ctrls)))
+        evsets.append({"title": "%s events (%s)" %(ev_type, file_name), "type": ev_type, "desc": desc, "notes": notes,
+                       "group_labels": group_labels, "target_groups": target_groups, "targets": targets, "ctrls": ctrls,
+                       "match": match, "match_exon_len": True})
+
+    if use_gtf_events:
+        match = "all" if args.all_genes else "bound"
+        genes_str = "all genes (--all-genes)" if args.all_genes else "genes with input sites"
+        for cls, ev_type, title, label, info in (
+                ("cassette", "SE", "Cassette exons (GTF)", "Cassette exons", "Cassette exons: internal exons skipped in at least one other reference transcript."),
+                ("retained", "RI", "Retained introns (GTF)", "Retained introns", "Retained introns: introns of reference transcripts that are completely inside an exon of a transcript with biotype retained_intron. NOTE that the RNA of retained introns is usually more abundant than the RNA of spliced introns, so sites of any RBP are more likely to be found in them. A general enrichment over all intron subregions therefore does not imply a role of the RBP in retention. Enrichment in specific subregions, or differences between RBPs, are more informative."),
+                ("micro", "SE", "Microexons (GTF)", "Microexons", "Microexons: internal exons of reference transcripts with length 3 to 27 nt. NOTE that control exons are longer. Input sites at one splice site of a microexon often also reach the exon, the other splice site, and the adjacent intron part, which leads to enrichments in these subregions. Use --site-mode 1 or 3 (single positions) to avoid this."),
+                ("nmd", "SE", "Poison exon candidates (GTF)", "Poison exon candidates", "Poison exon candidates: internal exons of transcripts with biotype nonsense_mediated_decay (NMD), which are skipped in a coding reference transcript, do not overlap with reference exons, and whose inclusion explains the premature stop codon of the NMD transcript. For this, both transcripts need to have the same reading frame upstream of the exon, and the stop codon of the NMD transcript has to be inside the exon, or further downstream if the exon causes a frameshift. %i of %i NMD transcript specific exons in --gtf fulfill these conditions (%i with stop codon inside the exon, %i with frameshift)." %(nmd_stats_dic["stop"] + nmd_stats_dic["frameshift"], nmd_stats_dic["all"], nmd_stats_dic["stop"], nmd_stats_dic["frameshift"]))):
+            ctrl_str = "Constitutive exons" if ev_type == "SE" else "Introns not annotated as retained"
+            feats = "intron length" if ev_type == "RI" else ("flanking intron lengths" if cls == "micro" else "exon and flanking intron lengths")
+            if not args.all_genes:
+                feats += ", and input site density of the gene (# sites per intron)"
+            desc = info + "<br>Control events: " + ctrl_desc_dic[ev_type] + ". Events from %s are used. Control events are matched for GC content, %s (max. %i per target event, preferably from the same gene). " %(genes_str, feats, args.ctrl_ratio)
+            desc += "Reference transcripts: %s. Note that the annotation only tells which events can occur, not whether they occur in the studied cells, or are regulated by the RBP." %(ref_info)
+            evsets.append({"title": title, "type": ev_type, "desc": desc, "notes": [],
+                           "group_labels": {"target": label, "ctrl": ctrl_str}, "target_groups": ["target"],
+                           "targets": gtf_evs_dic[cls], "ctrls": [dict(ev, group="ctrl") for ev in gtf_evs_dic["const" if ev_type == "SE" else "spliced"]],
+                           "match": match, "match_exon_len": cls != "micro"})
+
+    """
+    Distribution of input sites over splicing regions.
+
+    """
+    distr_rows = None
+    if use_gtf_events:
+        print("Distribution of input sites over splicing regions ... ")
+        distr_rows = benchlib.calc_splice_region_distribution(dataset2centers_dic, tid2tio_dic, ref_ids_dic, prox_len=args.intron_prox_len)
+        with open(distr_out, "w") as out:
+            cols = ["dataset", "region", "c_sites", "c_obs", "c_exp", "perc_obs", "perc_exp", "log2_enr", "pval", "adj_pval"]
+            out.write("\t".join(cols) + "\n")
+            for r in distr_rows:
+                out.write("\t".join(str(round(r[c], 4)) if c in ("c_exp", "perc_obs", "perc_exp", "log2_enr") else str(r[c]) for c in cols) + "\n")
+
+    # Not needed anymore.
+    tid2tio_dic = None
+
+    """
+    Event features (for matching and group comparison).
+
+    """
+    print("Get event lengths and GC contents ... ")
+    benchlib.add_splice_event_features([ev for es in evsets for evs in (es["targets"], es["ctrls"]) for ev in evs],
+                                       args.in_genome, chr_len_dic)
+
+    """
+    Statistics.
+
+    """
+    evset_results = []
+    for es in evsets:
+        print("Calculate statistics for event set: %s ... " %(es["title"]))
+        labels = benchlib.get_splice_region_labels(es["type"])
+        res = {"title": es["title"], "type": es["type"], "desc": es["desc"], "notes": list(es["notes"]), "labels": labels,
+               "group_labels": es["group_labels"], "target_groups": es["target_groups"], "rows": [], "balance": [], "profiles": {}, "bound": {}}
+        cached = None
+        skipped = []
+        for ds in dataset2bed_dic:
+            sites = dataset2sites_dic[ds]
+            if cached is None:
+                targets, ctrls = es["targets"], es["ctrls"]
+                gid2dens_dic = None
+                if es["match"] == "bound":
+                    b_dic = dataset2gids_dic[ds]
+                    gid2dens_dic = benchlib.get_splice_gene_site_densities(b_dic, gid2c_introns_dic)
+                    targets = [ev for ev in targets if ev["gene_id"] in b_dic]
+                    ctrls = [ev for ev in ctrls if ev["gene_id"] in b_dic]
+                elif es["match"] == "target_genes":
+                    t_dic = {ev["gene_id"]: 1 for ev in targets}
+                    ctrls = [ev for ev in ctrls if ev["gene_id"] in t_dic]
+                if es["match"]:
+                    t_idx, c_idx = benchlib.match_splice_controls(targets, ctrls, ratio=args.ctrl_ratio,
+                                                                  use_exon_len=es["match_exon_len"], gid2dens_dic=gid2dens_dic,
+                                                                  seed=args.random_seed)
+                    c_unmatched = len(targets) - len(t_idx)
+                    if c_unmatched and (es["match"] != "bound" or len(dataset2bed_dic) == 1):
+                        res["notes"].append("%i of %i target events were removed, since no matching control event was found." %(c_unmatched, len(targets)))
+                    targets = [targets[i] for i in t_idx]
+                    ctrls = [ctrls[i] for i in c_idx]
+                events = targets + ctrls
+                groups = np.array([ev["group"] for ev in events])
+                if es["match"] != "bound":
+                    cached = (events, groups)
+            else:
+                events, groups = cached
+
+            if not np.any(groups == "ctrl") or not np.any(groups != "ctrl"):
+                skipped.append(ds)
+                continue
+
+            group_ids = [g for g in es["target_groups"] if np.any(groups == g)] + ["ctrl"]
+            exists, hits = benchlib.get_splice_event_region_hits(events, gi, sites, labels, prox_len=args.intron_prox_len,
+                                                                 exon_flank=args.exon_flank_len)
+            for r in benchlib.calc_splice_event_stats(groups, exists, hits, labels, group_ids[:-1]):
+                r["dataset"] = ds
+                res["rows"].append(r)
+            for b in benchlib.get_splice_group_balance(events, groups, group_ids):
+                b["dataset"] = ds if es["match"] == "bound" else "all"
+                if b not in res["balance"]:
+                    res["balance"].append(b)
+            res["profiles"][ds] = benchlib.calc_splice_profiles(events, groups, group_ids, gi, sites,
+                                                                exon_len=args.exon_flank_len, intron_len=args.intron_prox_len)
+            res["bound"][ds] = [(events[i], ", ".join(l for l, h in zip(labels, hits[i]) if h)) for i in np.flatnonzero(hits.any(axis=1))]
+        if skipped:
+            res["notes"].append("No statistics for dataset(s) %s (no target or no control events)." %(", ".join(skipped)))
+        c_min = min([r["c_t"] for r in res["rows"] if r["region"] == "Any"] or [0])
+        if res["rows"] and c_min < 30:
+            res["notes"].append("Some event groups contain < 30 events, i.e., statistical power to detect differences is limited.")
+        benchlib.set_splice_adj_pvals(res["rows"])
+
+        # Co-binding of dataset pairs, for each target group (all target events, i.e., also without matched control).
+        res["cobind"], res["shared"] = {}, {}
+        if len(dataset2bed_dic) > 1:
+            for g in es["target_groups"]:
+                events = [ev for ev in es["targets"] if ev["group"] == g]
+                if not events:
+                    continue
+                dataset2hits_dic = {ds: benchlib.get_splice_event_region_hits(events, gi, dataset2sites_dic[ds], labels, prox_len=args.intron_prox_len,
+                                                                              exon_flank=args.exon_flank_len)[1] for ds in dataset2bed_dic}
+                res["cobind"][g], res["shared"][g] = benchlib.calc_splice_cobinding(events, dataset2hits_dic, labels, mode=args.cobind_mode,
+                                                                                    dataset2gids_dic=dataset2gids_dic)
+            benchlib.set_splice_adj_pvals([r for g in res["cobind"] for r in res["cobind"][g]])
+        evset_results.append(res)
+
+    """
+    Output tables.
+
+    """
+    print("Output statistics ... ")
+    with open(stats_out, "w") as out:
+        out.write("dataset\tevent_set\tevent_type\tgroup\tregion\tc_bound\tc_events\tperc_bound\tc_ctrl_bound\tc_ctrl_events\tperc_ctrl_bound\tlog2_enr\tpval\tadj_pval\n")
+        for es in evset_results:
+            for r in es["rows"]:
+                out.write("%s\t%s\t%s\t%s\t%s\t%i\t%i\t%.4f\t%i\t%i\t%.4f\t%.4f\t%s\t%s\n" %(
+                    r["dataset"], es["title"], es["type"], es["group_labels"][r["group"]], r["region"], r["c_t_hit"], r["c_t"], r["perc_t"],
+                    r["c_c_hit"], r["c_c"], r["perc_c"], r["log2_enr"], str(r["pval"]), str(r["adj_pval"])))
+    with open(groups_out, "w") as out:
+        out.write("event_set\tdataset\tgroup\tc_events\tc_genes\tmedian_gc_perc\tmedian_len\tmedian_upstream_intron_len\tmedian_downstream_intron_len\n")
+        for es in evset_results:
+            for b in es["balance"]:
+                out.write("%s\t%s\t%s\t%i\t%i\t%.2f\t%s\t%s\t%s\n" %(es["title"], b["dataset"], es["group_labels"][b["group"]], b["c_events"], b["c_genes"], b["gc"],
+                    str(b["len"]), str(b["up_len"]) if b["up_len"] else "-", str(b["down_len"]) if b["down_len"] else "-"))
+    with open(bound_out, "w") as out:
+        out.write("chr\tstart\tend\tstrand\tdataset\tevent_set\tevent_type\tgroup\tgene_id\tgene_name\tfdr\tinc_level_diff\tbound_regions\n")
+        for es in evset_results:
+            for ds, rows in es["bound"].items():
+                for ev, regs in rows:
+                    out.write("%s\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(ev["chr"], ev["focus"][0], ev["focus"][1], ev["strand"], ds, es["title"], es["type"],
+                        es["group_labels"][ev["group"]], ev["gene_id"], ev["gene_name"], str(ev.get("fdr", "-")), str(ev.get("dpsi", "-")), regs))
+    if len(dataset2bed_dic) > 1:
+        with open(cobind_out, "w") as out:
+            out.write("event_set\tevent_type\tgroup\tdataset1\tdataset2\tc_events\tc_bound1\tc_bound2\tc_shared\tc_genes_used\tc_obs\tc_exp\tlog2_ratio\tpval\tadj_pval\n")
+            for es in evset_results:
+                for g, rows in es["cobind"].items():
+                    for r in rows:
+                        out.write("%s\t%s\t%s\t%s\t%s\t%i\t%i\t%i\t%i\t%i\t%i\t%.4f\t%.4f\t%s\t%s\n" %(
+                            es["title"], es["type"], es["group_labels"][g], r["dataset1"], r["dataset2"], r["c_events"], r["c_bound1"], r["c_bound2"],
+                            r["c_shared"], r["c_genes"], r["c_obs"], r["c_exp"], r["log2_enr"], str(r["pval"]), str(r["adj_pval"])))
+        with open(shared_out, "w") as out:
+            out.write("chr\tstart\tend\tstrand\tdataset1\tdataset2\tevent_set\tevent_type\tgroup\tgene_id\tgene_name\tbound_regions1\tbound_regions2\n")
+            for es in evset_results:
+                for g, rows in es["shared"].items():
+                    for ds1, ds2, ev, regs1, regs2 in rows:
+                        out.write("%s\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(ev["chr"], ev["focus"][0], ev["focus"][1], ev["strand"], ds1, ds2,
+                            es["title"], es["type"], es["group_labels"][g], ev["gene_id"], ev["gene_name"], regs1, regs2))
+    with open(profiles_out, "w") as out:
+        out.write("dataset\tevent_set\tsplice_site\tgroup\tposition\tperc_bound\tc_events\n")
+        for es in evset_results:
+            for ds, profiles in es["profiles"].items():
+                for p in profiles:
+                    for g, (y_l, n_l) in p["groups"].items():
+                        for x, y, n in zip(p["x"], y_l, n_l):
+                            out.write("%s\t%s\t%s\t%s\t%s\t%s\t%i\n" %(ds, es["title"], p["anchor"], es["group_labels"][g], str(x), "-" if y is None else "%.4f" %(y), n))
+
+    """
+    Generate HTML report.
+
+    """
+    print("Create report ... ")
+    benchlib.splice_generate_html_report(args, dataset_infos, distr_rows, evset_results, ref_info, benchlib_path,
+                                         html_report_out=html_report_out)
+
+    print("Output parameter settings ... ")
+    with open(settings_file, "w") as out:
+        for arg in vars(args):
+            out.write("%s\t%s\n" %(arg, str(getattr(args, arg))))
+
+    print("")
+    print("OUTPUT FILES")
+    print("============")
+    print("")
+    print("Run parameter settings:\n%s" %(settings_file))
+    print("Event subregion stats .tsv:\n%s" %(stats_out))
+    print("Event groups .tsv:\n%s" %(groups_out))
+    print("Events with input sites .tsv:\n%s" %(bound_out))
+    if len(dataset2bed_dic) > 1:
+        print("Co-binding stats .tsv:\n%s" %(cobind_out))
+        print("Events with input sites of two datasets .tsv:\n%s" %(shared_out))
+    print("Positional profiles .tsv:\n%s" %(profiles_out))
+    if distr_rows is not None:
+        print("Distribution over splicing regions .tsv:\n%s" %(distr_out))
+    print("Splicing analysis report .html:\n%s" %(html_report_out))
     print("")
 
 
@@ -25912,6 +27424,8 @@ def main_optex(args):
                 cmsh_mode = "--default"
             elif args.cmsearch_mode == 2:
                 cmsh_mode = "--max"
+            elif args.cmsearch_mode == 3:
+                cmsh_mode = "--default --F6 0.001"
             else:
                 assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
             cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
@@ -26428,11 +27942,17 @@ def main_compare(args):
 
     assert rbp_stats_dic, "No RBP stats read in from --in files. Please provide valid (non-empty) rbpbench search/batch output folder or RBP/motif stats files"
     assert motif_stats_dic, "No motif stats read in from --in files. Please provide valid (non-empty) rbpbench search/batch output folder or RBP/motif stats files"
+    # Each motif stats internal_id needs an RBP stats entry.
+    for internal_id in motif_stats_dic:
+        assert internal_id in rbp_stats_dic, "motif stats internal_id %s not found in RBP stats files. Please provide RBP/motif stats files in pairs" %(internal_id)
+    # RBPs without motif hits (e.g. RBP or regex with 0 hits) have an RBP stats row but no motif stats rows, 
+    # so store empty motif stats lists for them. RBPs with motif hits need motif stats rows.
+    for internal_id in rbp_stats_dic:
+        if internal_id not in motif_stats_dic:
+            assert rbp_stats_dic[internal_id].c_motif_hits == 0, "RBP stats internal_id %s (RBP ID %s, # motif hits = %i) not found in motif stats files. Please provide RBP/motif stats files in pairs" %(internal_id, rbp_stats_dic[internal_id].rbp_id, rbp_stats_dic[internal_id].c_motif_hits)
+            motif_stats_dic[internal_id] = []
     c_rbp_stats = len(rbp_stats_dic)
     c_motif_stats = len(motif_stats_dic)
-    assert c_rbp_stats == c_motif_stats, "# RBP stats != # motif stats. Please provide RBP/motif stats files in pairs"
-    for internal_id in rbp_stats_dic:
-        assert internal_id in motif_stats_dic, "RBP stats internal_id %s not found in motif stats files. Please provide matching RBP/motif stats files" %(internal_id)
 
     print("# RBP stats:  ", c_rbp_stats)
     print("# motif stats:", c_motif_stats)
@@ -26758,6 +28278,10 @@ if __name__ == '__main__':
         main_sponge(args)
     elif args.which == 'isocomp':
         main_isocomp(args)
+    elif args.which == 'reps':
+        main_reps(args)
+    elif args.which == 'splice':
+        main_splice(args)
     elif args.which == 'streme':
         main_streme(args)
     elif args.which == 'tomtom':

@@ -105,6 +105,9 @@ RBPBench is also available as a webserver on Galaxy (more infos soon).
 
 ## Example runs
 
+**NOTE** that the figures and numbers of the following examples were generated with earlier RBPBench versions, i.e., with the motif database 
+which is now selected via `--motif-db 11` (see [motif databases](#built-in-motif-databases)). Results with the current default database can thus differ.
+
 To run the examples, we change to the cloned repository subfolder `RBPBench/test`
 and download the genome FASTA file ([details](#genomic-sequences)), plus a 
 fitting GTF file, e.g., from Ensembl ([details](#genomic-annotations)):
@@ -227,7 +230,7 @@ select all RBPs, further filter them by some annotated functions, and also condu
 on the input regions:
 
 ```
-rbpbench search --in eclip_clipper_idr/SLBP_K562_IDR_peaks.bed --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_search_slbp_tr_rsd_tep_out --functions TR RSD TEP --rbps ALL --ext 20 --goa
+rbpbench search --in eclip_clipper_idr/SLBP_K562_IDR_peaks.bed --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_search_slbp_tr_rsd_tep_out --functions TR RSD TEP --rbps ALL --motif-db 11 --ext 20 --goa
 ```
 
 Here we filter the selected RBPs (i.e., all RBPs) to keep only RBPs with the following annotated functions: translation regulation (TR),
@@ -278,7 +281,7 @@ which is more informative for our purposes.
 To take a closer look at how motif hits are distributed around a specific RBP, we can further specify the RBP to focus on via `--set-rbp-id`:
 
 ```
-rbpbench search --in eclip_clipper_idr/SLBP_K562_IDR_peaks.bed --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_search_slbp_tr_rsd_tep_gh_out --functions TR RSD TEP  --rbps ALL --ext 20 --set-rbp-id SLBP --greatest-hits
+rbpbench search --in eclip_clipper_idr/SLBP_K562_IDR_peaks.bed --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_search_slbp_tr_rsd_tep_gh_out --functions TR RSD TEP  --rbps ALL --motif-db 11 --ext 20 --set-rbp-id SLBP --greatest-hits
 ```
 
 Here we also enable `--greatest-hits`, meaning that for each input region and RBP only the motif hit with the 
@@ -308,7 +311,7 @@ by the motif ID(s) of interest. For example, to select only the first two PUM2 m
 all selected RBP motifs:
 
 ```
-rbpbench search --in eclip_clipper_idr/PUM2_K562_IDR_peaks.bed --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_search_pum2_1_2_out --rbps ALL --ext 10 --motifs PUM2_1 PUM2_2
+rbpbench search --in eclip_clipper_idr/PUM2_K562_IDR_peaks.bed --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_search_pum2_1_2_out --rbps ALL --motif-db 11 --ext 10 --motifs PUM2_1 PUM2_2
 ```
 
 
@@ -403,6 +406,12 @@ Also note that many of the generated batch statistics and plots are independent 
 at genomic annotations, occupied genes, or sequence content of input regions. This makes `rbpbench batch` a great solution for 
 comparing a large number of existing CLIP-seq datasets to a specific dataset of your interest (e.g., also derived from CLIP-seq or similar protocols), 
 to quickly check for differences and similarities between the datasets.
+
+The RBP names do not have to be in the motif database, i.e., any name can be given in the first column of the table file (or via `--rbp-list`, or as part of the BED file name). 
+For datasets with RBP names not in the database, motif search is skipped and only motif-independent statistics are reported. These datasets thus do not appear in the motif hit statistics 
+(`rbp_hit_stats.tsv`, `motif_hit_stats.tsv`, `rbp_motif_region_annotation_stats.tsv`, and the corresponding HTML report sections), while regex statistics (`--regex`) are still reported for them 
+(except for regex RBP motif co-occurrences). Note that RBP names are case-sensitive, and a warning is printed for each name not found in the database.
+
 The output results folder again contains several table files (e.g., the hit statistics files used as inputs to `rbpbench compare`, [details](#hit-statistics-table-files)),
 as well the HTML report file `report.rbpbench_batch.html`, containing various comparative plots and statistics. 
 For the example call above, the following statistics and plots are included in the HTML report file:
@@ -416,17 +425,19 @@ For the example call above, the following statistics and plots are included in t
 7. Input datasets nucleotide percentages statistics
 8. Input datasets k-mer frequencies comparative plot
 9. Input datasets k-mer variation comparative plot
-10. K-mer enrichment compositional preference plot
-11. K-mer enrichment top k-mers per dataset plot
-12. Input datasets occupied transcript regions comparative plot
-13. Input datasets occupied transcript regions similarity heat map
-14. Input datasets occupied 5'UTR regions similarity heat map
-15. Input datasets occupied CDS regions similarity heat map
-16. Input datasets occupied 3'UTR regions similarity heat map
-17. Input datasets occupied intron regions similarity heat map
-18. Input datasets genomic region annotations comparative plot
-19. Plus a genomic regions annotation plot for each input dataset
-20. Additional region annotation statistics
+10. Input datasets genomic proximity heat map
+11. Input datasets with closest genomic regions
+12. K-mer enrichment compositional preference plot
+13. K-mer enrichment top k-mers per dataset plot
+14. Input datasets occupied transcript regions comparative plot
+15. Input datasets occupied transcript regions similarity heat map
+16. Input datasets occupied 5'UTR regions similarity heat map
+17. Input datasets occupied CDS regions similarity heat map
+18. Input datasets occupied 3'UTR regions similarity heat map
+19. Input datasets occupied intron regions similarity heat map
+20. Input datasets genomic region annotations comparative plot
+21. Plus a genomic regions annotation plot for each input dataset
+22. Additional region annotation statistics
 
 Detailed explanations can be found in the corresponding table and plot legends in the HTML file. 
 **Fig. 7** shows the 2 plots related to k-mer sequence produced by the above call:
@@ -487,6 +498,32 @@ us to identify groups of input datasets with similar binding characteristics (e.
 represent datasets whose regions primarily overlap with 3'UTR regions). If a regex is supplied, 
 this also shows up here, meaning over all datasets, the regex hit regions are annotated 
 and appear in the plot.
+
+##### Genomic proximity of input datasets
+
+To see which input datasets have regions that overlap or lie close to each other on the genome, the report contains a genomic proximity heat map, 
+plus a table with the closest dataset pairs. Only the region positions are compared (same strand), so no GTF file is needed. 
+This differs from the occupied transcript regions heat map, which compares whether two datasets have regions on the same transcripts, no matter how far these are apart.
+
+Two regions are close to each other if the distance between their center positions is <= 50 nt (change via `--prox-dist`). 
+The proximity score of two datasets is the geometric mean of two fractions: the fraction of dataset 1 regions close to a dataset 2 region, and vice versa. 
+It thus ranges from 0 (no close regions) to 1 (all regions close to each other), and large datasets do not get high scores just because of their size. 
+For example, over 172 ENCODE eCLIP datasets, this shows high proximities for FMR1 + FXR2 (0.61), AGGF1 + HNRNPL (0.51), and U2AF1 + U2AF2 (0.49) in K562, 
+while most dataset pairs have scores < 0.01. 
+Note that close regions do not prove that two RBPs bind together: other explanations are similar binding motifs, common background signals, or co-purification of one RBP with the other.
+
+The statistics for all dataset pairs are stored in `dataset_proximity_stats.tsv`: numbers and percentages of close regions for both datasets, 
+the median distance to the closest region in the other dataset, the observed / expected ratio, and the size ratio (number of regions of the bigger set divided by the one of the smaller set).
+The observed / expected ratio compares the number of close region pairs to 
+the number expected from region pairs that are 1 to 10 kb away from each other, i.e., high values mean that the regions are close to each other, and not just located in the same genes.
+To disable the calculations, set `--no-prox-heatmap`.
+
+**NOTE** that the proximity score gets lower the more the two dataset sizes differ, even if all regions of the smaller dataset are close to a region of the bigger one 
+(as only a small part of the bigger dataset can be covered by the smaller one). The score thus answers "do the two datasets mark the same sites?", 
+and not "are the regions of the smaller dataset contained in the bigger one?". For the latter question, look at the percentages of close regions of both datasets separately 
+(e.g. 100% and 4%), which do not depend on the size of the other dataset, together with the size ratio. 
+The observed / expected ratio is also largely independent of dataset size, but small datasets can reach high values more easily. 
+The median distance in contrast is dominated by the bigger dataset, as it is calculated over the regions of both datasets.
 
 
 ### Comparisons between search results
@@ -679,7 +716,7 @@ the sequence motif from the example [above](#nemo-mode). As sequence motif searc
 we will use the `CSTF2_1` motif:
 
 ```
-rbpbench searchlongrna --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_searchlongrna_mrna_pas_out --rbps ALL --motifs CSTF2_1 --mrna-only
+rbpbench searchlongrna --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_searchlongrna_mrna_pas_out --rbps ALL --motif-db 11 --motifs CSTF2_1 --mrna-only
 ```
 
 The resulting motif hit coverage profile for `CSTF2_1` (AATAAA) over all mRNAs is shown in **Fig. 13**:
@@ -794,7 +831,7 @@ for the comparison. Two sets of genomic sites in BED format have to be provided
 (input sites via `--in`, control sites via `--ctrl-in`).
 For each genomic site the average conservation score is taken (i.e., by averaging over all single position scores), 
 and the distributions of the two sets are compared using the Wilcoxon rank-sum test. 
-A low p-value indicates that input sites have significantly higher conservation scores, and two effect sizes (explained [here](#input-region-score-motif-enrichment-statistics)) for interpretating the p-values are provided as well. 
+A low p-value indicates that input sites have significantly higher conservation scores, and an effect size (explained [here](#input-region-score-motif-enrichment-statistics)) for interpreting the p-values is provided as well. 
 This mode can thus be used e.g. to compare different sets of motif hit regions, 
 or sets from different peak callers. An HTML report is produced to summarize and visually inspect the results.
 
@@ -829,7 +866,7 @@ Inspecting the conservation score distribution plots in `mrna_region_end_pos_con
 <img src="docs/con.ex1.png" alt="Conservation score distribution comparison"
   title="Conservation score distribution comparison" width="800" />
 
-**Fig. 18:** Comparison of phastCons and phyloP conservation score distributions between input sites (mRNA region end positions) and control sites (mRNA region end positions shifted downstream by 50 nt). `p`: Wilcoxon rank-sum test p-value `rbc_es`: Rank-Biserial Correlation effect size `cl_es`: Common Language effect size (explained [here](#input-region-score-motif-enrichment-statistics)).
+**Fig. 18:** Comparison of phastCons and phyloP conservation score distributions between input sites (mRNA region end positions) and control sites (mRNA region end positions shifted downstream by 50 nt). `p`: Wilcoxon rank-sum test p-value, `effect size`: common language effect size, i.e., probability that a randomly chosen input site has a higher score than a randomly chosen control site (explained [here](#input-region-score-motif-enrichment-statistics)).
 
 
 #### Searching for sponge transcripts
@@ -891,7 +928,7 @@ To get an overview of the currently available modes:
 ```
 $ rbpbench -h
 usage: rbpbench [-h] [-v]
-                {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,streme,tomtom,goa,optex,dist,info}
+                {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,splice,streme,tomtom,goa,optex,dist,info}
                 ...
 
 Evaluate CLIP-seq and other related genomic region data using a comprehensive
@@ -906,7 +943,7 @@ motifs, as well as regular expressions (sequence and structure patterns).
 Moreover, users can easily provide their own motif collections.
 
 positional arguments:
-  {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,streme,tomtom,goa,optex,dist,info}
+  {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,splice,streme,tomtom,goa,optex,dist,info}
                         Program modes
     search              Search motifs in genomic sites
     batch               Search motifs on > 1 dataset
@@ -921,6 +958,10 @@ positional arguments:
     con                 Compare conservation in genomic sites
     sponge              Check for sponge transcripts
     isocomp             Compare motif hits on transcript isoforms
+    reps                Repeat element overlap analysis of genomic input
+                        regions
+    splice              Check input sites for overlap with splicing events and
+                        regions
     streme              Discover motifs in input sites using STREME
     tomtom              Compare motif(s) with database using TOMTOM
     goa                 Run GO enrichment analysis on gene list
@@ -984,6 +1025,31 @@ I.e., given some genomic or transcript positions, `rbpbench nemo` checks whether
 motifs up- or downstream of the input positions, and also tests for statistical preference regarding
 up- or downstream occurrence.
 
+##### Splicing analysis
+
+`rbpbench splice` checks where input sites (e.g. CLIP-seq peak regions) lie relative to splice sites, and whether they 
+are enriched around certain splicing events. Events are divided into subregions (splice sites, branch point region, proximal and deep introns, 
+exons), and for each subregion the fraction of events with input sites is compared between target and control events.
+By default, events are derived from the GTF file (cassette exons, retained introns, microexons, poison exon candidates), 
+and compared to matched control events (constitutive exons, introns not annotated as retained):
+
+```
+rbpbench splice --in peaks.bed --genome hg38.fa --gtf gencode.annotation.gtf.gz --out splice_out
+```
+
+To test regulated events, supply the output files of rMATS (SE, RI, A5SS, A3SS, MXE) or IRFinder via `--events` (unchanged events 
+are used as control), or a BED file with introns (`--event-type RI`) or exons (`--event-type SE`), 
+optionally with control regions (`--events-ctrl`). RBPBench does not run these tools itself. E.g. for a knockdown experiment, with the knockdown as rMATS sample 1:
+
+```
+rbpbench splice --in peaks.bed --genome hg38.fa --gtf gencode.annotation.gtf.gz \
+    --events SE.MATS.JC.txt RI.MATS.JC.txt --ev-sample-labels knockdown control --out splice_events_out
+```
+
+Several datasets can be compared with `--in-table` (instead of `--in`), a table with two tab-separated columns (dataset ID, BED file path). 
+The HTML report then contains dataset x subregion heatmaps. Use the complete GTF annotation (including transcripts with biotypes `retained_intron` and 
+`nonsense_mediated_decay`). Reference transcripts can be changed via `--tr-mode` or `--tr-list`.
+
 ##### Checking for similar database motifs
 
 If you have one or more sequence motifs of interest (MEME motif format or regex) and want to know if there are similar motifs 
@@ -1038,17 +1104,100 @@ use `rbpbench tomtom` (using MEME SUITE TOMTOM). This mode also informs us wheth
 are enriched in certain RBP functions (e.g. for regex input `--in TTTTTT`, the top 3 enriched functions are:
 splicing regulation, translation regulation, and RNA stability & decay). 
 
+##### Built-in motif databases
+
+The following motif databases can be selected via `--motif-db` (to list all RBPs and motifs of a database, run e.g. `rbpbench info --motif-db 2`):
+
+| `--motif-db` | Motif database ID | # RBPs | # motifs | Content |
+|---|---|---|---|---|
+| 1 (default) | `human_rbp_motifs_compact` | 301 | 440 | Compact selection of database 2, with at most 2 sequence + 2 structure motifs per RBP |
+| 2 | `human_rbp_motifs_comprehensive` | 301 | 821 | Curated human RBP motifs from [catRAPID omics v2.1](https://doi.org/10.1093/nar/gkab393), [CISBP-RNA 2.0](https://pubmed.ncbi.nlm.nih.gov/41160875/), [oRNAment v2](https://pubmed.ncbi.nlm.nih.gov/43010843/), and RNAcompete ([Ray et al. 2013](https://pubmed.ncbi.nlm.nih.gov/23846655/), [Ray et al. 2023](https://pubmed.ncbi.nlm.nih.gov/37002329/)), plus structure motifs (Rfam, HTR-SELEX stem-loops) |
+| 11 | `catrapid_omics_v2.1_human_6plus_ext` | 257 | 599 | Previous database 1. Human RBP motifs from [catRAPID omics v2.1](https://doi.org/10.1093/nar/gkab393) |
+| 12 | `catrapid_omics_v2.1_human_6plus_ext_ucrbps` | 279 | 627 | Previous database 2. Database 11 + motifs of unconventional RBPs ([Ray et al. 2023](https://pubmed.ncbi.nlm.nih.gov/37002329/)) + Rfam structure motifs (IRE, SECIS) |
+| 13 | `ray2013_human_rbps_rnacompete` | 80 | 102 | Previous database 3. RNAcompete motifs from [Ray et al. 2013](https://pubmed.ncbi.nlm.nih.gov/23846655/) |
+
+**NOTE** that the database numbers changed: databases 1, 2, and 3 of RBPBench versions < 1.2 are now databases 11, 12, and 13. 
+To reproduce earlier results, set `--motif-db 11` (the previous default), 12, or 13 (except that 5 Rfam structure motifs for ACO1, IREB2, and SECISBP2 were added to database 12).
+
+**Which database to use?** Database 1 is suited for most analyses: it contains the same RBPs as database 2, but fewer motifs which report similar hits, 
+so fewer tests are carried out in motif enrichment analyses (`rbpbench enmo`, `rbpbench nemo`) and reports are easier to read. 
+Database 2 is the better choice if you want to search with all known motifs of an RBP.
+
+**Database 1** was selected from database 2 by ranking the sequence motifs of each RBP by 1) eCLIP support (motif hits at least 1.5-fold enriched in ENCODE eCLIP peaks of the RBP, 
+compared to peaks of other RBPs with same transcript region type and G + C content), 2) number of independent experiments, and 3) expected FIMO sensitivity. 
+The best motif is always included. The next best one is included if it reports mostly different hits (less than 50% overlap with hits of the best motif) and has its own evidence 
+(eCLIP support, at least two experiments, or, for RBPs without eCLIP peaks, as many experiments as the best motif). eCLIP support could be determined for the 98 RBPs with eCLIP peaks available. 
+Structure motifs are ranked by their test on HTR-SELEX reads (see [structure motifs](#structure-motifs)). 
+The decision for each motif can be found in `motif_db_check/motif_db_1_selection.tsv`.
+
+**Database 2** differs from database 12 in the following points:
+
+- Motifs which likely are wrong or do not describe the sequence preference of the RBP were removed (e.g. adapter sequences, motifs assigned to 
+the wrong protein, or RNAs from crystal structures of proteins that bind independent of sequence).
+- 200 motifs were added, all of them directly measured for the human protein (RNAcompete, RNA Bind-n-Seq, HTR-SELEX, SELEX). Motifs inferred from similar proteins are not included.
+- All sequence motifs have at least 6 positions (after trimming uninformative ends for added motifs), and their best match is reported by FIMO at the default p-value threshold (0.0005) 
+for all three built-in nucleotide frequency settings (`--fimo-ntf-mode`). The only exceptions are the poly(A) signal motifs (AAUAAA) of FIP1L1 (`FIP1L1_1`) and 
+WDR33 (`WDR33_2`, which replaces the less specific `WDR33_1` from database 11), which get no hits with `--fimo-ntf-mode 2`.
+- 37 RNAcompete motifs of database 13 were added, as they report different hits than the motifs already included for the same RBP. 
+The other 65 report the same hits as an included motif (at least 80% of the hits overlap in both directions, see `motif_db_check/motif_db_2_rnacompete.tsv`).
+- 38 stem-loop structure motifs (covariance models) were added for 27 RBPs, in addition to the 6 Rfam models of database 12 
+(see [structure motifs](#structure-motifs)).
+- The `Reference` column lists original publications instead of databases where known, and the `Experiment` column lists the type of experiment for each reference (same order), 
+e.g. `29883606;32703884` and `RBNS_ENCODE;HTR-SELEX`. The `Comments` column contains the source database + motif ID, and further infos, e.g. `low FIMO sensitivity` if less than 25% of the sites described by the motif 
+are expected to be reported at the default p-value threshold (mostly short or degenerate motifs).
+
+##### Structure motifs
+
+[HTR-SELEX](https://pubmed.ncbi.nlm.nih.gov/32703884/) identified stem-loop binding motifs for a set of RBPs, 
+but motif databases such as CISBP-RNA only provide the sequence part of these motifs, so the base pairing is lost. 
+For all 27 database 2 RBPs with such a stem-loop motif, the structure was therefore added back 
+as covariance models (motif IDs `<RBP>_SLM<n>`, searched with CMSEARCH like the Rfam models). 
+The models were built from the published stem-loop models (loop position weight matrix + base pair frequencies of the stem, 
+Supplemental Tables S3 + S4 of the paper, stem length from the authors' `basepairingInfo` data), 
+by sampling sequences from them and running `cmbuild` + `cmcalibrate` (`motif_db_check/build_stem_loop_cms.py`).
+
+Each model was tested on the HTR-SELEX reads of the experiment it was derived from (ENA PRJEB25907), against 
+dinucleotide-preserving shuffles of the same reads (`motif_db_check/stem_loop_cm_test.py`, results in 
+`motif_db_check/stem_loop_cm_eval.tsv`). All 38 added models recover 
+at least 10 times more real reads than shuffled ones (10-820 fold) at a threshold admitting 0.1% of the shuffled reads. 
+For each of the 24 testable RBPs the structure models find binding sites that the sequence motifs miss at the same specificity 
+(`motif_db_check/stem_loop_cm_decision.tsv`), e.g. RBFOX1 0.6% -> 40%, RBFOX3 16% -> 31%, RALY 0% -> 82% of reads. 
+RBMS2 and RBMS3 have no reads deposited, so their 3 models were tested on the reads of their paralog RBMS1 instead 
+(142-178 fold), which binds the same UGCAUAAUG stem-loop. 
+Four further models were built but not included, because they stayed below the 10-fold threshold 
+(`DAZ1_SLM3`, `RBMY1F_SLM2`, `HNRNPCL1_SLM1`, `ZC3H12B_SLM2`). 
+Note that the covariance models are more specific but less sensitive than the sequence motifs, so both are kept.
+
+Since many of the stem-loop models are short (11-25 nt), medium-scoring hits can get lost in the final CMSEARCH filter step with default settings. 
+This mainly affects models of RBFOX1, RBMS2, RBMS3, RBMY1E, RBMY1J, RC3H1, and YBX1, while the Rfam models are not affected. 
+For a more sensitive search, set `--cmsearch-mode 3`, which relaxes this filter (CMSEARCH options `--default --F6 0.001`) at similar runtime. 
+As this also increases the number of chance hits, it is best combined with a higher bit score threshold (e.g. `--cmsearch-bs 10`). 
+`--cmsearch-mode 2` turns off all filters, but is much slower and thus only recommended for small input datasets.
+
+Reports show structure motifs as consensus structure with the nucleotide probabilities at each position, and as sequence logo with the structure in dot-bracket notation below. 
+Lines connect paired positions (the thicker the line, the more likely a canonical base pair). 
+This also works for user-supplied covariance models (`--user-cm`). The plots of the database models can be found in `rbpbench/content/motif_plots/`, e.g. for RBFOX1:
+
+<img src="rbpbench/content/motif_plots/RBFOX1.RBFOX1_SLM1.png" alt="RBFOX1 structure motif plot" title="RBFOX1 structure motif plot" width="500" />
+
+RBPs without [functions](#rbp-functions) in databases 11 and 12 were additionally annotated where possible, so selections via `--functions` can contain more RBPs in databases 1 and 2.
+
+Motif IDs are consistent between all databases, i.e., motifs with the same ID are identical, and added motifs got new IDs. 
+Motif numbers of an RBP in databases 1 and 2 thus can have gaps (e.g. ELAVL1 starts with `ELAVL1_2`). 
+The motif information table files can be found in `rbpbench/content/` (`rbp_motif2name_ids.<motif-db>.txt`, e.g. `rbp_motif2name_ids.1.txt`).
+
 #### Regular expressions
 
 The `--regex` argument conveniently allows to search for user-defined sequence and structure patterns in genomic regions, transcript regions, or sequences.
-A regular expression string can be either a simple sequence motif string like `AATAAA`, but also more complex ones like `[CA]CA[CT].{10,25}CGGAC`.
-Note that the full [IUPAC nucleotide code](https://www.bioinformatics.org/sms/iupac.html) is supported, 
-i.e., one can write either `AA[ACGT][AG]TT` or `AANRTT`. Moreover, `--regex` accepts structure patterns,
+A regular expression string can be either a simple sequence motif string like `AATAAA`, but also more complex ones, e.g. `[CA]CA[CT].{10,25}CGGAC` or `G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}` (which matches putative G-quadruplex (G4) forming sequences, i.e., four runs of at least three Gs, separated by loops of 1 to 7 nt). Since G-quadruplexes are formed by stacked G-tetrads (Hoogsteen base pairs), 
+they cannot be described by covariance models or the base pair-based structure patterns described below, but their sequence pattern can be searched via `--regex`. The full [IUPAC nucleotide code](https://www.bioinformatics.org/sms/iupac.html) is supported by `--regex`, 
+i.e., one can write either `AA[ACGT][AG]TT` or `AANRTT`. 
+
+Moreover, `--regex` accepts **structure patterns**,
 such as `AA((((ARNA))))CCC` (where `(` and `)` denote base pairs), `AA(((A[A)))CC(((C]C)))CC` (where `[` and `]` denote pseudoknot base pairs), 
 and even structure patterns with variable length and nucleotide content spacers in it, such as `AA(((AA(((.)))CC)))CC` (where `.` denotes the variable spacer part).
 Furthermore, if a structure pattern is given, a minimum GC base pair fraction (`--regex-min-gc`), a maximum GU base pair fraction (`--regex-max-gu`),
 and a minimum and maximum spacer length (`--regex-spacer-min`, `--regex-spacer-max`) can be defined to fine-tune the structure pattern search.
-
 Structure pattern search is exhaustive, i.e., all sequence positions and spacer lengths are checked. 
 To report only the best hit, each hit gets a stem free energy (`stem_dg`, kcal/mol), 
 calculated as the sum of Turner 2004 nearest neighbor stacking energies of all base pairs 
@@ -1380,8 +1529,7 @@ The RBP hit statistics file `rbp_hit_stats.tsv` contains the following columns:
 | uniq_motif_hits_cal_1000nt | Number of motif hits over 1000 nt of called region size |
 | uniq_motif_hits_eff_1000nt | Number of motif hits over 1000 nt of effective region size |
 | wc_pval | [Wilcoxon rank-sum test p-value](#input-region-score-motif-enrichment-statistics) to test whether motif hit regions tend to feature higher scores | 
-| wc_rbc_eff_size | Rank-biserial correlation effect size for Wilcoxon rank-sum test |
-| wc_cl_eff_size | Common language effect size for Wilcoxon rank-sum test |
+| effect_size | [Effect size](#input-region-score-motif-enrichment-statistics) (common language effect size) for Wilcoxon rank-sum test (0.5: no effect, also used if rbp_id has no hit regions) |
 | seq_motif_ids | Sequence motif IDs. Empty (`-`) if rbp_id has no sequence motifs  | 
 | seq_motif_hits | Sequence motif hit counts (count for each motif ID) | 
 | str_motif_ids | Structure motif IDs. Empty (`-`) if rbp_id has no structure motifs  | 
@@ -1444,11 +1592,11 @@ This means that a low test p-value for a given RBP indicates that higher-scoring
 the test thus can give clues on which RBPs preferentially bind to the provided regions.
 Note that the test is only informative if the scores are themselves informative w.r.t. RBP binding (e.g., not all the same), 
 or e.g. if not all or too many of the input regions contain motif hits. 
-For p-value interpretation, two test **effect sizes** are provided as well (RBC ES: rank-biserial correlation effect size, CL ES: common language effect size).
-**RBC ES** has a range from -1 to +1, where 0 means no effect, +1 means all hit region scores are greater than non-hit region scores, 
-and -1 means all hit region scores are smaller that non-hit region scores. 
-**CL ES** has a range 0 to +1. It denotes the probability that a random score from the hit region group exceeds one from the non-hit region group. 
-A CL ES of 0.5 means there is no effect, > 0.5 means hit region scores tend to be higher, and < 0.5 means hit region scores tend to be lower.
+For p-value interpretation, the test **effect size** (common language effect size) is provided as well. 
+It has a range from 0 to 1, and denotes the probability that a randomly chosen hit region has a higher score than a randomly chosen non-hit region (ties count half). 
+An effect size of 0.5 means there is no effect, > 0.5 means hit region scores tend to be higher, and < 0.5 means hit region scores tend to be lower 
+(e.g., 0.75 means that in 75% of hit / non-hit region pairs, the hit region has the higher score). 
+RBPs without hit regions get an effect size of 0.5.
 
 The test results are output in the [output tables](#hit-statistics-table-files), as well as in the HTML reports.
 The test can also check for significantly lower scores (change via `--wrs-mode`). Moreover, in `rbpbench batch`, 
@@ -1753,6 +1901,10 @@ VRR                            Viral RNA regulation
 For example, to select all RBPs with annotated 3' end processing and RNA stability & decay functions, 
 specify in any search mode `--rbps ALL --functions TEP RSD`.
 To see which RBPs are assigned to which functions, run `rbpbench info`. 
+
+The RBP functions were taken from [Van Nostrand et al. 2020](https://www.nature.com/articles/s41586-020-2077-3) (Supplementary Data 1, manual literature-based annotation of RBP functions). 
+In motif databases 1 and 2, functions were added manually for 99 RBPs without functions in this source, based on literature and UniProt entries. 
+The evidence for each of these RBPs can be found in `motif_db_check/rbp_functions_added.tsv`. 37 RBPs in these databases remain without annotated function.
 
 
 #### GO term analysis
