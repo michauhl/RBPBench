@@ -39,7 +39,7 @@ from scipy.stats import false_discovery_control  # Benjamini-Hochberg correction
 from scipy.stats import mannwhitneyu
 from scipy.stats import norm
 from scipy.stats import hypergeom
-from scipy.stats import binom, nbinom, poisson
+from scipy.stats import binom, nbinom, poisson, binomtest
 from goatools.obo_parser import GODag
 from goatools.goea.go_enrichment_ns import GOEnrichmentStudy
 from decimal import Decimal, getcontext
@@ -8697,11 +8697,224 @@ def classify_mrna_site_region(site_start, site_end, utr5_len, cds_len, utr3_len,
 
 ################################################################################
 
+def get_tr_region_genomic_ivs(exon_coords, reg_s, reg_e, tr_pol="+"):
+    """
+    Get genomic intervals (1-based, closed) covering transcript region
+    reg_s (0-based) to reg_e (1-based / end exclusive) of a transcript with
+    exons exon_coords (1-based genomic (start, end) tuples, in transcript
+    order, i.e., 5' to 3'). Returned intervals are also in transcript order.
+
+    >>> get_tr_region_genomic_ivs([(101, 110), (201, 210)], 5, 15)
+    [(106, 110), (201, 205)]
+    >>> get_tr_region_genomic_ivs([(201, 210), (101, 110)], 5, 15, tr_pol="-")
+    [(201, 205), (106, 110)]
+    >>> get_tr_region_genomic_ivs([(101, 110), (201, 210)], 12, 20)
+    [(203, 210)]
+    >>> get_tr_region_genomic_ivs([(101, 110)], 0, 0)
+    []
+
+    """
+    assert tr_pol in ["+", "-"], "invalid strand %s" %(tr_pol)
+    gen_ivs = []
+    tr_pos = 0  # 0-based transcript position of current exon start.
+    for exon_s, exon_e in exon_coords:
+        exon_len = exon_e - exon_s + 1
+        ol_s = max(reg_s, tr_pos)
+        ol_e = min(reg_e, tr_pos + exon_len)
+        if ol_s < ol_e:
+            # Offsets inside exon (0-based, from exon 5' end).
+            off_s = ol_s - tr_pos
+            off_e = ol_e - tr_pos
+            if tr_pol == "+":
+                gen_ivs.append((exon_s + off_s, exon_s + off_e - 1))
+            else:
+                gen_ivs.append((exon_e - off_e + 1, exon_e - off_s))
+        tr_pos += exon_len
+    return gen_ivs
+
+
+################################################################################
+
+def map_tr_pos_to_genome(gen_ivs, pos, tr_pol="+"):
+    """
+    Map 0-based position pos on sequence consisting of genomic intervals
+    gen_ivs (1-based, closed, in transcript order) to 1-based genomic
+    position.
+
+    >>> map_tr_pos_to_genome([(106, 110), (201, 205)], 0)
+    106
+    >>> map_tr_pos_to_genome([(106, 110), (201, 205)], 5)
+    201
+    >>> map_tr_pos_to_genome([(201, 205), (106, 110)], 0, tr_pol="-")
+    205
+    >>> map_tr_pos_to_genome([(201, 205), (106, 110)], 6, tr_pol="-")
+    109
+
+    """
+    offset = pos
+    for iv_s, iv_e in gen_ivs:
+        iv_len = iv_e - iv_s + 1
+        if offset < iv_len:
+            if tr_pol == "+":
+                return iv_s + offset
+            return iv_e - offset
+        offset -= iv_len
+    assert False, "position %i outside of given intervals" %(pos)
+
+
+################################################################################
+
+def get_ivs_len(ivs):
+    """
+    Get summed length of 1-based closed intervals.
+
+    >>> get_ivs_len([(1, 10), (21, 25)])
+    15
+
+    """
+    return sum(iv_e - iv_s + 1 for iv_s, iv_e in ivs)
+
+
+################################################################################
+
+def subtract_ivs(ivs_a, ivs_b):
+    """
+    Get parts of intervals ivs_a (1-based, closed) not covered by intervals
+    ivs_b. Returned intervals are sorted by genomic start.
+
+    >>> subtract_ivs([(1, 10), (21, 30)], [(5, 22)])
+    [(1, 4), (23, 30)]
+    >>> subtract_ivs([(1, 10)], [(1, 10)])
+    []
+    >>> subtract_ivs([(1, 10)], [(3, 4), (7, 7)])
+    [(1, 2), (5, 6), (8, 10)]
+
+    """
+    ivs_b = sorted(ivs_b)
+    result = []
+    for a_s, a_e in sorted(ivs_a):
+        cur_s = a_s
+        for b_s, b_e in ivs_b:
+            if b_e < cur_s:
+                continue
+            if b_s > a_e:
+                break
+            if b_s > cur_s:
+                result.append((cur_s, b_s - 1))
+            cur_s = max(cur_s, b_e + 1)
+            if cur_s > a_e:
+                break
+        if cur_s <= a_e:
+            result.append((cur_s, a_e))
+    return result
+
+
+################################################################################
+
+def get_ivs_junctions(gen_ivs):
+    """
+    Get splice junctions of intervals gen_ivs (in transcript order), as
+    (lower interval end, upper interval start) genomic position tuples.
+
+    >>> get_ivs_junctions([(106, 110), (201, 205)])
+    [(110, 201)]
+    >>> get_ivs_junctions([(201, 205), (106, 110)])
+    [(110, 201)]
+    >>> get_ivs_junctions([(1, 10)])
+    []
+
+    """
+    junctions = []
+    for idx in range(len(gen_ivs) - 1):
+        iv1 = gen_ivs[idx]
+        iv2 = gen_ivs[idx + 1]
+        lower, upper = (iv1, iv2) if iv1[0] < iv2[0] else (iv2, iv1)
+        junctions.append((lower[1], upper[0]))
+    return junctions
+
+
+################################################################################
+
+def get_eff_unique_len(ivs_a, ivs_b, hit_len=1):
+    """
+    Get unique length of sequence A (genomic intervals ivs_a, in transcript
+    order) compared to sequence B (ivs_b), and effective unique length, i.e.,
+    the approximate number of hit start positions on A that result in hits
+    not present on B (hits of length hit_len overlapping a unique part of A,
+    or spanning a splice junction of A not present in B):
+
+    effective unique length = unique length + (hit_len - 1) * (# unique
+    segments + # unique junctions with flanks covered by B)
+
+    capped at the number of possible hit start positions on A.
+    Return (unique length, effective unique length).
+
+    >>> get_eff_unique_len([(1, 100)], [(1, 60)], hit_len=8)
+    (40, 47)
+    >>> get_eff_unique_len([(1, 100)], [(1, 100)], hit_len=8)
+    (0, 0)
+    >>> get_eff_unique_len([(1, 50), (101, 150)], [(1, 50), (71, 80), (101, 150)], hit_len=8)
+    (0, 7)
+    >>> get_eff_unique_len([(1, 50), (71, 80), (101, 150)], [(1, 50), (101, 150)], hit_len=8)
+    (10, 17)
+
+    """
+    uniq_ivs = subtract_ivs(ivs_a, ivs_b)
+    uniq_len = get_ivs_len(uniq_ivs)
+    junctions_b = set(get_ivs_junctions(ivs_b))
+    c_uniq_junctions = 0
+    for jnc in get_ivs_junctions(ivs_a):
+        if jnc in junctions_b:
+            continue
+        # Only count if both flanks are shared (else covered by unique segment).
+        flank1_shared = any(b_s <= jnc[0] <= b_e for b_s, b_e in ivs_b)
+        flank2_shared = any(b_s <= jnc[1] <= b_e for b_s, b_e in ivs_b)
+        if flank1_shared and flank2_shared:
+            c_uniq_junctions += 1
+    eff_len = uniq_len + (hit_len - 1) * (len(uniq_ivs) + c_uniq_junctions)
+    max_starts = max(0, get_ivs_len(ivs_a) - hit_len + 1)
+    return uniq_len, min(eff_len, max_starts)
+
+
+################################################################################
+
+def get_isoform_pair_pval(hits1, hits2, eff_len1, eff_len2):
+    """
+    Two-sided binomial test comparing hit rates of two (disjoint) sequence
+    parts, i.e., hits1 | hits1 + hits2 ~ Binom(hits1 + hits2,
+    eff_len1 / (eff_len1 + eff_len2)) (conditional test for equal Poisson
+    rates). Return 1.0 if no hits or no length.
+
+    >>> round(get_isoform_pair_pval(0, 10, 100, 100), 4)
+    0.002
+    >>> get_isoform_pair_pval(5, 5, 100, 100)
+    1.0
+    >>> get_isoform_pair_pval(0, 0, 100, 100)
+    1.0
+
+    """
+    c_hits = hits1 + hits2
+    if c_hits == 0 or eff_len1 + eff_len2 <= 0:
+        return 1.0
+    eff_len1 = max(eff_len1, 1) if hits1 > 0 else eff_len1
+    eff_len2 = max(eff_len2, 1) if hits2 > 0 else eff_len2
+    prob = eff_len1 / (eff_len1 + eff_len2)
+    return float(binomtest(hits1, c_hits, prob, alternative="two-sided").pvalue)
+
+
+################################################################################
+
 def isocomp_search_regex_hits(seqs_dic, regex, gid2iso_dic,
                               min_spacing=0,
                               step_size_one=False,
                               tr2reg_dic=None,
                               tid2regl_dic=None,
+                              tr_gen_ivs_dic=None,
+                              tr2pol_dic=None,
+                              rep_regions_dic=None,
+                              rep_min_frac=0.5,
+                              exclude_rep_hits=False,
+                              count_model=1,
                               hits_bed_out=False,
                               regex_type="sequence",
                               regex_spacer_min=5,
@@ -8713,45 +8926,86 @@ def isocomp_search_regex_hits(seqs_dic, regex, gid2iso_dic,
     """
     Compare regex hit counts between transcript isoforms of each gene.
 
+    Isoforms with identical sequence (same genomic intervals if
+    tr_gen_ivs_dic is given, else same sequence) are collapsed (first
+    transcript ID kept as representative).
+
+    If tr_gen_ivs_dic (transcript ID -> genomic intervals of sequence, in
+    transcript order) and tr2pol_dic (transcript ID -> strand) are given,
+    hits are mapped to the genome, and for each isoform pair, hits unique
+    to each isoform (i.e., not present at same genomic position in other
+    isoform) are compared, taking into account the effective unique lengths
+    (see get_eff_unique_len()), via two-sided binomial test (see
+    get_isoform_pair_pval()). Otherwise (comparison = "full_seq"), whole
+    isoform hit counts and lengths are compared (approximation, since
+    isoforms usually share sequence parts).
+
+    Additionally, unique hits of each isoform of a pair are compared to the
+    background hit rate (total hits / total length of unique isoform
+    sequences of all genes) times its effective unique length (enrichment
+    test, negative binomial (count_model=1, dispersion estimated from
+    isoform hit counts) or Poisson (count_model=2) distribution, see
+    get_count_enrichment_pvals()). This detects isoform-specific sequence
+    parts (e.g. extended 3'UTRs) with more hits than expected, even if the
+    other isoform has (almost) no unique sequence.
+
+    Only pairs with >= 1 unique hit are reported. P-values are BH
+    corrected over all reported pairs. Gene p-values: Bonferroni corrected
+    (over gene's reported pairs) minimum rate test p-value
+    (gene_rate_pval), and minimum enrichment test p-value (gene_enr_pval),
+    gene_pval = 2 * min of both (Bonferroni), BH corrected over genes.
+
+    Return (pairs dataframe, genes dataframe, info dictionary).
+
+    >>> gi = GeneIsoComp("g1", "G1", "protein_coding")
+    >>> for tid, tlen in [("t1", 100), ("t2", 60), ("t3", 100)]:
+    ...     gi.tr_ids.append(tid); gi.tr_biotypes.append("-"); gi.tr_lengths.append(tlen)
+    ...     gi.tr_regions.append("3'UTR"); gi.tr_hit_counts.append(0); gi.tr_hit_counts_kb.append(0.0)
+    >>> seqs_dic = {"t1": "C" * 60 + "TGTAAATA" * 5, "t2": "C" * 60, "t3": "C" * 60 + "TGTAAATA" * 5}
+    >>> gen_ivs = {"t1": [(1, 100)], "t2": [(1, 60)], "t3": [(1, 100)]}
+    >>> pol = {"t1": "+", "t2": "+", "t3": "+"}
+    >>> pairs_df, genes_df, info = isocomp_search_regex_hits(seqs_dic, "TGTA[ACGT]ATA", {"g1": gi}, tr_gen_ivs_dic=gen_ivs, tr2pol_dic=pol)
+    >>> pairs_df[["tr_id1", "tr_id2", "uniq_hits1", "uniq_hits2", "shared_hits", "uniq_len2", "collapsed_tr_ids2"]].values.tolist()
+    [['t2', 't1', 0, 5, 0, 40, 't3']]
+    >>> genes_df[["gene_id", "n_isoforms", "n_unique_isoforms", "n_pairs"]].values.tolist()
+    [['g1', 3, 2, 1]]
+
     """
     assert seqs_dic, "given dictionary seqs_dic empty"
     assert gid2iso_dic, "given dictionary gid2iso_dic empty"
     assert regex_type in ["sequence", "structure"], "regex_type %s not in valid types" %(regex_type)
 
-    # Run regex search based on type.
-    if regex_type == "sequence":
+    genomic_mode = tr_gen_ivs_dic is not None and tr2pol_dic is not None
 
-        # hit_dic format: {seq_id: [[start, end, match], ...]}
-        hit_dic = search_regex_in_seqs_dic(regex, seqs_dic,  
-                                           step_size_one=step_size_one,
-                                           min_spacing=min_spacing,
-                                           case_sensitive=True)
+    # Run regex search.
+    all_hit_dic = sponge_get_hits(seqs_dic, regex,
+                                  regex_type=regex_type,
+                                  min_spacing=min_spacing,
+                                  step_size_one=step_size_one,
+                                  regex_spacer_min=regex_spacer_min,
+                                  regex_spacer_max=regex_spacer_max,
+                                  regex_max_gu=regex_max_gu,
+                                  regex_min_gc=regex_min_gc,
+                                  regex_maximal_stems=regex_maximal_stems,
+                                  digits_round=digits_round)
 
-    else:  # structure pattern assumed.
-
-        # hit_dic format: {seq_id: [[start, end, match, ...], ...]}
-        hit_dic = search_str_pat_in_seqs_dic(regex, seqs_dic,
-                                    step_size_one=step_size_one,
-                                    regex_spacer_min=regex_spacer_min,
-                                    regex_spacer_max=regex_spacer_max,
-                                    regex_max_gu=regex_max_gu,
-                                    regex_min_gc=regex_min_gc,
-                                    allow_overlaps=step_size_one,
-                                    maximal_stems=regex_maximal_stems,
-                                    digits_round=digits_round)
+    # Repeat hit flags.
+    rep_flags_dic = {}
+    for seq_id, hits in all_hit_dic.items():
+        rep_regions = []
+        if rep_regions_dic is not None:
+            rep_regions = rep_regions_dic.get(seq_id, [])
+        rep_flags_dic[seq_id] = [get_hit_rep_frac(hit[0], hit[1], rep_regions) >= rep_min_frac for hit in hits]
 
     # Output regex hits to BED file if specified.
     if hits_bed_out:
-
         print("Output regex hits to BED ... ")
-
         HITOUT = open(hits_bed_out, "w")
-        for seq_id in hit_dic:
-            for hit in hit_dic[seq_id]:
+        for seq_id in all_hit_dic:
+            for hit_idx, hit in enumerate(all_hit_dic[seq_id]):
                 start = hit[0]
                 end = hit[1]
                 match = hit[2]
-                # start, end, match = hit  # 0-based start, 1-based end, match string.
                 hit_id = "%s:%i-%i(+)" % (seq_id, start, end)
                 mrna_region = "-"
                 tr_id = seq_id
@@ -8766,81 +9020,374 @@ def isocomp_search_regex_hits(seqs_dic, regex, gid2iso_dic,
                                 cds_len = tid2regl_dic[seq_id][1]
                                 utr3_len = tid2regl_dic[seq_id][2]
                                 mrna_region = classify_mrna_site_region(start, end, utr5_len, cds_len, utr3_len)
-
-                HITOUT.write("%s\t%i\t%i\t%s\t0\t+\t-1.0\t-1.0\t-1.0\t-1.0\t%s\t%s\n" % (tr_id, start, end, hit_id, mrna_region, match))
+                rep_flag = 1 if rep_flags_dic[seq_id][hit_idx] else 0
+                HITOUT.write("%s\t%i\t%i\t%s\t0\t+\t-1.0\t-1.0\t-1.0\t-1.0\t%s\t%s\t%i\n" % (tr_id, start, end, hit_id, mrna_region, match, rep_flag))
         HITOUT.close()
 
-    # Compute isoform comparison stats.
-    data = []
+    # Hits used for statistics (optionally without repeat hits).
+    hit_dic = {}
+    for seq_id, hits in all_hit_dic.items():
+        if exclude_rep_hits:
+            hits = [hit for hit, is_rep in zip(hits, rep_flags_dic[seq_id]) if not is_rep]
+        hit_dic[seq_id] = hits
+
+    # Median hit length (for effective unique lengths).
+    hit_lens = [hit[1] - hit[0] for hits in hit_dic.values() for hit in hits]
+    hit_len = int(statistics.median(hit_lens)) if hit_lens else 1
+
+    # Genomic hit keys (5' end, 3' end genomic positions) for each transcript.
+    all_hit_keys_dic = {}
+    hit_keys_dic = {}
+    if genomic_mode:
+        for seq_id in seqs_dic:
+            gen_ivs = tr_gen_ivs_dic[seq_id]
+            tr_pol = tr2pol_dic[seq_id]
+            all_hit_keys_dic[seq_id] = [(map_tr_pos_to_genome(gen_ivs, hit[0], tr_pol=tr_pol),
+                                         map_tr_pos_to_genome(gen_ivs, hit[1] - 1, tr_pol=tr_pol))
+                                        for hit in all_hit_dic.get(seq_id, [])]
+            if exclude_rep_hits:
+                hit_keys_dic[seq_id] = [key for key, is_rep in zip(all_hit_keys_dic[seq_id], rep_flags_dic.get(seq_id, [])) if not is_rep]
+            else:
+                hit_keys_dic[seq_id] = all_hit_keys_dic[seq_id]
+
+    c_isoforms = 0
+    c_uniq_isoforms = 0
+    pair_data = []
+    gene_reps_dic = {}  # gene ID -> list of (representative transcript ID, collapsed IDs).
+
     for gid in gid2iso_dic:
-        tr_ids = gid2iso_dic[gid].tr_ids
-        if len(tr_ids) < 2:
-            continue  # Skip genes with less than 2 isoforms, since no comparison possible.
-        gene_name = gid2iso_dic[gid].gene_name
-        gene_biotype = gid2iso_dic[gid].gene_biotype
-        tr_biotypes = gid2iso_dic[gid].tr_biotypes
-        tr_lengths = gid2iso_dic[gid].tr_lengths
-        tr_regions = gid2iso_dic[gid].tr_regions
-        # Get hit counts for each transcript.
-        for idx, tr_id in enumerate(tr_ids):
-            hits = hit_dic.get(tr_id, [])
-            hit_count = len(hits)
-            tr_length = tr_lengths[idx]
-            hit_count_kb = (hit_count / tr_length) * 1000 if tr_length > 0 else 0  # hits per 1000 nt.
-            gid2iso_dic[gid].tr_hit_counts[idx] = hit_count
-            gid2iso_dic[gid].tr_hit_counts_kb[idx] = round(hit_count_kb, digits_round)
-        # Pairwise comparison of isoforms.
-        seen_pairs = set()  # To avoid duplicate comparisons.
-        for i in range(len(tr_ids)):
-            for j in range(len(tr_ids)):
-                if i == j:
-                    continue  # Skip self-comparison.
-                if (i, j) in seen_pairs or (j, i) in seen_pairs:
-                    continue  # Skip already seen pairs.
-                # Mark pairs as seen.
-                seen_pairs.add((i, j))  
-                seen_pairs.add((j, i))
-                hit_count_i = gid2iso_dic[gid].tr_hit_counts[i]
-                hit_count_j = gid2iso_dic[gid].tr_hit_counts[j]
-                if hit_count_i == 0 and hit_count_j == 0:
-                    continue  # Skip pairs with zero hits.
-                hit_count_i_kb = gid2iso_dic[gid].tr_hit_counts_kb[i]
-                hit_count_j_kb = gid2iso_dic[gid].tr_hit_counts_kb[j]
-                tr_length_i = tr_lengths[i]
-                tr_length_j = tr_lengths[j]
-                if hit_count_i_kb == hit_count_j_kb and tr_length_i == tr_length_j:
-                    continue  # Also skip pairs with equal hits per kb and lengths.
-                if hit_count_i_kb > hit_count_j_kb:
-                    i, j = j, i  # Ensure tr_id1 always has fewer hits per kb than tr_id2 (as we rank by hits per kb difference).
-                tr_id1 = tr_ids[i]
-                tr_id2 = tr_ids[j]
-                hit_count1 = gid2iso_dic[gid].tr_hit_counts[i]
-                hit_count2 = gid2iso_dic[gid].tr_hit_counts[j]
-                if hit_count1 == 0 and hit_count2 == 0:
-                    continue  # Skip pairs with zero hits.
-                hit_count1_kb = gid2iso_dic[gid].tr_hit_counts_kb[i]
-                hit_count2_kb = gid2iso_dic[gid].tr_hit_counts_kb[j]
-                tr_length1 = tr_lengths[i]
-                tr_length2 = tr_lengths[j]
-                tr_biotype1 = tr_biotypes[i]
-                tr_biotype2 = tr_biotypes[j]
-                tr_region1 = tr_regions[i]
-                tr_region2 = tr_regions[j]
-                count_diff = hit_count2 - hit_count1
-                norm_count_diff =  hit_count2_kb - hit_count1_kb
-                data.append((gid, gene_name, tr_id1, tr_id2, count_diff, norm_count_diff, tr_region1, tr_region2, 
-                             tr_biotype1, tr_biotype2, tr_length1, tr_length2, hit_count1, hit_count2,
-                             hit_count1_kb, hit_count2_kb, gene_biotype))
+        iso = gid2iso_dic[gid]
+        tr_ids = [tid for tid in iso.tr_ids if tid in seqs_dic]
+        idx_dic = {tid: idx for idx, tid in enumerate(iso.tr_ids)}
+        c_isoforms += len(tr_ids)
+        # Hit counts per isoform.
+        for tid in tr_ids:
+            idx = idx_dic[tid]
+            hit_count = len(hit_dic.get(tid, []))
+            tr_length = iso.tr_lengths[idx]
+            iso.tr_hit_counts[idx] = hit_count
+            iso.tr_hit_counts_kb[idx] = round((hit_count / tr_length) * 1000 if tr_length > 0 else 0, digits_round)
+        # Collapse identical isoforms.
+        key2reps = {}
+        for tid in tr_ids:
+            key = tuple(tr_gen_ivs_dic[tid]) if genomic_mode else seqs_dic[tid]
+            key2reps.setdefault(key, []).append(tid)
+        reps = [(tids[0], tids[1:]) for tids in key2reps.values()]
+        c_uniq_isoforms += len(reps)
+        gene_reps_dic[gid] = reps
+        if len(reps) < 2:
+            continue
 
-    df = pd.DataFrame(data, columns=["gene_id", "gene_name", "tr_id1", "tr_id2", "count_diff", "count_kb_diff", 
-                                     "tr_region1", "tr_region2", "tr_biotype1", "tr_biotype2",
-                                     "tr_length1", "tr_length2", "hit_count1", "hit_count2",
-                                     "hits_per_kb1", "hits_per_kb2", "gene_biotype"])
+        for i in range(len(reps)):
+            for j in range(i + 1, len(reps)):
+                tid_a, coll_a = reps[i]
+                tid_b, coll_b = reps[j]
+                hits_a = len(hit_dic.get(tid_a, []))
+                hits_b = len(hit_dic.get(tid_b, []))
+                if hits_a == 0 and hits_b == 0:
+                    continue
+                len_a = len(seqs_dic[tid_a])
+                len_b = len(seqs_dic[tid_b])
+                if genomic_mode:
+                    keys_a = set(hit_keys_dic[tid_a])
+                    keys_b = set(hit_keys_dic[tid_b])
+                    shared = len(keys_a & keys_b)
+                    uniq_a = len(keys_a - keys_b)
+                    uniq_b = len(keys_b - keys_a)
+                    if uniq_a == 0 and uniq_b == 0:
+                        continue
+                    uniq_len_a, eff_a = get_eff_unique_len(tr_gen_ivs_dic[tid_a], tr_gen_ivs_dic[tid_b], hit_len=hit_len)
+                    uniq_len_b, eff_b = get_eff_unique_len(tr_gen_ivs_dic[tid_b], tr_gen_ivs_dic[tid_a], hit_len=hit_len)
+                    comparison = "unique_seq"
+                else:
+                    shared = 0
+                    uniq_a = hits_a
+                    uniq_b = hits_b
+                    uniq_len_a = len_a
+                    uniq_len_b = len_b
+                    eff_a = max(0, len_a - hit_len + 1)
+                    eff_b = max(0, len_b - hit_len + 1)
+                    comparison = "full_seq"
+                pval = get_isoform_pair_pval(uniq_a, uniq_b, eff_a, eff_b)
+                rate_a = uniq_a / eff_a * 1000 if eff_a > 0 else 0.0
+                rate_b = uniq_b / eff_b * 1000 if eff_b > 0 else 0.0
+                # Isoform 2 = isoform with higher unique hit rate.
+                a = (tid_a, coll_a, hits_a, len_a, uniq_a, uniq_len_a, eff_a, rate_a)
+                b = (tid_b, coll_b, hits_b, len_b, uniq_b, uniq_len_b, eff_b, rate_b)
+                if rate_a > rate_b or (rate_a == rate_b and uniq_a > uniq_b):
+                    a, b = b, a
+                pair_data.append([gid, iso.gene_name, a, b, shared, pval, comparison])
 
-    # Sort descending by hits per kb difference.
-    df_sorted = df.sort_values(by="count_kb_diff", ascending=False).reset_index(drop=True)
+    # Background hit rate (over unique isoform sequences of all genes) + dispersion.
+    rep_counts = []
+    rep_lens = []
+    for gid, reps in gene_reps_dic.items():
+        for tid, _ in reps:
+            rep_counts.append(len(hit_dic.get(tid, [])))
+            rep_lens.append(len(seqs_dic[tid]))
+    total_rep_len = sum(rep_lens)
+    bg_rate = sum(rep_counts) / total_rep_len if total_rep_len > 0 else 0.0
+    alpha = 0.0
+    if count_model == 1 and bg_rate > 0:
+        alpha = get_nb_dispersion(rep_counts, [bg_rate * l for l in rep_lens])
 
-    return df_sorted
+    # Unique hit enrichment p-values (unique hits of each isoform vs. background).
+    enr_pvals1 = get_count_enrichment_pvals([p[2][4] for p in pair_data], [bg_rate * p[2][6] for p in pair_data], alpha=alpha)
+    enr_pvals2 = get_count_enrichment_pvals([p[3][4] for p in pair_data], [bg_rate * p[3][6] for p in pair_data], alpha=alpha)
+
+    # Multiple testing correction over pairs.
+    rate_qvals = get_corrected_pvals([p[5] for p in pair_data], 1)
+    enr_qvals = get_corrected_pvals(enr_pvals1 + enr_pvals2, 1)
+    enr_qvals1 = enr_qvals[:len(pair_data)]
+    enr_qvals2 = enr_qvals[len(pair_data):]
+
+    def get_rep_count(tid):
+        if exclude_rep_hits:
+            return 0
+        return sum(rep_flags_dic.get(tid, []))
+
+    rows = []
+    for idx, pair in enumerate(pair_data):
+        gid, gene_name, a, b, shared, pval, comparison = pair
+        iso = gid2iso_dic[gid]
+        idx_a = iso.tr_ids.index(a[0])
+        idx_b = iso.tr_ids.index(b[0])
+        kb_a = round(a[2] / a[3] * 1000, digits_round) if a[3] > 0 else 0.0
+        kb_b = round(b[2] / b[3] * 1000, digits_round) if b[3] > 0 else 0.0
+        min_pval = min(pval, enr_pvals1[idx], enr_pvals2[idx])
+        rows.append((gid, gene_name, a[0], b[0],
+                     a[4], b[4], shared, a[5], b[5], a[6], b[6],
+                     round(a[7], digits_round), round(b[7], digits_round),
+                     pval, rate_qvals[idx],
+                     round(bg_rate * a[6], digits_round), round(bg_rate * b[6], digits_round),
+                     enr_pvals1[idx], enr_qvals1[idx], enr_pvals2[idx], enr_qvals2[idx],
+                     a[2], b[2], a[3], b[3], kb_a, kb_b,
+                     b[2] - a[2], round(kb_b - kb_a, digits_round),
+                     get_rep_count(a[0]), get_rep_count(b[0]),
+                     iso.tr_regions[idx_a], iso.tr_regions[idx_b],
+                     iso.tr_biotypes[idx_a], iso.tr_biotypes[idx_b],
+                     ",".join(a[1]) if a[1] else "-", ",".join(b[1]) if b[1] else "-",
+                     comparison, iso.gene_biotype, min_pval))
+    pairs_df = pd.DataFrame(rows, columns=["gene_id", "gene_name", "tr_id1", "tr_id2",
+                                           "uniq_hits1", "uniq_hits2", "shared_hits",
+                                           "uniq_len1", "uniq_len2", "eff_uniq_len1", "eff_uniq_len2",
+                                           "uniq_hits_per_kb1", "uniq_hits_per_kb2",
+                                           "rate_pval", "rate_qval",
+                                           "exp_uniq_hits1", "exp_uniq_hits2",
+                                           "enr_pval1", "enr_qval1", "enr_pval2", "enr_qval2",
+                                           "hit_count1", "hit_count2", "tr_length1", "tr_length2",
+                                           "hits_per_kb1", "hits_per_kb2", "count_diff", "count_kb_diff",
+                                           "rep_hits1", "rep_hits2",
+                                           "tr_region1", "tr_region2", "tr_biotype1", "tr_biotype2",
+                                           "collapsed_tr_ids1", "collapsed_tr_ids2",
+                                           "comparison", "gene_biotype", "min_pval"])
+    if len(pairs_df) > 0:
+        pairs_df["abs_uniq_diff"] = (pairs_df["uniq_hits2"] - pairs_df["uniq_hits1"]).abs()
+        pairs_df = pairs_df.sort_values(by=["min_pval", "abs_uniq_diff"], ascending=[True, False],
+                                        kind="mergesort").drop(columns=["abs_uniq_diff"]).reset_index(drop=True)
+
+    # Gene summary.
+    gene_rows = []
+    pair_groups = {}
+    if len(pairs_df) > 0:
+        for gid, gdf in pairs_df.groupby("gene_id", sort=False):
+            pair_groups[gid] = gdf
+    for gid, reps in gene_reps_dic.items():
+        if len(reps) < 2:
+            continue
+        iso = gid2iso_dic[gid]
+        tr_ids = [tid for tid in iso.tr_ids if tid in seqs_dic]
+        counts = [len(hit_dic.get(tid, [])) for tid in tr_ids]
+        n_pairs = 0
+        gene_rate_pval = 1.0
+        gene_enr_pval = 1.0
+        best = ["-", "-", 0, 0, 0, 0, "-"]
+        if gid in pair_groups:
+            gdf = pair_groups[gid]
+            n_pairs = len(gdf)
+            # Bonferroni correction over gene's pairs (enrichment: 2 tests per pair).
+            gene_rate_pval = min(1.0, gdf["rate_pval"].min() * n_pairs)
+            gene_enr_pval = min(1.0, min(gdf["enr_pval1"].min(), gdf["enr_pval2"].min()) * 2 * n_pairs)
+            bp = gdf.iloc[0]  # Pair with minimum p-value.
+            best_test = "rate" if bp["rate_pval"] <= min(bp["enr_pval1"], bp["enr_pval2"]) else "enrichment"
+            best = [bp["tr_id1"], bp["tr_id2"], bp["uniq_hits1"], bp["uniq_hits2"],
+                    bp["eff_uniq_len1"], bp["eff_uniq_len2"], best_test]
+        gene_pval = min(1.0, 2 * min(gene_rate_pval, gene_enr_pval))
+        gene_rows.append([gid, iso.gene_name, iso.gene_biotype, len(tr_ids), len(reps),
+                          min(counts), max(counts), n_pairs] + best + [gene_rate_pval, gene_enr_pval, gene_pval])
+    genes_df = pd.DataFrame(gene_rows, columns=["gene_id", "gene_name", "gene_biotype",
+                                                "n_isoforms", "n_unique_isoforms",
+                                                "min_hits", "max_hits", "n_pairs",
+                                                "best_tr_id1", "best_tr_id2",
+                                                "best_uniq_hits1", "best_uniq_hits2",
+                                                "best_eff_uniq_len1", "best_eff_uniq_len2",
+                                                "best_test", "gene_rate_pval", "gene_enr_pval", "gene_pval"])
+    genes_df["gene_qval"] = get_corrected_pvals(list(genes_df["gene_pval"]), 1)
+    if len(genes_df) > 0:
+        genes_df["abs_diff"] = (genes_df["best_uniq_hits2"] - genes_df["best_uniq_hits1"]).abs()
+        genes_df = genes_df.sort_values(by=["gene_pval", "abs_diff", "max_hits"], ascending=[True, False, False],
+                                        kind="mergesort").drop(columns=["abs_diff"]).reset_index(drop=True)
+
+    info_dic = {"c_isoforms": c_isoforms,
+                "c_unique_isoforms": c_uniq_isoforms,
+                "hit_len": hit_len,
+                "bg_rate_kb": bg_rate * 1000,
+                "alpha": alpha,
+                "c_all_hits": sum(len(h) for h in all_hit_dic.values()),
+                "c_rep_hits": sum(sum(f) for f in rep_flags_dic.values()),
+                "hit_dic": hit_dic,
+                "hit_keys_dic": hit_keys_dic,
+                "all_hit_keys_dic": all_hit_keys_dic,
+                "rep_flags_dic": rep_flags_dic,
+                "all_hit_dic": all_hit_dic,
+                "gene_reps_dic": gene_reps_dic,
+                "genomic_mode": genomic_mode}
+
+    return pairs_df, genes_df, info_dic
+
+
+################################################################################
+
+def plot_isocomp_gene(gene_id, gene_name, reps, tr_gen_ivs_dic, tr2pol_dic,
+                      hit_keys_dic, save_path,
+                      all_hit_keys_dic=None,
+                      all_rep_flags_dic=None,
+                      chr_id="",
+                      best_pair=None,
+                      gene_qval=None,
+                      max_isoforms=12):
+    """
+    Plot isoforms of a gene (genomic intervals of compared sequences, introns
+    compressed, 5' to 3' from left to right) with regex hits. Hits present
+    (same genomic position) in all plotted isoforms are drawn in blue,
+    hits present in some plotted isoforms in purple, hits unique to an
+    isoform in orange, repeat hits in gray.
+
+    reps:
+        List of (representative transcript ID, list of collapsed IDs).
+    hit_keys_dic:
+        Transcript ID -> list of (5' genomic pos, 3' genomic pos) hit keys
+        (hits used for statistics).
+    all_hit_keys_dic + all_rep_flags_dic:
+        If given, all hits (incl. excluded repeat hits) + repeat flags.
+    best_pair:
+        (tr_id1, tr_id2) of best pair (highlighted labels).
+
+    """
+    tr_pol = tr2pol_dic[reps[0][0]]
+    # Select isoforms to plot: best pair first, then by hit count.
+    rep_ids = [rep[0] for rep in reps]
+    coll_dic = {rep[0]: rep[1] for rep in reps}
+    sel_ids = []
+    if best_pair is not None:
+        sel_ids = [tid for tid in best_pair if tid in coll_dic]
+    for tid in sorted(rep_ids, key=lambda t: -len(hit_keys_dic.get(t, []))):
+        if len(sel_ids) >= max_isoforms:
+            break
+        if tid not in sel_ids:
+            sel_ids.append(tid)
+    # Keep original isoform order for plotting.
+    sel_ids = [tid for tid in rep_ids if tid in sel_ids]
+
+    # Compressed coordinates: merged exonic blocks, separated by fixed gap.
+    all_ivs = sorted(iv for tid in sel_ids for iv in tr_gen_ivs_dic[tid])
+    merged = []
+    for iv_s, iv_e in all_ivs:
+        if merged and iv_s <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], iv_e)
+        else:
+            merged.append([iv_s, iv_e])
+    total_len = sum(m[1] - m[0] + 1 for m in merged)
+    gap = max(20, int(total_len * 0.02))
+    block_offsets = []
+    offset = 0
+    for m in merged:
+        block_offsets.append(offset)
+        offset += (m[1] - m[0] + 1) + gap
+    plot_len = offset - gap
+
+    def to_x(gpos):
+        for (m_s, m_e), b_off in zip(merged, block_offsets):
+            if m_s <= gpos <= m_e:
+                x = b_off + (gpos - m_s)
+                return plot_len - x if tr_pol == "-" else x
+        return None
+
+    # Hit categories.
+    stat_keys = {tid: set(hit_keys_dic.get(tid, [])) for tid in sel_ids}
+
+    n_rows = len(sel_ids)
+    fig_h = max(2.5, 0.45 * n_rows + 1.8)
+    fig, ax = plt.subplots(figsize=(12, fig_h))
+    colors = {"constant": "#1f5fa8", "variable": "#8e6bbf", "unique": "#d9822b", "repeat": "#9a9a9a"}
+    used_cats = set()
+    y_labels = []
+    for row_idx, tid in enumerate(sel_ids):
+        y = n_rows - row_idx - 1
+        gen_ivs = tr_gen_ivs_dic[tid]
+        xs = [to_x(iv_s) for iv_s, iv_e in gen_ivs] + [to_x(iv_e) for iv_s, iv_e in gen_ivs]
+        ax.plot([min(xs), max(xs)], [y, y], color="#8c8c8c", linewidth=0.8, zorder=1)
+        for iv_s, iv_e in gen_ivs:
+            x1 = to_x(iv_s)
+            x2 = to_x(iv_e)
+            ax.add_patch(Rectangle((min(x1, x2), y - 0.18), abs(x2 - x1) + 1, 0.36,
+                                   facecolor="#d0d0d0", edgecolor="none", zorder=1))
+        if all_hit_keys_dic is not None and all_rep_flags_dic is not None:
+            plot_hits = list(zip(all_hit_keys_dic.get(tid, []), all_rep_flags_dic.get(tid, [])))
+        else:
+            plot_hits = [(key, False) for key in hit_keys_dic.get(tid, [])]
+        for key, is_rep in plot_hits:
+            if is_rep:
+                cat = "repeat"
+            else:
+                c_in_others = sum(1 for o in sel_ids if o != tid and key in stat_keys[o])
+                if c_in_others == len(sel_ids) - 1:
+                    cat = "constant"
+                elif c_in_others == 0:
+                    cat = "unique"
+                else:
+                    cat = "variable"
+            used_cats.add(cat)
+            x = to_x(key[0])
+            ax.plot([x, x], [y - 0.3, y + 0.3], color=colors[cat], linewidth=1.5, zorder=2)
+        c_coll = len(coll_dic[tid])
+        label = "%s%s  %i nt, %i hits" %(tid, " (+%i identical)" %(c_coll) if c_coll else "",
+                                         get_ivs_len(gen_ivs), len(hit_keys_dic.get(tid, [])))
+        y_labels.append((y, label, best_pair is not None and tid in best_pair))
+
+    ax.set_yticks([y for y, _, _ in y_labels])
+    ax.set_yticklabels([l for _, l, _ in y_labels], fontsize=8)
+    for tick, (_, _, is_best) in zip(ax.get_yticklabels(), y_labels):
+        if is_best:
+            tick.set_fontweight("bold")
+    ax.set_ylim(-0.8, n_rows - 0.2)
+    ax.set_xlim(-plot_len * 0.01, plot_len * 1.01)
+    ax.set_xticks([])
+    ax.set_xlabel("5' \u2192 3' (exonic positions of compared sequences, introns compressed)")
+    g_s = merged[0][0]
+    g_e = merged[-1][1]
+    title = "%s (%s)  %s:%i-%i(%s)" %(gene_name, gene_id, chr_id, g_s, g_e, tr_pol)
+    if gene_qval is not None:
+        title += ", gene q = %.2g" %(gene_qval)
+    if len(sel_ids) < len(reps):
+        title += "  (%i of %i unique isoforms shown)" %(len(sel_ids), len(reps))
+    ax.set_title(title, fontsize=10)
+    for spine in ["top", "right", "left"]:
+        ax.spines[spine].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+    cat_labels = {"constant": "Hit in all shown isoforms",
+                  "variable": "Hit in some shown isoforms",
+                  "unique": "Hit unique to isoform",
+                  "repeat": "Hit in repeat (soft-masked) region"}
+    handles = [matplotlib.lines.Line2D([0], [0], color=colors[c], linewidth=2, label=cat_labels[c])
+               for c in ["constant", "variable", "unique", "repeat"] if c in used_cats]
+    if best_pair is not None:
+        handles.append(matplotlib.patches.Patch(facecolor="white", edgecolor="white", label="Bold: most significant pair"))
+    ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.08 if n_rows > 6 else -0.2),
+              ncol=len(handles), frameon=False, fontsize=8)
+    fig.tight_layout()
+    fig.savefig(save_path, dpi=150)
+    plt.close(fig)
 
 
 ################################################################################

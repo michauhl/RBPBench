@@ -204,6 +204,22 @@ check_file sponge_fasta_out/sponge_transcripts_ranked.tsv
 check_file sponge_fasta_out/top_transcripts_hit_positions.png
 
 
+run_step "rbpbench isocomp (GTF + genome, FASTA)"
+rbpbench isocomp --regex 'TGTA' --genome "${GENOME}" --gtf "${GTF}" \
+    --select-mode 3 --out isocomp_out
+check_file isocomp_out/compared_isoforms.tsv
+check_file isocomp_out/compared_isoforms_genes.tsv
+check_file isocomp_out/motif_hits.rbpbench_isocomp.bed
+if ! ls isocomp_out/isoform_plots/*.png > /dev/null 2>&1; then
+    echo "TEST FAILED: no isoform plots in isocomp_out/isoform_plots"
+    exit 1
+fi
+echo "OK: isocomp_out/isoform_plots/*.png"
+rbpbench isocomp --regex 'TGTA[ACGT]ATA' --fasta isocomp_out/transcript_seqs.fa \
+    --out isocomp_fasta_out
+check_file isocomp_fasta_out/compared_isoforms_genes.tsv
+
+
 run_step "rbpbench tomtom"
 rbpbench tomtom --in TGTAAATA --out tomtom_out
 check_file tomtom_out/tomtom.tsv

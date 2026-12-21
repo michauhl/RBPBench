@@ -904,13 +904,27 @@ Several additional statistics help to judge the hits:
 
 #### Comparing motif hits between transcript isoforms
 
-To check whether there are differences in motif hits between transcript isoforms, we can use `rbpbench isocomp`. This will calculate differences in motif hit counts (both absolute and normalized by transcript lengths) between all annotated transcript isoforms of a gene, and report them in a table. Again it is possible to provide transcript sequences via a FASTA file (`--fasta`), or to use annotated transcripts from a GTF file (given GTF and genome FASTA file). Moreover, the type of extracted sequences from the GTF file can be further defined: We can use either 3'UTR, 5'UTR, full mRNA, full non-coding, or all full transcripts from the GTF file (choose via `--select-mode`). For example, choosing all annotated 3'UTR sequences and again using the PUM2 consensus motif `TGTA[ACGT]ATA`):
+To check whether there are differences in motif hits between transcript isoforms, we can use `rbpbench isocomp`. Again it is possible to provide transcript sequences via a FASTA file (`--fasta`), or to use annotated transcripts from a GTF file (given GTF and genome FASTA file). Moreover, the type of extracted sequences from the GTF file can be further defined: We can use either 3'UTR, 5'UTR, full mRNA, full non-coding, or all full transcripts from the GTF file (choose via `--select-mode`). For example, choosing all annotated 3'UTR sequences and again using the PUM2 consensus motif `TGTA[ACGT]ATA`:
 
 ```
-rbpbench isocomp --regex "TGTA[ACGT]ATA" --out test_isocomp_gtf_out --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --select-mode 1
+rbpbench isocomp --regex "TGTA[ACGT]ATA" --out test_isocomp_gtf_out --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --select-mode 1 --exclude-rep-hits
 ```
 
-This allows us to quickly check for genes where there are certain isoforms with changes in motif hit occurrences (sorted by magnitude of change, i.e., difference between hits per kb), which can help in the further functional characterization of the isoform and its underlying gene. Note that in case of user-supplied transcript sequences (via `--fasta`), the FASTA header needs to have the format `>transcript_id,gene_id` for successful isoform assignment.
+Isoforms of a gene with identical sequences (e.g. many isoforms share the same 3'UTR) are first collapsed (listed in `collapsed_tr_ids` columns). Since isoforms usually share large parts of their sequence, motif hits are then mapped to the genome, and for each isoform pair, only the hits unique to each isoform (i.e., not present at the same genomic position in the other isoform) are compared. Two tests are performed for each pair:
+
+- **Rate test** (`rate_pval`, `rate_qval`): are the unique hit rates of the two isoforms different? This is a two-sided binomial test of unique hit counts given the effective unique sequence lengths of both isoforms.
+- **Enrichment test** (`enr_pval1/2`, `enr_qval1/2`): does the unique sequence of an isoform contain more hits than expected from the background hit rate (over all compared sequences)? This uses a negative binomial test (`--count-model`). It finds isoform-specific parts with many motif sites, e.g. extended 3'UTRs from alternative polyadenylation, even if the other isoform has (almost) no unique sequence, which leaves the rate test without power.
+
+Results are summarized per gene (`compared_isoforms_genes.tsv`, ranked by gene p-value, i.e., most significant pair test after Bonferroni correction within the gene, BH corrected over genes). The isoform pairs table (`compared_isoforms.tsv`) contains all pairs with >= 1 unique hit (or only significant ones with `--only-sig-pairs`). For the top significant genes (`--plot-top-n`), isoform plots are generated (introns compressed), showing which hits are shared by all isoforms, present in some, or unique to an isoform. For the above example, 4 genes are significant (q < 0.05):
+
+| Gene | Isoforms (unique) | Isoform 1 | Isoform 2 | Unique Hits 1 | Unique Hits 2 | Best Test | Gene q-value |
+|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|:--------------:|
+| CRPPA | 4 (4) | ENST00000399310 | ENST00000407010 | 0 | 13 | enrichment | 5.2e-04 |
+| LNPEP | 2 (2) | ENST00000395770 | ENST00000231368 | 0 | 17 | enrichment | 3.7e-03 |
+| PASK | 6 (6) | ENST00000234040 | ENST00000403638 | 0 | 7 | enrichment | 4.8e-02 |
+| SLC38A2 | 3 (3) | ENST00000551374 | ENST00000256689 | 0 | 6 | enrichment | 4.8e-02 |
+
+For LNPEP, all 17 PREs are located in the extended part of the long 3'UTR (8980 nt), while the short 3'UTR isoform (503 nt) contains none. Without `--exclude-rep-hits`, GLE1 would be the top gene, but all its 15 unique hits are located in repeat regions (repeat hits are flagged if the genome FASTA is soft-masked, see `rep_hits` columns, last column of hits BED file, and gray hits in isoform plots). Note that in case of user-supplied transcript sequences (via `--fasta`), the FASTA header needs to have the format `>transcript_id,gene_id` for successful isoform assignment. In this case, no genomic coordinates are available, so whole isoform hit counts are compared (approximation, since isoforms usually share sequence parts), and no isoform plots are generated.
 
 
 #### Finding similar sequences based on motif hit and k-mer profiles

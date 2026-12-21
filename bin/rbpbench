@@ -4257,6 +4257,46 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help="Set to not filter out genes read in from --gtf GTF file based on their gene biotype. Currently, genes with following biotypes are filtered out: artifact (default: False)")
+    p_iso.add_argument("--exclude-rep-hits",
+                   dest="exclude_rep_hits",
+                   default = False,
+                   action = "store_true",
+                   help = "Exclude regex hits in repeat regions (>= --rep-min-frac of hit nucleotides soft-masked, i.e. lowercase, in --genome or --fasta) from isoform comparisons. They are still reported in hits BED file (last column: 1 = repeat hit) (default: False)")
+    p_iso.add_argument("--rep-min-frac",
+                   dest="rep_min_frac",
+                   type=float,
+                   metavar='float',
+                   default=0.5,
+                   help="Minimum fraction of regex hit nucleotides in soft-masked (lowercase) regions for a hit to be counted as repeat hit (default: 0.5)")
+    p_iso.add_argument("--count-model",
+                   dest="count_model",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Define count model for unique hit enrichment test (unique hits of an isoform vs. background hit rate times effective unique length). 1: negative binomial with dispersion estimated from isoform hit counts (recommended). 2: Poisson (more liberal) (default: 1)")
+    p_iso.add_argument("--qval-thr",
+                   dest="qval_thr",
+                   type=float,
+                   metavar='float',
+                   default=0.05,
+                   help="Benjamini-Hochberg corrected p-value (q-value) threshold for reporting significant isoform pairs / genes (default: 0.05)")
+    p_iso.add_argument("--only-sig-pairs",
+                   dest="only_sig_pairs",
+                   default = False,
+                   action = "store_true",
+                   help = "Output only significant isoform pairs (pair q-value < --qval-thr) to isoform pairs table. By default, all pairs with >= 1 unique regex hit are output (default: False)")
+    p_iso.add_argument("--plot-top-n",
+                   dest="plot_top_n",
+                   type=int,
+                   metavar='int',
+                   default=10,
+                   help="Number of top ranked genes (gene q-value < --qval-thr) to plot isoforms with regex hits for (only for --gtf + --genome input) (default: 10)")
+    p_iso.add_argument("--plot-max-isoforms",
+                   dest="plot_max_isoforms",
+                   type=int,
+                   metavar='int',
+                   default=12,
+                   help="Maximum number of (unique) isoforms to plot per gene (most significant pair + isoforms with most hits) (default: 12)")
     # p_iso.add_argument("--chr-id-style",
     #                dest="chr_id_style",
     #                type=int,
@@ -25351,14 +25391,22 @@ def main_isocomp(args):
     tr_seqs_fa = os.path.join(args.out_folder, "transcript_seqs.fa")  # Transcript sequences (spliced) in FASTA format.
     settings_file = os.path.join(args.out_folder, "settings.rbpbench_isocomp.out")
     hits_bed_out = os.path.join(args.out_folder, "motif_hits.rbpbench_isocomp.bed")  # regex hits on isoforms in BED format.
+    genes_out = os.path.join(args.out_folder, "compared_isoforms_genes.tsv")  # Gene summary.
+    plots_folder = os.path.join(args.out_folder, "isoform_plots")
+    assert 0 < args.rep_min_frac <= 1, "--rep-min-frac needs to be > 0 and <= 1"
+    assert 0 < args.qval_thr <= 1, "--qval-thr needs to be > 0 and <= 1"
+    assert args.plot_top_n >= 0, "--plot-top-n needs to be >= 0"
+    assert args.plot_max_isoforms >= 2, "--plot-max-isoforms needs to be >= 2"
 
 
     """
     Get chromosome IDs from --genome.
 
         """
-    print("Get --genome FASTA headers ... ")
-    chr_ids_dic = benchlib.get_fasta_headers(args.in_genome)
+    chr_ids_dic = {}
+    if args.in_genome:
+        print("Get --genome FASTA headers ... ")
+        chr_ids_dic = benchlib.get_fasta_headers(args.in_genome)
 
 
     """
@@ -25371,8 +25419,10 @@ def main_isocomp(args):
     Based on detected chr_style, convert GTF chromosome IDs.
 
     """
-    print("Guess chromosome ID style (based on --genome FASTA headers) ... ")
-    chr_style = benchlib.guess_chr_id_style(chr_ids_dic)
+    chr_style = None
+    if args.in_genome:
+        print("Guess chromosome ID style (based on --genome FASTA headers) ... ")
+        chr_style = benchlib.guess_chr_id_style(chr_ids_dic)
 
 
     tr2gid_dic = {}
@@ -25386,6 +25436,11 @@ def main_isocomp(args):
     tid2regl_dic = {}
     gid2iso_dic = {}  # gene ID -> isoform infos (transcript IDs, gene name, biotype, etc.).
     tr_ids_dic = {}  # transcript IDs used for isoform comparison.
+    tr_rep_regions_dic = {}  # transcript ID -> soft-masked (repeat) regions on sequence.
+    tr_gen_ivs_dic = None  # transcript ID -> genomic intervals of sequence (transcript order).
+    tr2pol_dic = None  # transcript ID -> strand.
+    tid2tio_dic = {}
+    plotted_c = 0
 
     if args.in_gtf and args.in_genome:
 
@@ -25556,7 +25611,27 @@ def main_isocomp(args):
         print("Extract transcript sequences ... ")
         tr_seqs_dic = benchlib.get_transcript_sequences_from_gtf(tid2tio_dic, args.in_genome,
                                                                  tr_ids_dic=tr_ids_dic,
+                                                                 tr_rep_regions_dic=tr_rep_regions_dic,
                                                                  tmp_out_folder=args.out_folder)
+
+        # Genomic intervals of compared sequences (full transcripts or UTR parts).
+        print("Get genomic intervals of compared sequences ... ")
+        tr_gen_ivs_dic = {}
+        tr2pol_dic = {}
+        for tid in tr_seqs_dic:
+            tio = tid2tio_dic[tid]
+            reg_s = 0
+            reg_e = tio.tr_length
+            if args.select_mode == 1:
+                reg_s = tid2regl_dic[tid][0] + tid2regl_dic[tid][1]
+                reg_e = reg_s + tid2regl_dic[tid][2]
+            elif args.select_mode == 2:
+                reg_e = tid2regl_dic[tid][0]
+            tr_gen_ivs_dic[tid] = benchlib.get_tr_region_genomic_ivs(tio.exon_coords, reg_s, reg_e,
+                                                                     tr_pol=tio.tr_pol)
+            tr2pol_dic[tid] = tio.tr_pol
+            if args.select_mode in (1, 2):
+                tr_rep_regions_dic[tid] = benchlib.get_sub_rep_regions(tr_rep_regions_dic.get(tid, []), reg_s, reg_e)
 
         if args.select_mode == 1:
 
@@ -25583,6 +25658,8 @@ def main_isocomp(args):
         elif args.select_mode == 3:
             print("Output full mRNA sequences to FASTA ... ")
         elif args.select_mode == 4:
+            print("Output all non-coding transcript sequences to FASTA ... ")
+        elif args.select_mode == 5:
             print("Output all transcript sequences to FASTA ... ")
 
         # Output sequences to FASTA.
@@ -25609,8 +25686,10 @@ def main_isocomp(args):
         #                                     empty_check=False,
         #                                     skip_n_seqs=False)
 
+        in_rep_regions_dic = {}
         in_seqs_dic = benchlib.read_fasta_into_dic_fast(args.in_fasta,
                                         convert_seq_mode=2,  # convert to DNA.
+                                        rep_regions_dic=in_rep_regions_dic,
                                         id_check=True)
 
         tr_seqs_dic = {}
@@ -25626,18 +25705,21 @@ def main_isocomp(args):
             tr2reg_dic[tid] = "Full"
             tr_seq = in_seqs_dic[seq_id]
             tr_seqs_dic[tid] = tr_seq  # Transcript ID -> transcript sequence (removing gene ID or other parts).
+            tr_rep_regions_dic[tid] = in_rep_regions_dic.get(seq_id, [])
             tr_length = len(tr_seq)
 
+            if args.min_seq_len and tr_length < args.min_seq_len:
+                del tr_seqs_dic[tid]
+                continue
             if gid not in gid2iso_dic:
                 gene_isocomp_infos = benchlib.GeneIsoComp(gid, "-", "-")
-                gid2iso_dic[gene_id] = gene_isocomp_infos
-
-            gid2iso_dic[gene_id].tr_ids.append(tid)
-            gid2iso_dic[gene_id].tr_biotypes.append("-")
-            gid2iso_dic[gene_id].tr_lengths.append(tr_length)
-            gid2iso_dic[gene_id].tr_regions.append("Full")  # region ID can be: "5'UTR", "CDS", "3'UTR", "Full" (Full can be both ncRNA and mRNA).
-            gid2iso_dic[gene_id].tr_hit_counts.append(0)  # Initialize hit counts.
-            gid2iso_dic[gene_id].tr_hit_counts_kb.append(0.0)  # Initialize hit counts per kb.
+                gid2iso_dic[gid] = gene_isocomp_infos
+            gid2iso_dic[gid].tr_ids.append(tid)
+            gid2iso_dic[gid].tr_biotypes.append("-")
+            gid2iso_dic[gid].tr_lengths.append(tr_length)
+            gid2iso_dic[gid].tr_regions.append("Full")  # region ID can be: "5'UTR", "CDS", "3'UTR", "Full" (Full can be both ncRNA and mRNA).
+            gid2iso_dic[gid].tr_hit_counts.append(0)  # Initialize hit counts.
+            gid2iso_dic[gid].tr_hit_counts_kb.append(0.0)  # Initialize hit counts per kb.
 
 
         print("# transcript sequences read in from --fasta:", len(tr_seqs_dic))
@@ -25657,11 +25739,25 @@ def main_isocomp(args):
         if args.min_spacer_len > 0:
             args.allow_overlaps = True
 
-        result_df = benchlib.isocomp_search_regex_hits(tr_seqs_dic, regex, gid2iso_dic,
+        c_rep_nt = sum(rep_e - rep_s for rep_list in tr_rep_regions_dic.values() for rep_s, rep_e in rep_list)
+        if c_rep_nt == 0:
+            print("No soft-masked (lowercase) nucleotides found in sequences (repeat hits cannot be flagged) ... ")
+            if args.exclude_rep_hits:
+                print("WARNING: --exclude-rep-hits set, but no soft-masked regions available (requires soft-masked --genome or --fasta)")
+        if tr_gen_ivs_dic is None:
+            print("NOTE: no genomic coordinates available (--fasta input), so whole isoform hit counts are compared (isoforms often share sequence parts, so p-values are approximate)")
+
+        pairs_df, genes_df, iso_info_dic = benchlib.isocomp_search_regex_hits(tr_seqs_dic, regex, gid2iso_dic,
                                                        min_spacing=args.min_spacer_len,
                                                        step_size_one=args.allow_overlaps,
                                                        tr2reg_dic=tr2reg_dic,
                                                        tid2regl_dic=tid2regl_dic,
+                                                       tr_gen_ivs_dic=tr_gen_ivs_dic,
+                                                       tr2pol_dic=tr2pol_dic,
+                                                       rep_regions_dic=tr_rep_regions_dic,
+                                                       rep_min_frac=args.rep_min_frac,
+                                                       exclude_rep_hits=args.exclude_rep_hits,
+                                                       count_model=args.count_model,
                                                        hits_bed_out=hits_bed_out,
                                                        digits_round=4,
                                                        regex_type=regex_type,
@@ -25671,10 +25767,62 @@ def main_isocomp(args):
                                                        regex_max_gu=args.regex_max_gu,
                                                        regex_maximal_stems=args.regex_maximal_stems)
 
-        total_entries = len(result_df)
-        print("# isoform comparisons: %i" % (total_entries))
+        sig_pairs_mask = None
+        if len(pairs_df) > 0:
+            sig_pairs_mask = (pairs_df["rate_qval"] < args.qval_thr) | (pairs_df["enr_qval1"] < args.qval_thr) | (pairs_df["enr_qval2"] < args.qval_thr)
+        c_sig_pairs = int(sig_pairs_mask.sum()) if sig_pairs_mask is not None else 0
+        c_sig_genes = int((genes_df["gene_qval"] < args.qval_thr).sum()) if len(genes_df) > 0 else 0
+        print("")
+        if len(genes_df) > 0:
+            print("Top 10 genes (ranked by gene p-value):")
+            with option_context("display.width", 200, "display.max_columns", 20):
+                print(genes_df[["gene_name", "n_isoforms", "n_unique_isoforms", "min_hits", "max_hits", "n_pairs",
+                                "best_tr_id1", "best_tr_id2", "best_uniq_hits1", "best_uniq_hits2", "best_test", "gene_qval"]].head(10))
+            print("")
+        c_all_hits = iso_info_dic["c_all_hits"]
+        c_rep_hits = iso_info_dic["c_rep_hits"]
+        print("# isoform sequences:                       %i" % (iso_info_dic["c_isoforms"]))
+        print("# unique isoform sequences (per gene):     %i" % (iso_info_dic["c_unique_isoforms"]))
+        print("# genes with >= 2 unique isoforms:         %i" % (len(genes_df)))
+        print("# regex hits:                              %i" % (c_all_hits))
+        print("# regex hits in repeat regions:            %i (%.2f%%)" % (c_rep_hits, (c_rep_hits / c_all_hits * 100) if c_all_hits else 0.0))
+        print("Median regex hit length:                   %i" % (iso_info_dic["hit_len"]))
+        print("Background hits per kb:                    %.4f" % (iso_info_dic["bg_rate_kb"]))
+        if args.count_model == 1:
+            print("Negative binomial dispersion (alpha):      %.4f" % (iso_info_dic["alpha"]))
+        print("# isoform pairs with >= 1 unique hit:      %i" % (len(pairs_df)))
+        print("# significant isoform pairs (q < %s):    %i" % (str(args.qval_thr), c_sig_pairs))
+        print("# significant genes (q < %s):            %i" % (str(args.qval_thr), c_sig_genes))
 
-        result_df.to_csv(compared_isoforms_out, sep='\t', index=False)
+        if args.only_sig_pairs and len(pairs_df) > 0:
+            pairs_df = pairs_df[sig_pairs_mask]
+        pairs_df.to_csv(compared_isoforms_out, sep='\t', index=False)
+        genes_df.to_csv(genes_out, sep='\t', index=False)
+
+        # Isoform plots for top genes.
+        if iso_info_dic["genomic_mode"] and args.plot_top_n > 0 and c_sig_genes > 0:
+            print("Plot isoforms of top %i significant genes ... " %(min(args.plot_top_n, c_sig_genes)))
+            if not os.path.exists(plots_folder):
+                os.makedirs(plots_folder)
+            # Remove plots from previous runs.
+            for old_png in os.listdir(plots_folder):
+                if old_png.endswith(".png"):
+                    os.remove(os.path.join(plots_folder, old_png))
+            for rank, (_, grow) in enumerate(genes_df[genes_df["gene_qval"] < args.qval_thr].head(args.plot_top_n).iterrows()):
+                gid = grow["gene_id"]
+                reps = iso_info_dic["gene_reps_dic"][gid]
+                gene_label = grow["gene_name"] if grow["gene_name"] not in ["-", ""] else gid
+                plot_name = "%i.%s.png" %(rank + 1, re.sub(r"[^A-Za-z0-9_.-]", "_", gene_label))
+                chr_id = tid2tio_dic[reps[0][0]].chr_id if reps[0][0] in tid2tio_dic else ""
+                benchlib.plot_isocomp_gene(gid, gene_label, reps, tr_gen_ivs_dic, tr2pol_dic,
+                                           iso_info_dic["hit_keys_dic"], os.path.join(plots_folder, plot_name),
+                                           all_hit_keys_dic=iso_info_dic["all_hit_keys_dic"] if c_rep_nt > 0 else None,
+                                           all_rep_flags_dic=iso_info_dic["rep_flags_dic"] if c_rep_nt > 0 else None,
+                                           chr_id=chr_id,
+                                           best_pair=(grow["best_tr_id1"], grow["best_tr_id2"]),
+                                           gene_qval=grow["gene_qval"],
+                                           max_isoforms=args.plot_max_isoforms)
+                plotted_c += 1
 
     else:
         print("WARNING: No transcript sequences available for regex search! Please provide valid --fasta or --gtf + --genome files")
@@ -25696,7 +25844,11 @@ def main_isocomp(args):
     print("============")
     print("")
     print("Regex hits in transcript sequences .bed:\n%s" %(hits_bed_out))
-    print("Compared isoforms .tsv:\n%s" %(compared_isoforms_out))
+    print("Compared isoform pairs .tsv:\n%s" %(compared_isoforms_out))
+    if tr_seqs_dic:
+        print("Compared isoforms gene summary .tsv:\n%s" %(genes_out))
+        if plotted_c:
+            print("Isoform plots of top genes (%i) .png:\n%s" %(plotted_c, plots_folder))
     print("")
 
 
