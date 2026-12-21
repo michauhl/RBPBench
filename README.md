@@ -1025,6 +1025,17 @@ I.e., given some genomic or transcript positions, `rbpbench nemo` checks whether
 motifs up- or downstream of the input positions, and also tests for statistical preference regarding
 up- or downstream occurrence.
 
+Besides testing whether input sites contain a motif (&ge; 1 hit) more often than background sites, both modes test 
+two more properties of each motif, as binding of some RBPs depends on the number and density of (often short) motif sites 
+(e.g. YCAY clusters for NOVA1, YGCY clusters for MBNL1): 
+the **cluster test** (Fisher's exact test) compares the numbers of input and background sites with a motif hit cluster 
+(&ge; 3 non-overlapping hits inside 50 nt, set via `--cluster-min-hits` and `--cluster-window`), 
+and the **density test** (Wilcoxon rank-sum test) compares the hit densities (hits per kb) of input and background sites with &ge; 1 hit, 
+i.e., given a motif site, are there more sites? Results are listed in a separate HTML report table, and in `motif_enrichment_stats.tsv`. 
+Short motifs usually do not produce FIMO hits at default p-value thresholds, so provide them as regular expressions (e.g. `--regex [CT]GC[CT]`). 
+As hit clusters and densities depend strongly on sequence composition, a composition-matched background is recommended for these tests 
+(`--bg-same-genes`, or `--bg-mode 3` for dinucleotide-shuffled input sequences).
+
 ##### Splicing analysis
 
 `rbpbench splice` checks where input sites (e.g. CLIP-seq peak regions) lie relative to splice sites, and whether they 

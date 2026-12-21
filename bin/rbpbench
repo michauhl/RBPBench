@@ -3372,6 +3372,18 @@ def setup_argument_parser():
                    choices=[1, 2, 3],
                    help="Defines multiple testing correction mode for motif enrichment p-values. 1: Benjamini-Hochberg (BH), 2: Bonferroni, 3: no correction (default: 1)")
     # Motif co-occurrence stats.
+    p_em.add_argument("--cluster-min-hits",
+                   dest="cluster_min_hits",
+                   type=int,
+                   metavar='int',
+                   default=3,
+                   help="Minimum number of non-overlapping hits of a motif inside --cluster-window nt to count as motif hit cluster. For each motif, the numbers of input and background sites with hit clusters are compared (Fisher exact test, same alternative hypothesis as --fisher-mode). Useful for short motifs whose binding depends on the number of sites (e.g. YCAY for NOVA1, YGCY for MBNL1, provided via --regex or regex database motifs) (default: 3)")
+    p_em.add_argument("--cluster-window",
+                   dest="cluster_window",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help="Window size (nt) for motif hit cluster test (see --cluster-min-hits) (default: 50)")
     p_em.add_argument("--cooc-pval-thr",
                    dest="cooc_pval_thr",
                    type=float,
@@ -3787,6 +3799,18 @@ def setup_argument_parser():
                    default=1,
                    choices=[1, 2, 3],
                    help="Defines multiple testing correction mode for motif enrichment p-values. 1: Benjamini-Hochberg (BH), 2: Bonferroni, 3: no correction (default: 1)")
+    p_nm.add_argument("--cluster-min-hits",
+                   dest="cluster_min_hits",
+                   type=int,
+                   metavar='int',
+                   default=3,
+                   help="Minimum number of non-overlapping hits of a motif inside --cluster-window nt to count as motif hit cluster. For each motif, the numbers of input and background sites with hit clusters are compared (Fisher exact test, same alternative hypothesis as --fisher-mode). Useful for short motifs whose binding depends on the number of sites (e.g. YCAY for NOVA1, YGCY for MBNL1, provided via --regex or regex database motifs) (default: 3)")
+    p_nm.add_argument("--cluster-window",
+                   dest="cluster_window",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help="Window size (nt) for motif hit cluster test (see --cluster-min-hits) (default: 50)")
     p_nm.add_argument("--allow-overlaps",
                    dest="allow_overlaps",
                    default = False,
@@ -19405,6 +19429,8 @@ def main_enmo(args):
         benchlib.set_plotly_export_formats(args.plot_plotly_format)
 
 
+    assert args.cluster_min_hits >= 1, "--cluster-min-hits needs to be >= 1"
+    assert args.cluster_window >= 1, "--cluster-window needs to be >= 1"
     assert os.path.exists(args.in_sites), "--in file \"%s\" not found" % (args.in_sites)
     assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
     assert os.path.exists(args.in_gtf), "--gtf file \"%s\" not found" % (args.in_gtf)
@@ -21346,6 +21372,17 @@ def main_enmo(args):
 
     args.enmo_pval_thr_corr = enmo_pval_thr
 
+    """
+    Motif hit cluster + hit density statistics.
+
+    """
+
+    print("Calculate motif hit cluster + density statistics ... ")
+    benchlib.add_hit_cluster_density_stats(motif_enrich_stats_dic,
+                                           pos_fimo_hits_list + pos_cmsearch_hits_list,
+                                           neg_fimo_hits_list + neg_cmsearch_hits_list,
+                                           pos_seqs_dic, neg_seqs_dic, args, args.enmo_pval_mode)
+
 
     # Update + filter p-values.
 
@@ -21354,7 +21391,7 @@ def main_enmo(args):
     sig_motif_ids_list = []  # significant motif IDs list.
 
     COSOUT = open(enmo_stats_out, "w")
-    COSOUT.write("motif_id\trbp_id\tc_in_fg\tc_not_in_fg\tc_in_bg\tc_not_in_bg\tfisher_pval\tfisher_pval_corr\tc_hits_fg\tc_hits_bg\tperc_in_fg\tperc_in_bg\tlog2_enr\n")
+    COSOUT.write("motif_id\trbp_id\tc_in_fg\tc_not_in_fg\tc_in_bg\tc_not_in_bg\tfisher_pval\tfisher_pval_corr\tc_hits_fg\tc_hits_bg\tperc_in_fg\tperc_in_bg\tlog2_enr" + benchlib.HIT_CLUSTER_DENSITY_TSV_HEADER + "\n")
 
     for idx, motif_id in enumerate(motif_ids_list):
 
@@ -21383,7 +21420,7 @@ def main_enmo(args):
             sig_motif_ids_list.append(motif_id)
         c_all_fisher_pval += 1
 
-        COSOUT.write("%s\t%s\t%i\t%i\t%i\t%i\t%s\t%s\t%i\t%i\t%s\t%s\t%s\n" %(motif_id, rbp_id, c_in_fg, c_not_in_fg, c_in_bg, c_not_in_bg, str(p_value), str(p_value_corr), c_hits_fg, c_hits_bg, str(perc_in_fg), str(perc_in_bg), str(log2_enr)))
+        COSOUT.write("%s\t%s\t%i\t%i\t%i\t%i\t%s\t%s\t%i\t%i\t%s\t%s\t%s%s\n" %(motif_id, rbp_id, c_in_fg, c_not_in_fg, c_in_bg, c_not_in_bg, str(p_value), str(p_value_corr), c_hits_fg, c_hits_bg, str(perc_in_fg), str(perc_in_bg), str(log2_enr), benchlib.get_hit_cluster_density_tsv_cols(motif_enrich_stats_dic[motif_id])))
 
     COSOUT.close()
 
@@ -21905,6 +21942,8 @@ def main_nemo(args):
         print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
         benchlib.set_plotly_export_formats(args.plot_plotly_format)
 
+    assert args.cluster_min_hits >= 1, "--cluster-min-hits needs to be >= 1"
+    assert args.cluster_window >= 1, "--cluster-window needs to be >= 1"
     assert os.path.exists(args.in_sites), "--in file \"%s\" not found" % (args.in_sites)
     assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
     assert os.path.exists(args.in_gtf), "--gtf file \"%s\" not found" % (args.in_gtf)
@@ -24118,6 +24157,17 @@ def main_nemo(args):
 
     args.nemo_pval_thr_corr = nemo_pval_thr
 
+    """
+    Motif hit cluster + hit density statistics.
+
+    """
+
+    print("Calculate motif hit cluster + density statistics ... ")
+    benchlib.add_hit_cluster_density_stats(motif_enrich_stats_dic,
+                                           flt_pos_fimo_hits_list + flt_pos_cmsearch_hits_list,
+                                           flt_neg_fimo_hits_list + flt_neg_cmsearch_hits_list,
+                                           pos_seqs_dic, neg_seqs_dic, args, args.nemo_pval_mode)
+
 
     # Update + filter p-values.
 
@@ -24126,7 +24176,7 @@ def main_nemo(args):
     sig_motif_ids_list = []  # significant motif IDs list.
 
     COSOUT = open(nemo_stats_out, "w")
-    COSOUT.write("motif_id\trbp_id\tc_in_fg\tc_not_in_fg\tc_in_bg\tc_not_in_bg\tpos_avg_dist\tpos_max_dist\tpos_max_dist_c\tneg_avg_dist\tneg_max_dist\tneg_max_dist_c\tfisher_pval\tfisher_pval_corr\tc_hits_fg\tc_hits_bg\tperc_in_fg\tperc_in_bg\tlog2_enr\n")
+    COSOUT.write("motif_id\trbp_id\tc_in_fg\tc_not_in_fg\tc_in_bg\tc_not_in_bg\tpos_avg_dist\tpos_max_dist\tpos_max_dist_c\tneg_avg_dist\tneg_max_dist\tneg_max_dist_c\tfisher_pval\tfisher_pval_corr\tc_hits_fg\tc_hits_bg\tperc_in_fg\tperc_in_bg\tlog2_enr" + benchlib.HIT_CLUSTER_DENSITY_TSV_HEADER + "\n")
 
     for idx, motif_id in enumerate(motif_ids_list):
 
@@ -24166,7 +24216,7 @@ def main_nemo(args):
             sig_motif_ids_list.append(motif_id)
         c_all_fisher_pval += 1
 
-        COSOUT.write("%s\t%s\t%i\t%i\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%i\t%i\t%s\t%s\t%s\n" %(motif_id, rbp_id, c_in_fg, c_not_in_fg, c_in_bg, c_not_in_bg, pos_set_avg_center_dist, pos_set_max_center_dist, pos_set_max_center_dist_c, neg_set_avg_center_dist, neg_set_max_center_dist, neg_set_max_center_dist_c, str(p_value), str(p_value_corr), c_hits_fg, c_hits_bg, str(perc_in_fg), str(perc_in_bg), str(log2_enr)))
+        COSOUT.write("%s\t%s\t%i\t%i\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%i\t%i\t%s\t%s\t%s%s\n" %(motif_id, rbp_id, c_in_fg, c_not_in_fg, c_in_bg, c_not_in_bg, pos_set_avg_center_dist, pos_set_max_center_dist, pos_set_max_center_dist_c, neg_set_avg_center_dist, neg_set_max_center_dist, neg_set_max_center_dist_c, str(p_value), str(p_value_corr), c_hits_fg, c_hits_bg, str(perc_in_fg), str(perc_in_bg), str(log2_enr), benchlib.get_hit_cluster_density_tsv_cols(motif_enrich_stats_dic[motif_id])))
 
     COSOUT.close()
 

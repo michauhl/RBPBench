@@ -7767,6 +7767,378 @@ def calc_shrunk_log2_enrichment(a, n1, c, n2, pseudocount=0.5):
 
 ################################################################################
 
+def get_non_overlapping_hits(hit_ivs):
+    """
+    Get maximum set of non-overlapping motif hits (greedy selection by hit
+    end). Hits are (start, end) tuples with 1-based closed coordinates.
+    Returned hits are sorted by position.
+
+    >>> get_non_overlapping_hits([(1, 4), (4, 7), (8, 11), (5, 8)])
+    [(1, 4), (5, 8)]
+    >>> get_non_overlapping_hits([(1, 4), (5, 8), (9, 12)])
+    [(1, 4), (5, 8), (9, 12)]
+    >>> get_non_overlapping_hits([])
+    []
+
+    """
+    selected = []
+    last_end = None
+    for start, end in sorted(set(hit_ivs), key=lambda x: (x[1], x[0])):
+        if last_end is None or start > last_end:
+            selected.append((start, end))
+            last_end = end
+    return selected
+
+
+################################################################################
+
+def has_motif_hit_cluster(hit_ivs, min_hits=3, window=50):
+    """
+    Check whether region contains a motif hit cluster, i.e., >= min_hits
+    non-overlapping hits completely inside a window of window nt.
+    Hits are (start, end) tuples with 1-based closed coordinates.
+    For each hit start as window start, the maximum number of
+    non-overlapping hits inside the window is determined (greedy by hit end).
+
+    >>> has_motif_hit_cluster([(1, 4), (11, 14), (40, 43)], min_hits=3, window=50)
+    True
+    >>> has_motif_hit_cluster([(1, 4), (11, 14), (48, 51)], min_hits=3, window=50)
+    False
+    >>> has_motif_hit_cluster([(1, 4), (3, 6), (5, 8)], min_hits=3, window=50)  # overlapping hits
+    False
+    >>> has_motif_hit_cluster([(1, 4), (3, 6), (5, 8), (60, 63)], min_hits=2, window=10)
+    True
+    >>> has_motif_hit_cluster([(5, 8)], min_hits=1, window=10), has_motif_hit_cluster([], min_hits=1, window=10)
+    (True, False)
+
+    """
+    if len(hit_ivs) < min_hits:
+        return False
+
+    hits_by_end = sorted(set(hit_ivs), key=lambda x: (x[1], x[0]))
+
+    for win_start in sorted(set(start for start, _ in hits_by_end)):
+        win_end = win_start + window - 1
+        c_hits = 0
+        last_end = None
+        for start, end in hits_by_end:
+            if start < win_start or end > win_end:
+                continue
+            if last_end is None or start > last_end:
+                c_hits += 1
+                last_end = end
+                if c_hits >= min_hits:
+                    return True
+
+    return False
+
+
+################################################################################
+
+def get_motif_region_hit_ivs(hits_list):
+    """
+    Get motif hit intervals for each motif and region, from motif hit objects
+    (FIMO / regex / CMSEARCH hits with motif_id, seq_name, start, end).
+
+    Returns dictionary:
+    motif_id -> region ID (seq_name) -> list of (start, end)
+
+    >>> hits_list = [SeqHit("chr1", 10, 13, "+", 0, "M1", "r1", 0.0), SeqHit("chr1", 20, 23, "+", 0, "M1", "r1", 0.0),
+    ...              SeqHit("chr1", 50, 53, "+", 0, "M2", "r2", 0.0)]
+    >>> get_motif_region_hit_ivs(hits_list)
+    {'M1': {'r1': [(10, 13), (20, 23)]}, 'M2': {'r2': [(50, 53)]}}
+
+    """
+    hit_ivs_dic = {}
+    for hit in hits_list:
+        hit_ivs_dic.setdefault(hit.motif_id, {}).setdefault(hit.seq_name, []).append((hit.start, hit.end))
+    return hit_ivs_dic
+
+
+################################################################################
+
+def get_corrected_pvals(pval_list, pval_mode):
+    """
+    Get multiple testing corrected p-values.
+    pval_mode: 1: Benjamini-Hochberg, 2: Bonferroni (p-values unchanged,
+    the p-value threshold gets corrected instead), 3: no correction.
+
+    >>> [round(p, 4) for p in get_corrected_pvals([0.01, 0.02, 0.5], 1)]
+    [0.03, 0.03, 0.5]
+    >>> get_corrected_pvals([0.01, 0.02, 0.5], 2)
+    [0.01, 0.02, 0.5]
+    >>> get_corrected_pvals([], 1)
+    []
+
+    """
+    assert pval_mode in [1, 2, 3], "invalid p-value correction mode %s" %(str(pval_mode))
+    if pval_mode == 1 and pval_list:
+        return [float(p) for p in false_discovery_control(pval_list, method='bh')]
+    return list(pval_list)
+
+
+################################################################################
+
+def get_hit_cluster_density_stats(motif_ids, pos_hits_list, neg_hits_list,
+                                  pos_seqs_dic, neg_seqs_dic,
+                                  min_cluster_hits=3,
+                                  cluster_window=50,
+                                  alternative="greater"):
+    """
+    Get motif hit cluster + hit density statistics for input (pos) vs
+    background (neg) regions, for each motif ID.
+
+    Cluster test: Fisher's exact test on # regions with / without hit cluster
+    (>= min_cluster_hits non-overlapping hits inside cluster_window nt, see
+    has_motif_hit_cluster()).
+    Density test: Mann-Whitney U test on hit densities (non-overlapping hits
+    per kb region length) of regions with >= 1 hit. Only regions with hits
+    are compared, so the test asks whether regions with a motif site contain
+    more sites, independent of the presence test (Fisher test on regions
+    with >= 1 hit).
+    alternative: alternative hypothesis of both tests ("greater", "two-sided", "less").
+
+    Returns dictionary:
+    motif_id -> dictionary with keys
+    c_pos_clust, c_neg_clust (# regions with cluster), clust_con_table, clust_pval,
+    c_pos_dens, c_neg_dens (# regions with hits), pos_median_dens, neg_median_dens
+    (median hits per kb of regions with hits, 0.0 if none), dens_pval
+    (1.0 if no regions with hits in input or background).
+
+    >>> pos_seqs_dic = {"p1": "A" * 100, "p2": "A" * 100}
+    >>> neg_seqs_dic = {"n1": "A" * 100, "n2": "A" * 100, "n3": "A" * 100}
+    >>> pos_hits = [SeqHit("chr1", s, s + 3, "+", 0, "M1", "p1", 0.0) for s in (1, 11, 21)]
+    >>> pos_hits += [SeqHit("chr1", 1, 4, "+", 0, "M1", "p2", 0.0), SeqHit("chr1", 3, 6, "+", 0, "M1", "p2", 0.0)]
+    >>> neg_hits = [SeqHit("chr1", 1, 4, "+", 0, "M1", "n1", 0.0)]
+    >>> stats_dic = get_hit_cluster_density_stats(["M1", "M2"], pos_hits, neg_hits, pos_seqs_dic, neg_seqs_dic)
+    >>> stats_dic["M1"]["clust_con_table"], stats_dic["M1"]["c_pos_dens"], stats_dic["M1"]["c_neg_dens"]
+    ([[1, 1], [0, 3]], 2, 1)
+    >>> stats_dic["M1"]["pos_median_dens"], stats_dic["M1"]["neg_median_dens"]
+    (20.0, 10.0)
+    >>> stats_dic["M2"]["clust_pval"], stats_dic["M2"]["dens_pval"]
+    (1.0, 1.0)
+
+    """
+    pos_hit_ivs_dic = get_motif_region_hit_ivs(pos_hits_list)
+    neg_hit_ivs_dic = get_motif_region_hit_ivs(neg_hits_list)
+    c_pos_regions = len(pos_seqs_dic)
+    c_neg_regions = len(neg_seqs_dic)
+    stats_dic = {}
+
+    def get_region_stats(region_hit_ivs_dic, seqs_dic):
+        c_clust = 0
+        densities = []
+        for reg_id, hit_ivs in region_hit_ivs_dic.items():
+            assert reg_id in seqs_dic, "motif hit region ID \"%s\" not found in region sequences" %(reg_id)
+            if has_motif_hit_cluster(hit_ivs, min_hits=min_cluster_hits, window=cluster_window):
+                c_clust += 1
+            densities.append(len(get_non_overlapping_hits(hit_ivs)) / len(seqs_dic[reg_id]) * 1000)
+        return c_clust, densities
+
+    for motif_id in motif_ids:
+        c_pos_clust, pos_dens = get_region_stats(pos_hit_ivs_dic.get(motif_id, {}), pos_seqs_dic)
+        c_neg_clust, neg_dens = get_region_stats(neg_hit_ivs_dic.get(motif_id, {}), neg_seqs_dic)
+
+        clust_con_table = [[c_pos_clust, c_pos_regions - c_pos_clust],
+                           [c_neg_clust, c_neg_regions - c_neg_clust]]
+        clust_pval = 1.0
+        if c_pos_clust + c_neg_clust > 0:
+            clust_pval = float(fisher_exact(clust_con_table, alternative=alternative)[1])
+
+        dens_pval = 1.0
+        if pos_dens and neg_dens:
+            dens_pval = mann_whitney_u_test(pos_dens, neg_dens, alternative=alternative)[1]
+
+        stats_dic[motif_id] = {"c_pos_clust": c_pos_clust,
+                               "c_neg_clust": c_neg_clust,
+                               "clust_con_table": clust_con_table,
+                               "clust_pval": clust_pval,
+                               "c_pos_dens": len(pos_dens),
+                               "c_neg_dens": len(neg_dens),
+                               "pos_median_dens": float(np.median(pos_dens)) if pos_dens else 0.0,
+                               "neg_median_dens": float(np.median(neg_dens)) if neg_dens else 0.0,
+                               "dens_pval": dens_pval}
+
+    return stats_dic
+
+
+################################################################################
+
+def get_hit_cluster_density_report_md(args, motif_enrich_stats_dic, pval_thr, section_id,
+                                      legend_in_str="input sites",
+                                      legend_bg_str="background sites"):
+    """
+    Get markdown/HTML report section with motif hit cluster + density
+    statistics (rbpbench enmo / nemo). Lists motifs with significant cluster
+    or density test (corrected p-value <= pval_thr).
+
+    >>> from types import SimpleNamespace
+    >>> args = SimpleNamespace(cluster_min_hits=3, cluster_window=50, fisher_mode=1, bg_mode=1, bg_same_genes=False)
+    >>> stats = EnmoStats("M1", "RBP1", c_pos_regions=100, c_neg_regions=200)
+    >>> stats.c_pos_clust_regions, stats.c_neg_clust_regions, stats.clust_pval_corr = 20, 5, 1e-6
+    >>> md = get_hit_cluster_density_report_md(args, {"M1": stats}, 0.001, "enmo-clust-stats")
+    >>> "{#enmo-clust-stats}" in md, "<td>M1</td>" in md, "<td>20.0</td>" in md, "--bg-same-genes" in md
+    (True, True, True, True)
+    >>> stats.clust_pval_corr = 0.5
+    >>> "<td>M1</td>" in get_hit_cluster_density_report_md(args, {"M1": stats}, 0.001, "enmo-clust-stats")
+    False
+
+    """
+    # Background note: hit clusters + densities depend strongly on sequence composition.
+    bg_mode = getattr(args, "bg_mode", 1)
+    bg_same_genes = getattr(args, "bg_same_genes", False)
+    if bg_mode == 1 and bg_same_genes:
+        bg_note = "The %s were sampled from the same genes as the input sites (--bg-same-genes), which controls for gene-specific sequence composition (recommended for these tests)." %(legend_bg_str)
+    elif bg_mode == 3:
+        bg_note = "The %s are shuffled input sequences (--bg-mode 3, %i-nt shuffling), i.e., they have the same sequence composition, but motif sites at random positions (recommended for these tests)." %(legend_bg_str, getattr(args, "bg_shuff_k", 2))
+    else:
+        bg_note = "**NOTE** that motif hit clusters and densities depend strongly on sequence composition (e.g. pyrimidine-rich introns contain more YCAY clusters by chance). "
+        bg_note += "For best results, use a composition-matched background, i.e., --bg-same-genes (annotation matched background sites from the input site genes) or --bg-mode 3 (dinucleotide-shuffled input sequences). "
+        if bg_mode == 1:
+            bg_note += "The used annotation matched background (--bg-mode 1) controls for region types (e.g. intron, 3'UTR), but not for gene-specific composition, so results should be interpreted with care."
+        else:
+            bg_note += "The used random transcriptome background (--bg-mode 2) controls neither for region types nor for composition, so results should be interpreted with care."
+
+    fisher_mode_info = {1: "'greater' (enriched clusters / higher densities)",
+                        2: "'two-sided' (enriched or depleted clusters / higher or lower densities)",
+                        3: "'less' (depleted clusters / lower densities)"}[args.fisher_mode]
+
+    # Significant motifs (cluster or density test), sorted by best p-value.
+    sig_list = []
+    for motif_id, stats in motif_enrich_stats_dic.items():
+        best_pval = min(stats.clust_pval_corr, stats.dens_pval_corr)
+        if best_pval <= pval_thr:
+            sig_list.append((best_pval, motif_id))
+    sig_list.sort()
+
+    mdtext = """
+## Motif hit cluster and density statistics ### {#%s}
+
+**Table:** Motif hit cluster and hit density statistics. # of motifs with significant cluster or density test = %i. 
+While the motif enrichment statistics above only consider whether a site contains &ge; 1 motif hit, 
+binding of some RBPs depends on the number and density of (often short) motif sites (e.g. YCAY clusters for NOVA1, YGCY clusters for MBNL1). 
+Two tests are applied for each motif (only non-overlapping hits are counted): 
+**1)** cluster test: Fisher's exact test on the numbers of %s and %s with a motif hit cluster, i.e., &ge; %i non-overlapping hits inside %i nt (--cluster-min-hits, --cluster-window). 
+**2)** density test: Wilcoxon rank-sum test (Mann-Whitney U test) on hit densities (hits per kb) of %s and %s with &ge; 1 motif hit, 
+i.e., given a motif site, are there more sites? This test is thus independent of the presence test (enrichment statistics above). 
+Alternative hypothesis of both tests: %s (--fisher-mode). P-values are corrected for each test separately (same correction mode as enrichment statistics), 
+motifs with a corrected p-value &le; %s in either test are shown. 
+The tests are mainly intended for short motifs (e.g. 4 nt), which usually do not produce FIMO hits at default p-value thresholds, so provide them as regular expressions (e.g. --regex [CT]GC[CT] for MBNL1 YGCY sites, or regex motifs of motif database). 
+%s
+All values for all motifs are listed in *motif_enrichment_stats.tsv* (columns c_clust_fg to dens_pval_corr).
+
+""" %(section_id, len(sig_list), legend_in_str, legend_bg_str, args.cluster_min_hits, args.cluster_window,
+      legend_in_str, legend_bg_str, fisher_mode_info, str(pval_thr), bg_note)
+
+    mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
+    mdtext += "<thead>\n<tr>\n"
+    for col_name in ["RBP ID", "Motif ID", "# clust in", "% clust in", "# clust bg", "% clust bg", "cluster p-value",
+                     "# in", "density in", "# bg", "density bg", "density p-value"]:
+        mdtext += "<th>%s</th>\n" %(col_name)
+    mdtext += "</tr>\n</thead>\n<tbody>\n"
+
+    for _, motif_id in sig_list:
+        stats = motif_enrich_stats_dic[motif_id]
+        perc_clust_in = round(stats.c_pos_clust_regions / stats.c_pos_regions * 100, 2) if stats.c_pos_regions else 0.0
+        perc_clust_bg = round(stats.c_neg_clust_regions / stats.c_neg_regions * 100, 2) if stats.c_neg_regions else 0.0
+        mdtext += "<tr>\n"
+        for value in [stats.rbp_id, motif_id, stats.c_pos_clust_regions, perc_clust_in, stats.c_neg_clust_regions, perc_clust_bg,
+                      stats.clust_pval_corr, stats.c_pos_dens_regions, stats.pos_median_dens, stats.c_neg_dens_regions,
+                      stats.neg_median_dens, stats.dens_pval_corr]:
+            mdtext += "<td>%s</td>\n" %(str(value))
+        mdtext += "</tr>\n"
+
+    mdtext += "</tbody>\n</table>\n"
+    mdtext += "\nColumn IDs have the following meanings: "
+    mdtext += "**RBP ID** &rarr; RBP ID belonging to motif ID, "
+    mdtext += "**Motif ID** &rarr; motif ID, "
+    mdtext += "**# clust in** &rarr; number of %s with motif hit cluster, " %(legend_in_str)
+    mdtext += "**%% clust in** &rarr; percentage of %s with motif hit cluster, " %(legend_in_str)
+    mdtext += "**# clust bg** &rarr; number of %s with motif hit cluster, " %(legend_bg_str)
+    mdtext += "**%% clust bg** &rarr; percentage of %s with motif hit cluster, " %(legend_bg_str)
+    mdtext += "**cluster p-value** &rarr; Fisher exact test p-value of cluster test (corrected), "
+    mdtext += "**# in** &rarr; number of %s with &ge; 1 motif hit, " %(legend_in_str)
+    mdtext += "**density in** &rarr; median motif hit density (non-overlapping hits per kb) of %s with &ge; 1 motif hit, " %(legend_in_str)
+    mdtext += "**# bg** &rarr; number of %s with &ge; 1 motif hit, " %(legend_bg_str)
+    mdtext += "**density bg** &rarr; median motif hit density (non-overlapping hits per kb) of %s with &ge; 1 motif hit, " %(legend_bg_str)
+    mdtext += "**density p-value** &rarr; Wilcoxon rank-sum test p-value of density test (corrected)." + "\n"
+    mdtext += "\n&nbsp;\n"
+
+    return mdtext
+
+
+################################################################################
+
+HIT_CLUSTER_DENSITY_TSV_HEADER = "\tc_clust_fg\tc_clust_bg\tclust_pval\tclust_pval_corr\tc_dens_fg\tc_dens_bg\tmedian_dens_fg\tmedian_dens_bg\tdens_pval\tdens_pval_corr"
+
+
+def get_hit_cluster_density_tsv_cols(motif_stats):
+    """
+    Get hit cluster + density statistics columns (with leading tab, see
+    HIT_CLUSTER_DENSITY_TSV_HEADER) of EnmoStats / NemoStats object for
+    motif_enrichment_stats.tsv.
+
+    >>> get_hit_cluster_density_tsv_cols(EnmoStats("M1", "RBP1")).split(chr(9))
+    ['', '0', '0', '1.0', '1.0', '0', '0', '0.0', '0.0', '1.0', '1.0']
+
+    """
+    return "\t" + "\t".join(str(x) for x in [motif_stats.c_pos_clust_regions, motif_stats.c_neg_clust_regions,
+                                             motif_stats.clust_pval, motif_stats.clust_pval_corr,
+                                             motif_stats.c_pos_dens_regions, motif_stats.c_neg_dens_regions,
+                                             motif_stats.pos_median_dens, motif_stats.neg_median_dens,
+                                             motif_stats.dens_pval, motif_stats.dens_pval_corr])
+
+
+################################################################################
+
+def add_hit_cluster_density_stats(motif_enrich_stats_dic, pos_hits_list, neg_hits_list,
+                                  pos_seqs_dic, neg_seqs_dic, args, pval_mode):
+    """
+    Calculate motif hit cluster + density statistics (see
+    get_hit_cluster_density_stats()) for all motifs in motif_enrich_stats_dic
+    (EnmoStats / NemoStats objects), and store them in these objects.
+    Uses args.cluster_min_hits, args.cluster_window, args.fisher_mode
+    (alternative hypothesis). P-values are corrected separately for each
+    test (pval_mode: see get_corrected_pvals()).
+
+    >>> from types import SimpleNamespace
+    >>> args = SimpleNamespace(cluster_min_hits=2, cluster_window=20, fisher_mode=1)
+    >>> stats_dic = {"M1": EnmoStats("M1", "RBP1")}
+    >>> pos_hits = [SeqHit("chr1", s, s + 3, "+", 0, "M1", "p1", 0.0) for s in (1, 11)]
+    >>> add_hit_cluster_density_stats(stats_dic, pos_hits, [], {"p1": "A" * 100}, {"n1": "A" * 100}, args, 1)
+    >>> stats_dic["M1"].c_pos_clust_regions, stats_dic["M1"].c_pos_dens_regions, stats_dic["M1"].pos_median_dens
+    (1, 1, 20.0)
+
+    """
+    alternative = {1: "greater", 2: "two-sided", 3: "less"}[args.fisher_mode]
+    motif_ids = sorted(motif_enrich_stats_dic)
+
+    hcd_stats_dic = get_hit_cluster_density_stats(motif_ids, pos_hits_list, neg_hits_list,
+                                                  pos_seqs_dic, neg_seqs_dic,
+                                                  min_cluster_hits=args.cluster_min_hits,
+                                                  cluster_window=args.cluster_window,
+                                                  alternative=alternative)
+
+    clust_pvals_corr = get_corrected_pvals([hcd_stats_dic[k]["clust_pval"] for k in motif_ids], pval_mode)
+    dens_pvals_corr = get_corrected_pvals([hcd_stats_dic[k]["dens_pval"] for k in motif_ids], pval_mode)
+
+    for idx, motif_id in enumerate(motif_ids):
+        hcd_stats = hcd_stats_dic[motif_id]
+        motif_stats = motif_enrich_stats_dic[motif_id]
+        motif_stats.c_pos_clust_regions = hcd_stats["c_pos_clust"]
+        motif_stats.c_neg_clust_regions = hcd_stats["c_neg_clust"]
+        motif_stats.clust_pval = round_to_n_significant_digits_v2(hcd_stats["clust_pval"], 4)
+        motif_stats.clust_pval_corr = round_to_n_significant_digits_v2(clust_pvals_corr[idx], 4)
+        motif_stats.c_pos_dens_regions = hcd_stats["c_pos_dens"]
+        motif_stats.c_neg_dens_regions = hcd_stats["c_neg_dens"]
+        motif_stats.pos_median_dens = round(hcd_stats["pos_median_dens"], 2)
+        motif_stats.neg_median_dens = round(hcd_stats["neg_median_dens"], 2)
+        motif_stats.dens_pval = round_to_n_significant_digits_v2(hcd_stats["dens_pval"], 4)
+        motif_stats.dens_pval_corr = round_to_n_significant_digits_v2(dens_pvals_corr[idx], 4)
+
+
+################################################################################
+
 def calc_repeat_enrichment_stats(fg_hits_dic, bg_hits_dic, c_fg, c_bg,
                                  pseudocount=0.5):
     """
@@ -16424,6 +16796,17 @@ class EnmoStats:
         self.motif_type = motif_type
         self.consensus_seq = consensus_seq
         self.logo_png_file = logo_png_file
+        # Hit cluster + density statistics (get_hit_cluster_density_stats()).
+        self.c_pos_clust_regions = 0
+        self.c_neg_clust_regions = 0
+        self.clust_pval = 1.0
+        self.clust_pval_corr = 1.0
+        self.c_pos_dens_regions = 0
+        self.c_neg_dens_regions = 0
+        self.pos_median_dens = 0.0
+        self.neg_median_dens = 0.0
+        self.dens_pval = 1.0
+        self.dens_pval_corr = 1.0
 
 
 ################################################################################
@@ -16493,6 +16876,17 @@ class NemoStats:
         self.wrs_pval_less = wrs_pval_less
         self.wrs_test_stat_less = wrs_test_stat_less
         self.dist_plot_counts_dic = dist_plot_counts_dic
+        # Hit cluster + density statistics (get_hit_cluster_density_stats()).
+        self.c_pos_clust_regions = 0
+        self.c_neg_clust_regions = 0
+        self.clust_pval = 1.0
+        self.clust_pval_corr = 1.0
+        self.c_pos_dens_regions = 0
+        self.c_neg_dens_regions = 0
+        self.pos_median_dens = 0.0
+        self.neg_median_dens = 0.0
+        self.dens_pval = 1.0
+        self.dens_pval_corr = 1.0
 
 
 ################################################################################
@@ -27138,6 +27532,7 @@ List of available statistics and plots generated
 by RBPBench (%s, rbpbench %s):
 
 - [Motif enrichment statistics](#enmo-stats)
+- [Motif hit cluster and density statistics](#enmo-clust-stats)
 - [Motif co-occurrences heat map](#cooc-heat-map)
 - [Sequence motif similarity vs significance PCA plot](#motif-sim-sig-plot)""" %(version_str, rbpbench_mode)
 
@@ -27184,7 +27579,7 @@ by RBPBench (%s, rbpbench %s):
     if args.enmo_pval_mode == 1:
         p_val_info = "%s motifs with Benjamini-Hochberg multiple testing corrected p-values below %s are considered significant." %(motif_add_info, str(args.enmo_pval_thr))
     elif args.enmo_pval_mode == 2:
-        p_val_info = "%s motifs with p-values below %s (p-value threshold Bonferroni multiple testing corrected) are considered significant." %(motif_add_info, str(args.enmo_pval_thr))
+        p_val_info = "%s motifs with p-values below %s (--enmo-pval-thr %s, Bonferroni multiple testing corrected) are considered significant." %(motif_add_info, str(args.enmo_pval_thr_corr), str(args.enmo_pval_thr))
     elif args.enmo_pval_mode == 3:
         p_val_info = "%s motifs with p-values below %s are considered significant." %(motif_add_info, str(args.enmo_pval_thr))
     else:
@@ -27197,7 +27592,7 @@ by RBPBench (%s, rbpbench %s):
     for motif_id in motif_enrich_stats_dic:
         pval = motif_enrich_stats_dic[motif_id].fisher_pval_corr
         pval_dic[motif_id] = pval
-        if pval <= args.enmo_pval_thr:
+        if pval <= args.enmo_pval_thr_corr:
             c_sig_motifs += 1
             if motif_enrich_stats_dic[motif_id].motif_type == "meme":
                 sig_seq_motif_ids_list.append(motif_id)
@@ -27243,7 +27638,7 @@ For full motif results list regardless of significance (including the numbers of
 
     for motif_id, fisher_pval in sorted(pval_dic.items(), key=lambda item: item[1], reverse=False):
 
-        if fisher_pval > args.enmo_pval_thr:
+        if fisher_pval > args.enmo_pval_thr_corr:
             break
 
         rbp_id = motif_enrich_stats_dic[motif_id].rbp_id
@@ -27317,6 +27712,15 @@ For full motif results list regardless of significance (including the numbers of
     mdtext += '**log2 enr** &rarr; log2 enrichment of % in over % bg (positive: motif enriched in input, negative: motif depleted in input). To avoid extreme values for small counts, both percentages are shrunk toward the pooled percentage (pseudocount 0.5), '
     mdtext += '**p-value** &rarr; Fisher exact test p-value (corrected).' + "\n"
     mdtext += "\n&nbsp;\n"
+
+    """
+    Motif hit cluster + density statistics.
+
+    """
+
+    mdtext += get_hit_cluster_density_report_md(args, motif_enrich_stats_dic, args.enmo_pval_thr_corr, "enmo-clust-stats",
+                                                legend_in_str="input sites",
+                                                legend_bg_str="background sites")
 
 
     """
@@ -27960,6 +28364,7 @@ List of available statistics and plots generated
 by RBPBench (%s, rbpbench %s):
 
 - [Neighboring motif enrichment statistics](#nemo-stats)
+- [Motif hit cluster and density statistics](#nemo-clust-stats)
 - [Motif co-occurrences heat map](#cooc-heat-map)
 - [Sequence motif similarity vs significance PCA plot](#motif-sim-sig-plot)
 - [Sequence motif similarity vs direction PCA plot](#motif-sim-dir-plot)""" %(version_str, rbpbench_mode)
@@ -28007,7 +28412,7 @@ by RBPBench (%s, rbpbench %s):
     if args.nemo_pval_mode == 1:
         p_val_info = "%s motifs with Benjamini-Hochberg multiple testing corrected p-values (p-value column) below %s are considered significant." %(motif_add_info, str(args.nemo_pval_thr))
     elif args.nemo_pval_mode == 2:
-        p_val_info = "%s motifs with p-values (p-value column) below %s (p-value threshold Bonferroni multiple testing corrected) are considered significant." %(motif_add_info, str(args.nemo_pval_thr))
+        p_val_info = "%s motifs with p-values (p-value column) below %s (--nemo-pval-thr %s, Bonferroni multiple testing corrected) are considered significant." %(motif_add_info, str(args.nemo_pval_thr_corr), str(args.nemo_pval_thr))
     elif args.nemo_pval_mode == 3:
         p_val_info = "%s motifs with p-values (p-value column) below %s are considered significant." %(motif_add_info, str(args.nemo_pval_thr))
     else:
@@ -28036,7 +28441,7 @@ by RBPBench (%s, rbpbench %s):
     for motif_id in motif_enrich_stats_dic:
         pval = motif_enrich_stats_dic[motif_id].fisher_pval_corr
         pval_dic[motif_id] = pval
-        if pval <= args.nemo_pval_thr:
+        if pval <= args.nemo_pval_thr_corr:
             c_sig_motifs += 1
             if motif_enrich_stats_dic[motif_id].motif_type == "meme":
                 sig_seq_motif_ids_list.append(motif_id)
@@ -28094,7 +28499,7 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
 
     for motif_id, fisher_pval in sorted(pval_dic.items(), key=lambda item: item[1], reverse=False):
 
-        if fisher_pval > args.nemo_pval_thr:
+        if fisher_pval > args.nemo_pval_thr_corr:
             break
 
         rbp_id = motif_enrich_stats_dic[motif_id].rbp_id
@@ -28234,6 +28639,15 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
     mdtext += "**Motif distance plot** &rarr; visualization of motif distance plot (counting motif hit center occurrences relative to input site centers), "
     mdtext += '**p-value** &rarr; Fisher exact test p-value (corrected).' + "\n"
     mdtext += "\n&nbsp;\n"
+
+    """
+    Motif hit cluster + density statistics.
+
+    """
+
+    mdtext += get_hit_cluster_density_report_md(args, motif_enrich_stats_dic, args.nemo_pval_thr_corr, "nemo-clust-stats",
+                                                legend_in_str="input context regions",
+                                                legend_bg_str="background context regions")
 
 
     """
