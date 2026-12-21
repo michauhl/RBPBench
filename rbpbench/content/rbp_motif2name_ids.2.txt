@@ -820,3 +820,9 @@ YBX1_SLM1	YBX1	cm	human	ENSG00000065978	SR;RSD;TR;PSG	32703884	HTR-SELEX	stem-lo
 ZC3H12A_SLM1	ZC3H12A	cm	human	ENSG00000163874	RSD;MRP;VRR;PSG	32703884	HTR-SELEX	stem-loop model, 4 bp stem + 6 nt loop, HTR-SELEX seed NGCAGGUAAGUGCN (primary motif)
 ZC3H12B_SLM1	ZC3H12B	cm	human	ENSG00000102053	RSD	32703884	HTR-SELEX	stem-loop model, 4 bp stem + 6 nt loop, HTR-SELEX seed NGCAGGUAAGUGSN (primary motif)
 ZC3H12C_SLM1	ZC3H12C	cm	human	ENSG00000149289	RSD	32703884	HTR-SELEX	stem-loop model, 4 bp stem + 6 nt loop, HTR-SELEX seed NCAGGUAAGUGN (primary motif)
+IGF2BP1_RE1	IGF2BP1	regex	human	ENSG00000159217	RSD;RL;TR;VRR	22215810	-	bipartite KH34 zipcode element (CGGAC + [CA]CA[CU], 10-25 nt spacer)
+IGF2BP1_RE2	IGF2BP1	regex	human	ENSG00000159217	RSD;RL;TR;VRR	22215810	-	bipartite KH34 zipcode element (reverse element order)
+IGF2BP2_RE1	IGF2BP2	regex	human	ENSG00000073792	RL;TR	23846655	RNAcompete	RNAcompete-derived regex
+IGF2BP3_RE1	IGF2BP3	regex	human	ENSG00000136231	RSD;RL;TR;PSG	31118463	-	clustered multi-element binding pattern
+IGF2BP3_RE2	IGF2BP3	regex	human	ENSG00000136231	RSD;RL;TR;PSG	23846655	RNAcompete	RNAcompete-derived regex
+G4_RE1	G4	regex	human	-	-	-	-	putative G-quadruplex forming sequence (4 runs of >= 3 G, loops 1-7 nt); pseudo-RBP ID G4, not a protein

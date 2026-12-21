@@ -80,6 +80,31 @@ check_file search_out/rbp_hit_stats.tsv
 check_file search_out/motif_hits.rbpbench_search.bed
 
 
+run_step "rbpbench search + batch + enmo + nemo (custom database with regex motifs)"
+# Custom database with MEME, CM, and regex motifs (regex_motifs.tsv, motif type "regex"),
+# including an RBP with only a regex motif (G4TEST).
+REGEX_DB="${DATA_DIR}/regex_test_db"
+rbpbench search --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps ALL --custom-db "${REGEX_DB}" --ext 10 --plot-motifs --out search_regex_db_out
+check_file search_regex_db_out/motif_plots.rbpbench_search.html
+for motif_id in RBFOX2_RE1 SLBP_RE1 G4_RE1; do
+    if ! cut -f 7 search_regex_db_out/motif_hit_stats.tsv | grep -qx "${motif_id}"; then
+        echo "ERROR: no hits for database regex motif ${motif_id}"; exit 1
+    fi
+done
+printf "G4TEST\tclipper_idr\tk562_eclip\t%s\n" "${PUM2_BED}" > batch_regex_in.txt
+printf "RBFOX2\tclipper_idr\tk562_eclip\t%s\n" "${RBFOX2_K562_BED}" >> batch_regex_in.txt
+rbpbench batch --bed batch_regex_in.txt --genome "${GENOME}" --gtf "${GTF}" \
+    --custom-db "${REGEX_DB}" --ext 10 --out batch_regex_db_out
+check_file batch_regex_db_out/report.rbpbench_batch.html
+rbpbench enmo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps ALL --custom-db "${REGEX_DB}" --ext 10 --random-seed 1 --out enmo_regex_db_out
+check_file enmo_regex_db_out/report.rbpbench_enmo.html
+rbpbench nemo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps ALL --custom-db "${REGEX_DB}" --ext 30 --random-seed 1 --out nemo_regex_db_out
+check_file nemo_regex_db_out/report.rbpbench_nemo.html
+
+
 run_step "rbpbench search + enmo (motif database 2)"
 rbpbench search --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
     --rbps ALL --motif-db 2 --ext 10 --plot-motifs --out search_db2_out

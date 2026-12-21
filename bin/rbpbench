@@ -5063,6 +5063,45 @@ def get_local_tomtom_sim_file(motif_db_nr, db_path="./"):
 
 ################################################################################
 
+def get_regex_motifs(args, db_path, id2name_dic, id2type_dic):
+    """
+    Read in regex motifs of the selected motif database (motif type "regex").
+
+    Built-in database: regex_motifs.<motif_db_nr>.tsv in db_path.
+    --custom-db folder: regex_motifs.tsv inside folder.
+    Single custom database files (--custom-db-meme etc.): no regex motifs.
+    Missing file -> no regex motifs.
+
+    Returns dictionary motif_id -> [regex, regex_type].
+
+    """
+    regex_motifs_file = False
+    if getattr(args, "custom_db", False):
+        regex_motifs_file = os.path.join(args.custom_db, "regex_motifs.tsv")
+    elif getattr(args, "custom_db_meme", False) or getattr(args, "custom_db_cm", False) or getattr(args, "custom_db_info", False):
+        regex_motifs_file = False
+    elif getattr(args, "motif_db", False):
+        regex_motifs_file = os.path.join(db_path, "regex_motifs.%i.tsv" %(args.motif_db))
+
+    regex_motifs_dic = {}
+    if regex_motifs_file and os.path.exists(regex_motifs_file):
+        regex_motifs_dic = benchlib.read_in_regex_motifs(regex_motifs_file)
+
+    for motif_id in regex_motifs_dic:
+        assert motif_id in id2name_dic, "regex motif ID \"%s\" (from %s) not found in motif database info file (RBP_motif_ID column)" %(motif_id, regex_motifs_file)
+        assert id2type_dic[motif_id] == "regex", "regex motif ID \"%s\" (from %s) has motif type \"%s\" in motif database info file (expected: regex)" %(motif_id, regex_motifs_file, id2type_dic[motif_id])
+    for motif_id in id2type_dic:
+        if id2type_dic[motif_id] == "regex":
+            assert motif_id in regex_motifs_dic, "motif ID \"%s\" has motif type \"regex\" in motif database info file, but no regex was found for it (regex motifs file: %s)" %(motif_id, str(regex_motifs_file))
+
+    if regex_motifs_dic:
+        print("# of database regex motifs: ", len(regex_motifs_dic))
+
+    return regex_motifs_dic
+
+
+################################################################################
+
 def specify_custom_motif_db(motif_db_path):
     """
     Define custom motif database, by providing a folder which has to contain 
@@ -5077,13 +5116,16 @@ def specify_custom_motif_db(motif_db_path):
 
     seq_motifs.meme
     str_motifs.cm
+    regex_motifs.tsv (optional, regex motifs with motif type "regex" in info.txt, 
+        see benchlib.read_in_regex_motifs() for format)
     
     """
     assert os.path.isdir(motif_db_path), "given --custom-db path \"%s\" is not a valid path" %(motif_db_path) 
     seq_motifs_db_file = os.path.join(motif_db_path, "seq_motifs.meme")
     str_motifs_db_file = os.path.join(motif_db_path, "str_motifs.cm")
     rbp2ids_file = os.path.join(motif_db_path, "info.txt")
-    assert os.path.exists(seq_motifs_db_file) or os.path.exists(str_motifs_db_file), "custom database folder \"%s\" needs to contain seq_motifs.meme and/or str_motifs.cm file" %(motif_db_path)
+    regex_motifs_db_file = os.path.join(motif_db_path, "regex_motifs.tsv")
+    assert os.path.exists(seq_motifs_db_file) or os.path.exists(str_motifs_db_file) or os.path.exists(regex_motifs_db_file), "custom database folder \"%s\" needs to contain seq_motifs.meme, str_motifs.cm and/or regex_motifs.tsv file" %(motif_db_path)
     assert os.path.exists(rbp2ids_file), "custom database folder \"%s\" needs to contain info.txt file" %(motif_db_path)
     return seq_motifs_db_file, str_motifs_db_file, rbp2ids_file
 
@@ -5290,6 +5332,12 @@ def main_search(args):
                                                           empty_check=True)
         for motif_id in str_motif_blocks_dic:
             assert motif_id in id2name_dic, "Covariance model accession ID \"%s\" not found in prior mapping. Please contact developers!" %(motif_id)
+
+    """
+    Get database regex motifs (motif type "regex", from regex_motifs.<db>.tsv).
+
+    """
+    regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
 
     # Remove special chars from run ID.
     args.data_id = benchlib.remove_special_chars_from_str(args.data_id)
@@ -5501,7 +5549,8 @@ def main_search(args):
 
         seq_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, name2ids_dic, c_flt_out = benchlib.filter_dic_by_motif_lengths(
                 seq_motif_blocks_dic, str_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, id2name_dic,
-                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len
+                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len,
+                regex_motifs_dic=regex_motifs_dic
             )
 
         assert loaded_rbps_dic, "no MEME/DREME sequence motifs left after length filtering. Please adjust length filter range (--motif-min-len, --motif-max-len), RBP selection, or disable length filtering!"
@@ -5519,6 +5568,8 @@ def main_search(args):
             if motif_id in seq_motif_blocks_dic:
                 found += 1
             if motif_id in str_motif_blocks_dic:
+                found += 1
+            if motif_id in regex_motifs_dic:
                 found += 1
             assert found, "no motifs loaded for RBP ID \"%s\". Please provide the respective motifs file" %(rbp_id)
 
@@ -6094,6 +6145,12 @@ def main_search(args):
 
         c_fimo_hits = len(fimo_hits_list)
         print("# of FIMO motif hits:", c_fimo_hits)
+
+        # Database regex motifs (motif type "regex").
+        if regex_motifs_dic:
+            db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, out_seqs_dic, args)
+            print("# of database regex motif hits:", len(db_regex_hits_list))
+            fimo_hits_list += db_regex_hits_list
 
         """
         If --regex is set, search for regex hits in sequences (stored in out_seqs_dic).
@@ -8370,6 +8427,7 @@ def main_search(args):
                                          search_rbps_dic, seq_motif_blocks_dic, 
                                          str_motif_blocks_dic, 
                                          benchlib_path, loaded_motif_ids_dic,
+                                         regex_motifs_dic=regex_motifs_dic,
                                          rbp2motif2annot2c_dic=rbp2motif2annot2c_dic,
                                          annot2color_dic=annot2color_dic,
                                          html_report_out=html_motif_plots_out,
@@ -8758,6 +8816,12 @@ def main_batch(args):
             assert motif_id in id2name_dic, "Covariance model accession ID \"%s\" not found in prior mapping. Please contact developers!" %(motif_id)
 
     """
+    Get database regex motifs (motif type "regex", from regex_motifs.<db>.tsv).
+
+    """
+    regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
+
+    """
     Check if RBP IDs are in database.
 
     """
@@ -8794,6 +8858,8 @@ def main_batch(args):
             if motif_id in seq_motif_blocks_dic:
                 found += 1
             if motif_id in str_motif_blocks_dic:
+                found += 1
+            if motif_id in regex_motifs_dic:
                 found += 1
             assert found, "no motifs loaded for RBP ID \"%s\". Please provide the respective motifs file" %(rbp_id)
 
@@ -9319,7 +9385,7 @@ def main_batch(args):
         rbp = benchlib.RBP(rbp_id, internal_id)
 
         for motif_id in name2ids_dic.get(rbp_id, []):
-            if id2type_dic[motif_id] == "meme":
+            if id2type_dic[motif_id] in ["meme", "regex"]:
                 rbp.seq_motif_ids.append(motif_id)
                 motif_id2idx_dic[motif_id] = len(rbp.seq_motif_ids) - 1
                 rbp.seq_motif_hits.append(0)
@@ -9462,6 +9528,12 @@ def main_batch(args):
 
             c_fimo_hits = len(fimo_hits_list)
             print("# of FIMO motif hits:", c_fimo_hits)
+
+            # Database regex motifs (motif type "regex").
+            if regex_motifs_dic:
+                db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, out_seqs_dic, args)
+                print("# of database regex motif hits:", len(db_regex_hits_list))
+                fimo_hits_list += db_regex_hits_list
 
 
         """
@@ -9698,7 +9770,7 @@ def main_batch(args):
         for motif_str_repr in unique_motifs_dic:
             motif_id = benchlib.get_motif_id_from_str_repr(motif_str_repr)
             idx = motif_id2idx_dic[motif_id]
-            if id2type_dic[motif_id] == "meme":
+            if id2type_dic[motif_id] in ["meme", "regex"]:
                 rbp.seq_motif_hits[idx] += 1
             else:
                 rbp.str_motif_hits[idx] += 1
@@ -11487,6 +11559,12 @@ def main_searchseq(args):
         for motif_id in str_motif_blocks_dic:
             assert motif_id in id2name_dic, "Covariance model accession ID \"%s\" not found in prior mapping. Please contact developers!" %(motif_id)
 
+    """
+    Get database regex motifs (motif type "regex", from regex_motifs.<db>.tsv).
+
+    """
+    regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
+
     # Remove special chars from run ID.
     args.data_id = benchlib.remove_special_chars_from_str(args.data_id)
     assert args.data_id, "empty string after removing special chars from --data-id. Please provide alphanumeric string for data ID (- or _ are okay as well)"
@@ -11691,7 +11769,8 @@ def main_searchseq(args):
 
         seq_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, name2ids_dic, c_flt_out = benchlib.filter_dic_by_motif_lengths(
                 seq_motif_blocks_dic, str_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, id2name_dic,
-                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len
+                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len,
+                regex_motifs_dic=regex_motifs_dic
             )
 
         assert loaded_rbps_dic, "no MEME/DREME sequence motifs left after length filtering. Please adjust length filter range (--motif-min-len, --motif-max-len), RBP selection, or disable length filtering!"
@@ -11709,6 +11788,8 @@ def main_searchseq(args):
             if motif_id in seq_motif_blocks_dic:
                 found += 1
             if motif_id in str_motif_blocks_dic:
+                found += 1
+            if motif_id in regex_motifs_dic:
                 found += 1
             assert found, "no motifs loaded for RBP ID \"%s\". Please provide the respective motifs file" %(rbp_id)
 
@@ -12097,6 +12178,12 @@ def main_searchseq(args):
 
         c_fimo_hits = len(fimo_hits_list)
         print("# of FIMO motif hits:", c_fimo_hits)
+
+        # Database regex motifs (motif type "regex").
+        if regex_motifs_dic:
+            db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, in_seqs_dic, args, seq_based=True)
+            print("# of database regex motif hits:", len(db_regex_hits_list))
+            fimo_hits_list += db_regex_hits_list
 
 
         """
@@ -13062,6 +13149,7 @@ def main_searchseq(args):
                                          search_rbps_dic, seq_motif_blocks_dic, 
                                          str_motif_blocks_dic, 
                                          benchlib_path, loaded_motif_ids_dic,
+                                         regex_motifs_dic=regex_motifs_dic,
                                          html_report_out=html_motif_plots_out,
                                          rbpbench_mode="searchseq --plot-motifs",
                                          reg_seq_str="sequences",
@@ -13274,6 +13362,12 @@ def main_searchlong(args):
         for motif_id in str_motif_blocks_dic:
             assert motif_id in id2name_dic, "Covariance model accession ID \"%s\" not found in prior mapping. Please contact developers!" %(motif_id)
 
+    """
+    Get database regex motifs (motif type "regex", from regex_motifs.<db>.tsv).
+
+    """
+    regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
+
     # Remove special chars from run ID.
     args.data_id = benchlib.remove_special_chars_from_str(args.data_id)
     assert args.data_id, "empty string after removing special chars from --data-id. Please provide alphanumeric string for data ID (- or _ are okay as well)"
@@ -13468,7 +13562,8 @@ def main_searchlong(args):
 
         seq_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, name2ids_dic, c_flt_out = benchlib.filter_dic_by_motif_lengths(
                 seq_motif_blocks_dic, str_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, id2name_dic,
-                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len
+                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len,
+                regex_motifs_dic=regex_motifs_dic
             )
 
         assert loaded_rbps_dic, "no MEME/DREME sequence motifs left after length filtering. Please adjust length filter range (--motif-min-len, --motif-max-len), RBP selection, or disable length filtering!"
@@ -13486,6 +13581,8 @@ def main_searchlong(args):
             if motif_id in seq_motif_blocks_dic:
                 found += 1
             if motif_id in str_motif_blocks_dic:
+                found += 1
+            if motif_id in regex_motifs_dic:
                 found += 1
             assert found, "no motifs loaded for RBP ID \"%s\". Please provide the respective motifs file" %(rbp_id)
 
@@ -14013,6 +14110,12 @@ def main_searchlong(args):
 
         c_fimo_hits = len(fimo_hits_list)
         print("# of FIMO motif hits:", c_fimo_hits)
+
+        # Database regex motifs (motif type "regex").
+        if regex_motifs_dic:
+            db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, out_seqs_dic, args)
+            print("# of database regex motif hits:", len(db_regex_hits_list))
+            fimo_hits_list += db_regex_hits_list
 
         """
         If --regex is set, search for regex hits in sequences (stored in out_seqs_dic).
@@ -14777,6 +14880,7 @@ def main_searchlong(args):
                                         search_rbps_dic, seq_motif_blocks_dic, 
                                         str_motif_blocks_dic,
                                         benchlib_path, loaded_motif_ids_dic,
+                                        regex_motifs_dic=regex_motifs_dic,
                                         rbp2motif2annot2c_dic=rbp2motif2annot2c_dic,
                                         rbp2motif2annot2normc_dic=rbp2motif2annot2normc_dic,
                                         annot2color_dic=annot2color_dic,
@@ -15002,6 +15106,12 @@ def main_searchrna(args):
         for motif_id in str_motif_blocks_dic:
             assert motif_id in id2name_dic, "Covariance model accession ID \"%s\" not found in prior mapping. Please contact developers!" %(motif_id)
 
+    """
+    Get database regex motifs (motif type "regex", from regex_motifs.<db>.tsv).
+
+    """
+    regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
+
     # Remove special chars from run ID.
     args.data_id = benchlib.remove_special_chars_from_str(args.data_id)
     assert args.data_id, "empty string after removing special chars from --data-id. Please provide alphanumeric string for data ID (- or _ are okay as well)"
@@ -15216,7 +15326,8 @@ def main_searchrna(args):
 
         seq_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, name2ids_dic, c_flt_out = benchlib.filter_dic_by_motif_lengths(
                 seq_motif_blocks_dic, str_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, id2name_dic,
-                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len
+                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len,
+                regex_motifs_dic=regex_motifs_dic
             )
 
         assert loaded_rbps_dic, "no MEME/DREME sequence motifs left after length filtering. Please adjust length filter range (--motif-min-len, --motif-max-len), RBP selection, or disable length filtering!"
@@ -15234,6 +15345,8 @@ def main_searchrna(args):
             if motif_id in seq_motif_blocks_dic:
                 found += 1
             if motif_id in str_motif_blocks_dic:
+                found += 1
+            if motif_id in regex_motifs_dic:
                 found += 1
             assert found, "no motifs loaded for RBP ID \"%s\". Please provide the respective motifs file" %(rbp_id)
 
@@ -15905,6 +16018,12 @@ def main_searchrna(args):
 
         c_fimo_hits = len(fimo_hits_list)
         print("# of FIMO motif hits:", c_fimo_hits)
+
+        # Database regex motifs (motif type "regex").
+        if regex_motifs_dic:
+            db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, out_seqs_dic, args)
+            print("# of database regex motif hits:", len(db_regex_hits_list))
+            fimo_hits_list += db_regex_hits_list
 
         """
         If --regex is set, search for regex hits in sequences (stored in out_seqs_dic).
@@ -17280,6 +17399,7 @@ def main_searchrna(args):
                                          search_rbps_dic, seq_motif_blocks_dic, 
                                          str_motif_blocks_dic,
                                          benchlib_path, loaded_motif_ids_dic,
+                                         regex_motifs_dic=regex_motifs_dic,
                                          rbp2motif2annot2c_dic=rbp2motif2annot2c_dic,
                                          annot2color_dic=annot2color_dic,
                                          html_report_out=html_motif_plots_out,
@@ -17502,6 +17622,12 @@ def main_searchlongrna(args):
         for motif_id in str_motif_blocks_dic:
             assert motif_id in id2name_dic, "Covariance model accession ID \"%s\" not found in prior mapping. Please contact developers!" %(motif_id)
 
+    """
+    Get database regex motifs (motif type "regex", from regex_motifs.<db>.tsv).
+
+    """
+    regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
+
     # Remove special chars from run ID.
     args.data_id = benchlib.remove_special_chars_from_str(args.data_id)
     assert args.data_id, "empty string after removing special chars from --data-id. Please provide alphanumeric string for data ID (- or _ are okay as well)"
@@ -17699,7 +17825,8 @@ def main_searchlongrna(args):
 
         seq_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, name2ids_dic, c_flt_out = benchlib.filter_dic_by_motif_lengths(
                 seq_motif_blocks_dic, str_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, id2name_dic,
-                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len
+                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len,
+                regex_motifs_dic=regex_motifs_dic
             )
 
         assert loaded_rbps_dic, "no MEME/DREME sequence motifs left after length filtering. Please adjust length filter range (--motif-min-len, --motif-max-len), RBP selection, or disable length filtering!"
@@ -17717,6 +17844,8 @@ def main_searchlongrna(args):
             if motif_id in seq_motif_blocks_dic:
                 found += 1
             if motif_id in str_motif_blocks_dic:
+                found += 1
+            if motif_id in regex_motifs_dic:
                 found += 1
             assert found, "no motifs loaded for RBP ID \"%s\". Please provide the respective motifs file" %(rbp_id)
 
@@ -18199,6 +18328,12 @@ def main_searchlongrna(args):
 
         c_fimo_hits = len(fimo_hits_list)
         print("# of FIMO motif hits:", c_fimo_hits)
+
+        # Database regex motifs (motif type "regex").
+        if regex_motifs_dic:
+            db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, tr_seqs_dic, args, seq_based=True)
+            print("# of database regex motif hits:", len(db_regex_hits_list))
+            fimo_hits_list += db_regex_hits_list
 
         """
         If --regex is set, search for regex hits in sequences (stored in out_seqs_dic).
@@ -19186,6 +19321,7 @@ def main_searchlongrna(args):
                                         search_rbps_dic, seq_motif_blocks_dic, 
                                         str_motif_blocks_dic,
                                         benchlib_path, loaded_motif_ids_dic,
+                                        regex_motifs_dic=regex_motifs_dic,
                                         rbp2motif2annot2c_dic=rbp2motif2annot2c_dic,
                                         annot2color_dic=annot2color_dic,
                                         mrna_reg_occ_dic=mrna_reg_occ_dic,
@@ -19503,6 +19639,12 @@ def main_enmo(args):
         for motif_id in str_motif_blocks_dic:
             assert motif_id in id2name_dic, "Covariance model accession ID \"%s\" not found in prior mapping. Please contact developers!" %(motif_id)
 
+    """
+    Get database regex motifs (motif type "regex", from regex_motifs.<db>.tsv).
+
+    """
+    regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
+
 
     """
     Load RBP data based on --rbps (+ optionally USER data).
@@ -19647,7 +19789,8 @@ def main_enmo(args):
 
         seq_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, name2ids_dic, c_flt_out = benchlib.filter_dic_by_motif_lengths(
                 seq_motif_blocks_dic, str_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, id2name_dic,
-                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len
+                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len,
+                regex_motifs_dic=regex_motifs_dic
             )
 
         assert loaded_rbps_dic, "no MEME/DREME sequence motifs left after length filtering. Please adjust length filter range (--motif-min-len, --motif-max-len), RBP selection, or disable length filtering!"
@@ -19665,6 +19808,8 @@ def main_enmo(args):
             if motif_id in seq_motif_blocks_dic:
                 found += 1
             if motif_id in str_motif_blocks_dic:
+                found += 1
+            if motif_id in regex_motifs_dic:
                 found += 1
             assert found, "no motifs loaded for RBP ID \"%s\". Please provide the respective motifs file" %(rbp_id)
 
@@ -20805,6 +20950,12 @@ def main_enmo(args):
         c_pos_fimo_hits = len(pos_fimo_hits_list)
         print("# of FIMO motif hits in input regions:", c_pos_fimo_hits)
 
+        # Database regex motifs (motif type "regex").
+        if regex_motifs_dic:
+            db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, pos_seqs_dic, args)
+            print("# of database regex motif hits in input regions:", len(db_regex_hits_list))
+            pos_fimo_hits_list += db_regex_hits_list
+
         print("Run FIMO on background regions ... ")
         benchlib.run_fast_fimo(neg_seqs_fa, seq_motifs_meme, fimo_res_tsv,
                                pval_thr=args.fimo_pval,
@@ -20820,6 +20971,12 @@ def main_enmo(args):
 
         c_neg_fimo_hits = len(neg_fimo_hits_list)
         print("# of FIMO motif hits in background regions:", c_neg_fimo_hits)
+
+        # Database regex motifs (motif type "regex").
+        if regex_motifs_dic:
+            db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, neg_seqs_dic, args, seq_based=seq_based)
+            print("# of database regex motif hits in background regions:", len(db_regex_hits_list))
+            neg_fimo_hits_list += db_regex_hits_list
 
         if args.regex:
 
@@ -21104,7 +21261,7 @@ def main_enmo(args):
         elif id2type_dic[motif_id] == "cm":
             conseq = "-"
         elif id2type_dic[motif_id] == "regex":
-            conseq = regex
+            conseq = regex_motifs_dic[motif_id][0] if motif_id in regex_motifs_dic else regex
         else:
             assert False, "Invalid motif type: %s" %(id2type_dic[motif_id])
         motif_enrich_stats.consensus_seq = conseq
@@ -21512,7 +21669,7 @@ def main_enmo(args):
             elif id2type_dic[pair[0]] == "cm":
                 conseq1 = "Structure motif"
             elif id2type_dic[pair[0]] == "regex":
-                conseq1 = "Regex: " + regex
+                conseq1 = "Regex: " + (regex_motifs_dic[pair[0]][0] if pair[0] in regex_motifs_dic else regex)
             else:
                 assert False, "Invalid motif type: %s" %(id2type_dic[pair[0]])
             conseq2 = "-"
@@ -21521,7 +21678,7 @@ def main_enmo(args):
             elif id2type_dic[pair[1]] == "cm":
                 conseq2 = "Structure motif"
             elif id2type_dic[pair[1]] == "regex":
-                conseq2 = "Regex: " + regex
+                conseq2 = "Regex: " + (regex_motifs_dic[pair[1]][0] if pair[1] in regex_motifs_dic else regex)
             else:
                 assert False, "Invalid motif type: %s" %(id2type_dic[pair[1]])
 
@@ -21977,6 +22134,12 @@ def main_nemo(args):
         for motif_id in str_motif_blocks_dic:
             assert motif_id in id2name_dic, "Covariance model accession ID \"%s\" not found in prior mapping. Please contact developers!" %(motif_id)
 
+    """
+    Get database regex motifs (motif type "regex", from regex_motifs.<db>.tsv).
+
+    """
+    regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
+
 
     """
     Load RBP data based on --rbps (+ optionally USER data).
@@ -22121,7 +22284,8 @@ def main_nemo(args):
 
         seq_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, name2ids_dic, c_flt_out = benchlib.filter_dic_by_motif_lengths(
                 seq_motif_blocks_dic, str_motif_blocks_dic, loaded_rbps_dic, loaded_motif_ids_dic, id2name_dic,
-                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len
+                id2len_dic, motif_min_len=args.motif_min_len, motif_max_len=args.motif_max_len,
+                regex_motifs_dic=regex_motifs_dic
             )
 
         assert loaded_rbps_dic, "no MEME/DREME sequence motifs left after length filtering. Please adjust length filter range (--motif-min-len, --motif-max-len), RBP selection, or disable length filtering!"
@@ -22139,6 +22303,8 @@ def main_nemo(args):
             if motif_id in seq_motif_blocks_dic:
                 found += 1
             if motif_id in str_motif_blocks_dic:
+                found += 1
+            if motif_id in regex_motifs_dic:
                 found += 1
             assert found, "no motifs loaded for RBP ID \"%s\". Please provide the respective motifs file" %(rbp_id)
 
@@ -23405,6 +23571,12 @@ def main_nemo(args):
         c_pos_fimo_hits = len(pos_fimo_hits_list)
         print("# of FIMO motif hits in input regions:", c_pos_fimo_hits)
 
+        # Database regex motifs (motif type "regex").
+        if regex_motifs_dic:
+            db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, pos_seqs_dic, args, reg_dic=pos_reg_dic)
+            print("# of database regex motif hits in input regions:", len(db_regex_hits_list))
+            pos_fimo_hits_list += db_regex_hits_list
+
         print("Run FIMO on background regions ... ")
         benchlib.run_fast_fimo(neg_seqs_fa, seq_motifs_meme, fimo_res_tsv,
                                pval_thr=args.fimo_pval,
@@ -23421,6 +23593,12 @@ def main_nemo(args):
 
         c_neg_fimo_hits = len(neg_fimo_hits_list)
         print("# of FIMO motif hits in background regions:", c_neg_fimo_hits)
+
+        # Database regex motifs (motif type "regex").
+        if regex_motifs_dic:
+            db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, neg_seqs_dic, args, reg_dic=neg_reg_dic, seq_based=seq_based)
+            print("# of database regex motif hits in background regions:", len(db_regex_hits_list))
+            neg_fimo_hits_list += db_regex_hits_list
 
         if args.regex:
 
@@ -23789,7 +23967,7 @@ def main_nemo(args):
         elif id2type_dic[motif_id] == "cm":
             conseq = "-"
         elif id2type_dic[motif_id] == "regex":
-            conseq = regex
+            conseq = regex_motifs_dic[motif_id][0] if motif_id in regex_motifs_dic else regex
         else:
             assert False, "Invalid motif type: %s" %(id2type_dic[motif_id])
         motif_enrich_stats.consensus_seq = conseq
@@ -24256,7 +24434,7 @@ def main_nemo(args):
             elif id2type_dic[pair[0]] == "cm":
                 conseq1 = "Structure motif"
             elif id2type_dic[pair[0]] == "regex":
-                conseq1 = "Regex: " + regex
+                conseq1 = "Regex: " + (regex_motifs_dic[pair[0]][0] if pair[0] in regex_motifs_dic else regex)
             else:
                 assert False, "Invalid motif type: %s" %(id2type_dic[pair[0]])
             conseq2 = "-"
@@ -24265,7 +24443,7 @@ def main_nemo(args):
             elif id2type_dic[pair[1]] == "cm":
                 conseq2 = "Structure motif"
             elif id2type_dic[pair[1]] == "regex":
-                conseq2 = "Regex: " + regex
+                conseq2 = "Regex: " + (regex_motifs_dic[pair[1]][0] if pair[1] in regex_motifs_dic else regex)
             else:
                 assert False, "Invalid motif type: %s" %(id2type_dic[pair[1]])
 
@@ -27152,6 +27330,7 @@ def main_optex(args):
     seq_motif_blocks_dic = {}
     str_motif_blocks_dic = {}
     loaded_motif_ids_dic = {}
+    regex_motifs_dic = {}
 
     if rbp_id in name2ids_dic:
 
@@ -27175,6 +27354,9 @@ def main_optex(args):
         str_motif_blocks_dic = benchlib.read_in_cm_blocks(str_motifs_db_file)
         for motif_id in str_motif_blocks_dic:
             assert motif_id in id2name_dic, "Covariance model accession ID \"%s\" not found in prior mapping. Please contact developers!" %(motif_id)
+
+        # Database regex motifs (motif type "regex").
+        regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
 
         for motif_id in name2ids_dic[rbp_id]:
             loaded_motif_ids_dic[motif_id] = 1
@@ -27225,7 +27407,7 @@ def main_optex(args):
 
     for motif_id in loaded_motif_ids_dic:
 
-        if id2type_dic[motif_id] == "meme":
+        if id2type_dic[motif_id] in ["meme", "regex"]:
             rbp.seq_motif_ids.append(motif_id)
             motif_id2idx_dic[motif_id] = len(rbp.seq_motif_ids) - 1
             rbp.seq_motif_hits.append(0)
@@ -27403,6 +27585,10 @@ def main_optex(args):
             fimo_hits_list = benchlib.read_in_fimo_results(fimo_res_tsv,
                                                            only_best_hits=args.greatest_hits)
 
+            # Database regex motifs (motif type "regex").
+            if regex_motifs_dic:
+                fimo_hits_list += benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, out_seqs_dic, args)
+
             # c_fimo_hits = len(fimo_hits_list)
             # print("# of FIMO motif hits:", c_fimo_hits)
 
@@ -27513,7 +27699,7 @@ def main_optex(args):
         for motif_str_repr in unique_motifs_dic:
             motif_id = benchlib.get_motif_id_from_str_repr(motif_str_repr)
             idx = motif_id2idx_dic[motif_id]
-            if id2type_dic[motif_id] == "meme":
+            if id2type_dic[motif_id] in ["meme", "regex"]:
                 rbp.seq_motif_hits[idx] += 1
             else:
                 rbp.str_motif_hits[idx] += 1

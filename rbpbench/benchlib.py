@@ -5634,6 +5634,128 @@ def get_regexes_from_file(regex_file):
 
 ################################################################################
 
+def read_in_regex_motifs(regex_motifs_file):
+    """
+    Read in regex motifs of a motif database (regex_motifs.<db>.tsv, or
+    regex_motifs.tsv inside --custom-db folder). Regex motifs are listed
+    like MEME / CM motifs in the database info file, with Motif_type "regex".
+
+    File format (tab-separated, header line and # lines are skipped):
+    RBP_motif_ID	Regex	Regex_type
+    G4_1	G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}	sequence
+    HSL_1	((((((...))))))	structure
+    XYZ_1	AAAYN	auto
+
+    Regex_type:
+        sequence: standard regex (IUPAC codes allowed, e.g. AAARN).
+        structure: structure pattern (e.g. AA((((...))))AA).
+        auto (or -): auto-detect type (like rbpbench search --regex-type 1).
+    Structure patterns use the --regex-* settings for search (spacer length,
+    GC / GU base pair fractions, overlap resolution by stem_dg).
+
+    Returns dictionary:
+    motif_id -> [regex (formatted), regex_type ("sequence" or "structure")]
+
+    >>> test_file = "test_data/regex_motifs.test.tsv"
+    >>> regex_motifs_dic = read_in_regex_motifs(test_file)
+    >>> regex_motifs_dic["TEST1_RE1"]
+    ['A[AG][ACGT]CC', 'sequence']
+    >>> regex_motifs_dic["TEST1_RE2"]
+    ['AA((((...))))', 'structure']
+    >>> regex_motifs_dic["TEST2_RE1"]
+    ['G{3,}[ACGT]{1,7}G{3,}', 'sequence']
+
+    """
+    assert os.path.exists(regex_motifs_file), "regex motifs file \"%s\" not found" %(regex_motifs_file)
+
+    regex_motifs_dic = {}
+
+    with open(regex_motifs_file) as f:
+        for line in f:
+            if line.startswith("RBP_motif_ID") or line.startswith("#") or not line.strip():
+                continue
+            cols = line.rstrip("\n").split("\t")
+            assert len(cols) >= 2, "regex motifs file \"%s\" expected to have >= 2 columns (RBP_motif_ID<tab>Regex<tab>Regex_type) but has line:\n%s" %(regex_motifs_file, line)
+            motif_id = cols[0].strip()
+            regex = cols[1].strip()
+            regex_type = "auto"
+            if len(cols) > 2 and cols[2].strip() not in ["", "-"]:
+                regex_type = cols[2].strip()
+            assert motif_id, "empty motif ID in regex motifs file \"%s\" line:\n%s" %(regex_motifs_file, line)
+            assert regex, "empty regex for motif ID \"%s\" in regex motifs file \"%s\"" %(motif_id, regex_motifs_file)
+            assert motif_id not in regex_motifs_dic, "motif ID \"%s\" appears more than once in regex motifs file \"%s\"" %(motif_id, regex_motifs_file)
+            assert regex_type in ["sequence", "structure", "auto"], "invalid Regex_type \"%s\" for motif ID \"%s\" in regex motifs file \"%s\" (valid: sequence, structure, auto)" %(regex_type, motif_id, regex_motifs_file)
+
+            if regex_type == "auto":
+                regex_type = "structure" if looks_like_structure(regex) else "sequence"
+
+            if regex_type == "sequence":
+                assert not re.search(r"[ ;]", regex), "regex of motif ID \"%s\" in regex motifs file \"%s\" contains spaces or ;" %(motif_id, regex_motifs_file)
+                regex = convert_iupac_in_regex(regex)
+                assert is_valid_regex(regex), "invalid regex \"%s\" for motif ID \"%s\" in regex motifs file \"%s\"" %(regex, motif_id, regex_motifs_file)
+            else:
+                regex = check_format_str_pattern(regex)
+
+            regex_motifs_dic[motif_id] = [regex, regex_type]
+
+    return regex_motifs_dic
+
+
+################################################################################
+
+def get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, seqs_dic, args,
+                      seq_based=False,
+                      reg_dic=None):
+    """
+    Search loaded database regex motifs (motif type "regex") in seqs_dic.
+    Regex motif hits get the database motif ID as motif ID (so they are
+    assigned to their RBP like MEME + CM motif hits). Search settings
+    are taken from args (--regex-search-mode, --regex-spacer-min, ...),
+    same as for a --regex supplied regex.
+
+    Returns list of SeqHit / StrPatHit objects.
+
+    >>> regex_motifs_dic = {"M1": ["AC[AG]", "sequence"], "M2": ["((((...))))", "structure"], "M3": ["TTT", "sequence"]}
+    >>> from types import SimpleNamespace
+    >>> args = SimpleNamespace(regex_search_mode=1)
+    >>> seqs_dic = {"s1": "ACAAACGTTTGGCCAAAGGCCAA"}
+    >>> hits = get_db_regex_hits(regex_motifs_dic, {"M1": "db", "M2": "db"}, seqs_dic, args, seq_based=True)
+    >>> [(h.motif_id, h.seq_s, h.seq_e, h.matched_seq) for h in hits]
+    [('M1', 1, 3, 'ACA'), ('M1', 5, 7, 'ACG'), ('M2', 10, 22, 'TGGCCAAAGGCCA')]
+
+    """
+    regex_hits_list = []
+
+    if not regex_motifs_dic:
+        return regex_hits_list
+
+    search_mode = getattr(args, "regex_search_mode", 1)
+    assert search_mode in [1, 2], "invalid --regex-search-mode %s set" %(str(search_mode))
+    step_size_one = True if search_mode == 1 else False
+
+    for motif_id in regex_motifs_dic:
+        if motif_id not in loaded_motif_ids_dic:
+            continue
+        regex, regex_type = regex_motifs_dic[motif_id]
+        hits_list = get_regex_hits(regex, motif_id, seqs_dic,
+                                   step_size_one=step_size_one,
+                                   seq_based=seq_based,
+                                   reg_dic=reg_dic,
+                                   regex_type=regex_type,
+                                   regex_spacer_min=getattr(args, "regex_spacer_min", 5),
+                                   regex_spacer_max=getattr(args, "regex_spacer_max", 200),
+                                   regex_min_gc=getattr(args, "regex_min_gc", 0.0),
+                                   regex_max_gu=getattr(args, "regex_max_gu", 1.0),
+                                   regex_allow_overlaps=getattr(args, "regex_allow_overlaps", False),
+                                   regex_maximal_stems=getattr(args, "regex_maximal_stems", False),
+                                   use_motif_regex_id=True)
+        regex_hits_list += hits_list
+
+    return regex_hits_list
+
+
+################################################################################
+
 def search_regex_in_seqs_dic_old(regex, seqs_dic,
                              step_size_one=False,
                              case_sensitive=True,
@@ -16480,10 +16602,12 @@ def filter_dic_by_motif_lengths(seq_motif_blocks_dic,
                                 id2name_dic,
                                 id2len_dic,
                                 motif_min_len=False,
-                                motif_max_len=False):
+                                motif_max_len=False,
+                                regex_motifs_dic=None):
     """
     Filter dictionaries to remove motifs that do not fit set sequence motif 
-    min+max lengths.
+    min+max lengths. Structure motifs and database regex motifs 
+    (regex_motifs_dic) are not length-filtered (kept if their RBP is loaded).
 
     """
 
@@ -16512,6 +16636,20 @@ def filter_dic_by_motif_lengths(seq_motif_blocks_dic,
     # Add back structure motifs.
     if str_motif_blocks_dic:
         for motif_id in str_motif_blocks_dic:
+            rbp_id = id2name_dic[motif_id]
+            if rbp_id not in loaded_rbps_dic:
+                continue
+            flt_loaded_rbps_dic[rbp_id] = loaded_rbps_dic[rbp_id]
+            flt_loaded_motif_ids_dic[motif_id] = loaded_motif_ids_dic[motif_id]
+            if rbp_id not in flt_name2ids_dic:
+                flt_name2ids_dic[rbp_id] = []
+            flt_name2ids_dic[rbp_id].append(motif_id)
+
+    # Add back database regex motifs.
+    if regex_motifs_dic:
+        for motif_id in regex_motifs_dic:
+            if motif_id not in loaded_motif_ids_dic:
+                continue
             rbp_id = id2name_dic[motif_id]
             if rbp_id not in loaded_rbps_dic:
                 continue
@@ -36829,6 +36967,35 @@ def plot_nt_distribution_zero_pos(ppm, ext_lr,
 
 ################################################################################
 
+def get_motif_refs_html_info(motif_id, id2pids_dic, id2exp_dic):
+    """
+    Get motif references (PubMed IDs as links, DOI links) and experiments 
+    info strings for HTML reports.
+
+    >>> get_motif_refs_html_info("m1", {"m1": ["123", "https://doi.org/x", "-"]}, {"m1": ["iCLIP", "RBNS"]})
+    ('<a href="https://pubmed.ncbi.nlm.nih.gov/123">123</a>,<a href="https://doi.org/x">DOI</a>', 'iCLIP,RBNS')
+    >>> get_motif_refs_html_info("m2", {}, False)
+    ('-', '-')
+
+    """
+    motif_pids_info = "-"
+    if id2pids_dic and motif_id in id2pids_dic:
+        pid_list = []
+        for pid in id2pids_dic[motif_id]:
+            if pid.startswith("http"):
+                pid_list.append('<a href="%s">DOI</a>' %(pid))
+            elif re.search(r"^\d+$", pid):
+                pid_list.append('<a href="https://pubmed.ncbi.nlm.nih.gov/%s">%s</a>' %(pid, pid))
+        if pid_list:
+            motif_pids_info = ",".join(pid_list)
+    motif_exp_info = "-"
+    if id2exp_dic and motif_id in id2exp_dic:
+        motif_exp_info = ",".join(id2exp_dic[motif_id])
+    return motif_pids_info, motif_exp_info
+
+
+################################################################################
+
 def search_generate_html_motif_plots(args, search_rbps_dic, 
                                      seq_motif_blocks_dic, str_motif_blocks_dic,
                                      benchlib_path, motif2db_dic,
@@ -36848,9 +37015,14 @@ def search_generate_html_motif_plots(args, search_rbps_dic,
                                      match_c_dic=False,
                                      match_c_total_dic=False,
                                      plots_subfolder="html_motif_plots",
+                                     regex_motifs_dic=None,
                                      float_toc=True):
     """
     Create motif plots for selected RBPs.
+
+    regex_motifs_dic:
+        Database regex motifs (motif_id -> [regex, regex_type]). Regex motifs 
+        are stored as sequence motifs in RBP objects, but have no motif plot.
 
     """
 
@@ -37239,15 +37411,23 @@ No significant GO terms found due to no GO IDs associated with target genes. # o
             c_total_rbp_hits += rbp.str_motif_hits[idx]
             motif_ids_list.append(motif_id)
 
-        motif_types = "sequence"
+        if regex_motifs_dic is None:
+            regex_motifs_dic = {}
+        type_list = []
+        if [mid for mid in rbp.seq_motif_ids if mid not in regex_motifs_dic]:
+            type_list.append("sequence")
         if rbp.str_motif_ids:
-            motif_types = "sequence and structure" if rbp.seq_motif_ids else "structure"
+            type_list.append("structure")
+        if [mid for mid in rbp.seq_motif_ids if mid in regex_motifs_dic]:
+            type_list.append("regex")
+        motif_types = " and ".join(type_list) if len(type_list) < 3 else "sequence, structure, and regex"
 
-        seq_motif_info = "RBP \"%s\" %s motif plots." %(rbp_id, motif_types)
+        motifs_word = "motifs" if type_list == ["regex"] else "motif plots"
+        seq_motif_info = "RBP \"%s\" %s %s." %(rbp_id, motif_types, motifs_word)
         if rbp2motif2annot2c_dic and c_total_rbp_hits:
-            seq_motif_info = "RBP \"%s\" %s motif plots and %s region annotations for motif hits." %(rbp_id, motif_types, site_type)
+            seq_motif_info = "RBP \"%s\" %s %s and %s region annotations for motif hits." %(rbp_id, motif_types, motifs_word, site_type)
         if mrna_reg_occ_dic and c_total_rbp_hits:
-            seq_motif_info = "RBP \"%s\" %s motif plots and mRNA region annotations for motif hits." %(rbp_id, motif_types)
+            seq_motif_info = "RBP \"%s\" %s %s and mRNA region annotations for motif hits." %(rbp_id, motif_types, motifs_word)
 
         # RBP has sequence motifs?
         if rbp.seq_motif_ids and rbp_id != args.regex_id:
@@ -37394,6 +37574,21 @@ more often in intron, 3'UTR etc.). Unique input regions size (nt): %i (i.e., ove
 
             c_motif_hits = rbp.seq_motif_hits[idx]
             motif_db = motif2db_dic[motif_id]
+
+            # Database regex motif (no motif plot).
+            if motif_id in regex_motifs_dic:
+                regex, regex_type = regex_motifs_dic[motif_id]
+                motif_pids_info, motif_exp_info = get_motif_refs_html_info(motif_id, id2pids_dic, id2exp_dic)
+                regex_type_info = "regular expression" if regex_type == "sequence" else "structure pattern"
+                mdtext += """
+**Regex motif** "%s" (RBP ID: %s, motif database ID: %s, %s): `` %s ``. Number of %s unique motif hits in supplied %s regions: %i.
+Motif references (PubMed, DOI): %s. Motif source database / experiments: %s.
+
+&nbsp;
+
+""" %(motif_id, rbp_id, motif_db, regex_type_info, regex, motif_id, site_type, c_motif_hits, motif_pids_info, motif_exp_info)
+                continue
+
             motif_plot = "%s.%s.png" %(rbp_id, motif_id)
             motif_plot_out = os.path.join(plots_out_folder, motif_plot)
             plot_path = os.path.join(plots_folder, motif_plot)

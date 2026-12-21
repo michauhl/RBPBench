@@ -1,0 +1,5 @@
+RBP_motif_ID	Regex	Regex_type
+RBFOX2_RE1	TGCATG	sequence
+PUM1_RE1	TGTAHATA	auto
+SLBP_RE1	((((((...))))))	structure
+G4_RE1	G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}	sequence

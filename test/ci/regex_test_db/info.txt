@@ -1,0 +1,8 @@
+RBP_motif_ID	RBP_name	Motif_type	Organism	Gene_ID	Function_IDs	Reference	Experiment	Comments
+PUM1_3	PUM1	meme	human	ENSG00000134644	RSD;MRP;TR	9404893;12202039;21397187;19540345;29883606;32703884	EMSA;X-ray_structure;X-ray_structure;fluorescence_binding;RBNS_ENCODE;HTR-SELEX	via PDB,RBPDB; CISBP-RNA 2.0 M00777 (PUM1_5mer_logo0), oRNAment v2 motif 277, CISBP-RNA 2.0 M00617 (PUM1_linear_1)
+RBFOX2_2	RBFOX2	meme	human	ENSG00000100320	SR;MRP	22044765;19564422;16537540;18573872;40715457;29883606	splicing_assay;RNA_binding_blot;RNA_affinity_purification;UV_crosslinking;RNAcompete;RBNS_ENCODE	via SpliceAid-F; CISBP-RNA 2.0 M00413 (RNCMPT00818), CISBP-RNA 2.0 M00780 (RBFOX2_5mer_logo0), oRNAment v2 motif 295
+RF00032	SLBP	cm	human	ENSG00000163950	TEP;VRR	34086933	catRAPID_omics_v2.1	-
+RBFOX2_RE1	RBFOX2	regex	human	-	-	-	-	test regex motif
+PUM1_RE1	PUM1	regex	human	-	-	-	-	test regex motif
+SLBP_RE1	SLBP	regex	human	-	-	-	-	test regex motif
+G4_RE1	G4TEST	regex	human	-	-	-	-	test regex motif
