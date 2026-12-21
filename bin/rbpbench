@@ -1699,9 +1699,62 @@ def setup_argument_parser():
     p_ss.add_argument("--profiles-norm",
                    dest="profiles_norm",
                    type=int,
+                   default=3,
+                   choices=[1, 2, 3],
+                   help="Define how to normalize RBP/motif hit counts included in hit profile. 1: use hits per 1000 nt. 2: set 1 if hits present and 0 if no hits on sequence. 3: log2 ratio of observed / expected hit count (expected given sequence length and composition, see --profiles-bg-mode) (default: 3)")
+    p_ss.add_argument("--profiles-kmer-norm",
+                   dest="profiles_kmer_norm",
+                   type=int,
+                   default=2,
+                   choices=[1, 2],
+                   help="Define how to normalize k-mer counts included in k-mer profile. 1: k-mer percentages. 2: log2 ratio of observed / expected k-mer count, with expected count based on the sequence's own composition (k = 2: mono-nucleotide, k >= 3: di-nucleotide composition), i.e., k-mer profiles are not dominated by GC content (default: 2)")
+    p_ss.add_argument("--profiles-bg-mode",
+                   dest="profiles_bg_mode",
+                   type=int,
                    default=1,
                    choices=[1, 2],
-                   help="Define how to normalize RBP/motif hit counts included in hit profile. 1: use hits per 1000 nt. 2: set 1 if hits present and 0 if no hits on sequence (default: 1)")
+                   help="Define how to get expected RBP/motif hit counts for each sequence. Expected counts come from a Poisson regression model per RBP/motif, with sequence composition (A, C, G content, GC content squared, CpG observed/expected) as covariates and sequence length as offset. 1: fit model on hit counts in k-nt shuffled input sequences (see --profiles-bg-shuff-k, --profiles-bg-shuff-n). This needs an additional motif search on the shuffled sequences, but also allows testing for each RBP/motif whether its total hit count is enriched or depleted compared to shuffled sequences. 2: fit model on hit counts in input sequences (no additional search, i.e., faster, but no enrichment test) (default: 1)")
+    p_ss.add_argument("--profiles-bg-shuff-k",
+                   dest="profiles_bg_shuff_k",
+                   type=int,
+                   metavar='int',
+                   default=2,
+                   help="k-nt shuffling (preserving k-mer frequencies) of input sequences (--profiles-bg-mode 1) and of --profiles-seq-id sequence (for similarity statistics) (default: 2)")
+    p_ss.add_argument("--profiles-bg-shuff-n",
+                   dest="profiles_bg_shuff_n",
+                   type=int,
+                   metavar='int',
+                   default=1,
+                   help="Number of shuffled copies per input sequence for --profiles-bg-mode 1 (default: 1)")
+    p_ss.add_argument("--profiles-ref-shuff-n",
+                   dest="profiles_ref_shuff_n",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help="Number of shuffled copies of --profiles-seq-id sequence, used as null model for profile similarity statistics (similarity z-score, p-value). Set to 0 to disable (default: 50)")
+    p_ss.add_argument("--profiles-count-overlaps",
+                   dest="profiles_count_overlaps",
+                   default = False,
+                   action = "store_true",
+                   help = "Count all motif hits for hit profiles. By default, overlapping hits of the same RBP (--profiles-level 1) or motif (--profiles-level 2) on a sequence are resolved by hit score, keeping the best non-overlapping hits, so e.g. low-complexity regions with many overlapping hits are not counted multiple times (default: False)")
+    p_ss.add_argument("--profiles-cooc-top-n",
+                   dest="profiles_cooc_top_n",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help="Maximum number of RBPs/motifs (most variable profile values) to include in co-occurrence (partial correlation) heatmap in HTML report (all are output to profile_cooccurrence.tsv) (default: 50)")
+    p_ss.add_argument("--profiles-qval-thr",
+                   dest="profiles_qval_thr",
+                   type=float,
+                   metavar='float',
+                   default=0.05,
+                   help="q-value threshold to report RBP/motif enrichment / depletion and profile similarity as significant (default: 0.05)")
+    p_ss.add_argument("--random-seed",
+                   dest="random_seed",
+                   type=int,
+                   metavar='int',
+                   default=None,
+                   help="Random seed for sequence shuffling (--profiles), for reproducible results (default: None)")
     p_ss.add_argument("--profiles-k",
                    dest="profiles_k",
                    type=int,
@@ -1719,7 +1772,7 @@ def setup_argument_parser():
                    type=int,
                    metavar='int',
                    default=20,
-                   help="Set top n similar sequences (similar to --profiles-seq-id sequence, using cosine similarity and euclidean distance) to be reported in HTML report (--profiles-seq-id needs to be set) (default: 20)")
+                   help="Set top n similar sequences (similar to --profiles-seq-id sequence, using cosine similarity of standardized profiles, corrected for GC content and sequence length) to be reported in HTML report (--profiles-seq-id needs to be set). All sequences are reported in profile_similarity.*.tsv (default: 20)")
     p_ss.add_argument("--plot-motifs",
                    dest="plot_motifs",
                    default = False,
@@ -11633,6 +11686,11 @@ def main_searchseq(args):
 
     assert os.path.exists(args.in_seqs), "--in FASTA file \"%s\" not found" % (args.in_seqs)
     assert benchlib.boundary_check(args.profiles_k, 1, 6), "set --profiles-k expected to be >= 1 and <= 6"
+    assert benchlib.boundary_check(args.profiles_bg_shuff_k, 1, 6), "set --profiles-bg-shuff-k expected to be >= 1 and <= 6"
+    assert args.profiles_bg_shuff_n >= 1, "set --profiles-bg-shuff-n expected to be >= 1"
+    assert args.profiles_ref_shuff_n >= 0, "set --profiles-ref-shuff-n expected to be >= 0"
+    assert args.profiles_cooc_top_n >= 2, "set --profiles-cooc-top-n expected to be >= 2"
+    assert benchlib.boundary_check(args.profiles_qval_thr, 0, 1), "set --profiles-qval-thr expected to be >= 0 and <= 1"
 
     # Is MEME >= v5 installed?
     if not args.meme_disable_check:
@@ -11820,6 +11878,11 @@ def main_searchseq(args):
     # Profile output files.
     hit_profiles_out = os.path.join(args.out_folder, "hit_profiles.tsv")
     kmer_profiles_out = os.path.join(args.out_folder, "kmer_profiles.tsv")
+    hit_profiles_long_out = os.path.join(args.out_folder, "hit_profiles.long.tsv")
+    profile_stats_out = os.path.join(args.out_folder, "profile_stats.tsv")
+    profile_cooc_out = os.path.join(args.out_folder, "profile_cooccurrence.tsv")
+    profile_sim_hits_out = os.path.join(args.out_folder, "profile_similarity.hits.tsv")
+    profile_sim_kmers_out = os.path.join(args.out_folder, "profile_similarity.kmers.tsv")
 
     # Temp files.
     # random_id = uuid.uuid1()
@@ -12898,6 +12961,20 @@ def main_searchseq(args):
         from itertools import product
         # Dictionary format: {'AA': 0, 'AC': 1, 'AG': 2, ... }
         kmer2idx_dic = {"".join(p): idx for idx, p in enumerate(product("ACGT", repeat=args.profiles_k))}
+        kmer_codes = benchlib.get_kmer_code_matrix(args.profiles_k)
+        prof_cov_list = []  # Sequence composition covariates (same order as matrix rows).
+
+        def get_kmer_prof_values(kmer_obs, kmer_exp):
+            """
+            k-mer profile values (--profiles-kmer-norm 1: percentages,
+            2: log2 observed / expected).
+            """
+            if args.profiles_kmer_norm == 1:
+                c_total = kmer_obs.sum()
+                if c_total > 0:
+                    return kmer_obs / c_total * 100.0
+                return np.zeros(len(kmer_obs))
+            return benchlib.get_log2_oe(kmer_obs, kmer_exp)
 
         # seqfeats = []
 
@@ -12932,19 +13009,13 @@ def main_searchseq(args):
             entropy = benchlib.seq_calc_entropy(seq, rna=False, k=1) if seq else 0.0
             entropy = round(entropy, 6)
 
-            # Get k-mer percentages dictionary from sequence.
-            kmer_perc_dic = benchlib.get_kmer_counts_dic(seq, 
-                                                        args.profiles_k, 
-                                                        rna=False, 
-                                                        count_norm_mode=2, 
-                                                        empty_check=False)
-
-            row = kmer_mat[idx]  # Gets view into row i (not a copy!).
-            non_zero = 0
-            for kmer, val in kmer_perc_dic.items():
-                if val:
-                    row[kmer2idx_dic[kmer]] = float(val)
-                    non_zero += 1
+            # Observed + expected (given sequence composition) k-mer counts.
+            kmer_obs, kmer_exp = benchlib.get_kmer_counts_obs_exp(seq, args.profiles_k,
+                                                                  kmer_codes=kmer_codes)
+            non_zero = int((kmer_obs > 0).sum())
+            kmer_mat[idx] = get_kmer_prof_values(kmer_obs, kmer_exp)
+            # Sequence composition covariates (for expected motif hit counts).
+            prof_cov_list.append(benchlib.get_profile_bg_covariates(seq))
 
             seq_feat = benchlib.SeqFeat(
                 seq_id=seq_id,
@@ -13039,15 +13110,8 @@ def main_searchseq(args):
             match_c_dic[rbp_id][fh.motif_id][matched_seq] += 1
 
             if args.profiles:
-                # Record motif hit counts in matrix.
-                if args.profiles_level == 1:
-                    # motif_mat = np.zeros((nr_seqs, nr_motifs), dtype=np.float32)
-                    motif_mat[seqid2idx_dic[region_id], pid2idx_dic[rbp_id]] += 1
-                    # seqid2feat_dic[region_id].hit_profile[pid2idx_dic[rbp_id]] += 1
-                elif args.profiles_level == 2:
-                    motif_mat[seqid2idx_dic[region_id], pid2idx_dic[rbp_motif_id]] += 1
-                    # seqid2feat_dic[region_id].hit_profile[pid2idx_dic[rbp_motif_id]] += 1
-                # Increment total hit count.
+                # Increment total (unique) hit count (profile hit counts are
+                # obtained later, see get_profile_hit_counts()).
                 seqid2feat_dic[region_id].c_hits += 1
 
         row_str = args.data_id + "\t"
@@ -13120,12 +13184,8 @@ def main_searchseq(args):
             match_c_dic[rbp_id][cmsh.motif_id][matched_seq] += 1
 
             if args.profiles:
-                # Record motif hit counts in matrix.
-                if args.profiles_level == 1:
-                    motif_mat[seqid2idx_dic[region_id], pid2idx_dic[rbp_id]] += 1
-                elif args.profiles_level == 2:
-                    motif_mat[seqid2idx_dic[region_id], pid2idx_dic[rbp_motif_id]] += 1
-                # Increment total hit count.
+                # Increment total (unique) hit count (profile hit counts are
+                # obtained later, see get_profile_hit_counts()).
                 seqid2feat_dic[region_id].c_hits += 1
 
         row_str = args.data_id + "\t"
@@ -13167,107 +13227,349 @@ def main_searchseq(args):
     OUTBED.close()
 
     """
-    Normalize profile hit counts.
+    Motif hit + k-mer profile statistics (if --profiles set).
 
-    Motif hit count matrix definition:
-    motif_mat = np.zeros((nr_seqs, nr_motifs), dtype=np.float32)
+    Motif hit count matrix (# sequences x # profile IDs (RBPs or motifs)),
+    k-mer profile matrix (# sequences x 4^k), rows in sorted sequence ID
+    order (seqid2idx_dic).
 
     """
 
+    prof_res = None
+
     if args.profiles:
 
+        print("Compute profile statistics ... ")
+
+        seq_ids_sorted = sorted(in_seqs_dic)  # == matrix row order.
+        seq_lens = np.array([len(in_seqs_dic[sid]) for sid in seq_ids_sorted], dtype=np.float64)
+        prof_cov = np.array(prof_cov_list, dtype=np.float64)
+
+        # Motif hit counts (overlapping hits of same profile ID resolved unless --profiles-count-overlaps).
+        obs_counts = benchlib.get_profile_hit_counts(fimo_hits_list + cmsearch_hits_list,
+                                                     seqid2idx_dic, pid2idx_dic, id2name_dic,
+                                                     profiles_level=args.profiles_level,
+                                                     count_overlaps=args.profiles_count_overlaps)
+        # c_hits: counted (non-overlapping) hits, seqid2allhits_dic: all unique hits.
+        seqid2allhits_dic = {}
         for seq_id in seqid2feat_dic:
-            # profile_list = seqid2feat_dic[seq_id].hit_profile
-            seq_len = seqid2feat_dic[seq_id].seq_len
-            row = motif_mat[seqid2idx_dic[seq_id]]  # Fix hit counts row for specific sequence.
-
-            for j in range(nr_motifs):
-                    
-                    hit_c = row[j]
-
-                    if args.profiles_norm == 1:  # Normalize to hits per 1000 nt.
-                        if hit_c > 0:
-                            row[j] = (float(hit_c) / float(seq_len)) * 1000.0 if seq_len > 0 else 0.0
-                        else:
-                            row[j] = 0.0
-                    elif args.profiles_norm == 2:  # Set count to 1 if hits, else 0.
-                        if hit_c > 0:
-                            row[j] = 1
-                        else:
-                            row[j] = 0
-
+            seqid2allhits_dic[seq_id] = seqid2feat_dic[seq_id].c_hits
+            seqid2feat_dic[seq_id].c_hits = int(round(obs_counts[seqid2idx_dic[seq_id]].sum()))
+        c_hits_all = sum(seqid2allhits_dic.values())
+        c_hits_counted = int(round(obs_counts.sum()))
+        print("# of unique motif hits:                  ", c_hits_all)
+        print("# of profile hits (overlaps resolved):   ", c_hits_counted)
 
         """
-        Output motif hit and k-mer profile values.
+        Shuffled sequences: k-nt shuffled input sequences (--profiles-bg-mode 1),
+        and shuffled copies of --profiles-seq-id sequence (similarity null model).
 
         """
 
-        OUTHITP = open(hit_profiles_out, "w")
-        motif_ids_str = ";".join(pid_list)
-        OUTHITP.write("seq_id\tseq_len\tseq_entropy\tA_perc\tC_perc\tG_perc\tT_perc\tc_hits\t%s\n" %(motif_ids_str))
-        OUTKMERP = open(kmer_profiles_out, "w")
-        kmer_ids_str = ";".join(kmer2idx_dic.keys())
-        OUTKMERP.write("seq_id\tseq_len\tseq_entropy\tA_perc\tC_perc\tG_perc\tT_perc\tk\t%s\n" %(kmer_ids_str))
+        def search_shuffled_seqs(shuff_seqs_dic):
+            """
+            Run same motif search as for input sequences on shuffled sequences,
+            return list of hits (FIMO, regex, CMSEARCH).
+            """
+            shuff_fa = os.path.join(args.out_folder, "profiles_shuffled_seqs.tmp.fa")
+            shuff_fimo_tsv = os.path.join(args.out_folder, "profiles_shuffled_fimo.tmp.tsv")
+            shuff_cms_txt = os.path.join(args.out_folder, "profiles_shuffled_cmsearch.tmp.txt")
+            benchlib.fasta_output_dic(shuff_seqs_dic, shuff_fa, split=True)
+            shuff_hits_list = []
+            if seq_rbps_dic:
+                benchlib.run_fast_fimo(shuff_fa, seq_motifs_meme, shuff_fimo_tsv,
+                                       pval_thr=args.fimo_pval,
+                                       nt_freqs_file=fimo_freqs_file,
+                                       call_dic={},
+                                       params=fimo_params,
+                                       error_check=False)
+                if os.path.exists(shuff_fimo_tsv):
+                    shuff_hits_list += benchlib.read_in_fimo_results(shuff_fimo_tsv,
+                                                                     only_best_hits=args.greatest_hits,
+                                                                     seq_based=True)
+                if regex_motifs_dic:
+                    shuff_hits_list += benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic,
+                                                                  shuff_seqs_dic, args, seq_based=True)
+                if args.regex:
+                    shuff_hits_list += benchlib.get_regex_hits(regex, regex_id, shuff_seqs_dic,
+                                                               step_size_one=step_size_one,
+                                                               regex_type=regex_type,
+                                                               seq_based=True,
+                                                               regex_spacer_min=args.regex_spacer_min,
+                                                               regex_spacer_max=args.regex_spacer_max,
+                                                               regex_min_gc=args.regex_min_gc,
+                                                               regex_max_gu=args.regex_max_gu,
+                                                               regex_allow_overlaps=args.regex_allow_overlaps,
+                                                               regex_maximal_stems=args.regex_maximal_stems,
+                                                               use_motif_regex_id=args.motif_regex_id)
+            if str_rbps_dic:
+                benchlib.run_cmsearch(shuff_fa, str_motifs_cm, shuff_cms_txt,
+                                      error_check=False,
+                                      call_dic={},
+                                      params=cmsh_params)
+                if os.path.exists(shuff_cms_txt):
+                    shuff_cms_hits_list, _ = benchlib.read_in_cmsearch_results(shuff_cms_txt,
+                                                                               seq_based=True,
+                                                                               only_best_hits=args.greatest_hits,
+                                                                               check=False)
+                    shuff_hits_list += shuff_cms_hits_list
+            for tmp_file in [shuff_fa, shuff_fimo_tsv, shuff_cms_txt]:
+                if os.path.exists(tmp_file):
+                    os.remove(tmp_file)
+            return shuff_hits_list
 
-        for seq_id in seqid2feat_dic:
-            seq_feat = seqid2feat_dic[seq_id]
-            seq_len = seq_feat.seq_len
-            seq_entropy = seq_feat.entropy
-            c_hits = seq_feat.c_hits
-            kmer_k = args.profiles_k
+        def shuffle_seqs(seqs_dic, tag, copies):
+            """
+            k-nt shuffle sequences (copies per sequence), return dictionary
+            with shuffled sequence ID -> sequence (IDs: <seq_id><tag>_<copy>).
+            """
+            tmp_in_fa = os.path.join(args.out_folder, "profiles_seqs_to_shuffle.tmp.fa")
+            tmp_out_fa = os.path.join(args.out_folder, "profiles_seqs_shuffled.tmp.fa")
+            benchlib.fasta_output_dic(seqs_dic, tmp_in_fa, split=True)
+            benchlib.run_k_nt_shuffling(tmp_in_fa, tmp_out_fa,
+                                        kmer_size=args.profiles_bg_shuff_k,
+                                        params="-dna -copies %i" %(copies),
+                                        tag=tag,
+                                        error_check=True,
+                                        seed=args.random_seed)
+            shuffled_dic = benchlib.read_fasta_into_dic_fast(tmp_out_fa,
+                                                             convert_seq_mode=2,
+                                                             id_check=True)
+            for tmp_fa in [tmp_in_fa, tmp_out_fa]:
+                if os.path.exists(tmp_fa):
+                    os.remove(tmp_fa)
+            return shuffled_dic
 
-            # Row index of sequence in motif_mat and kmer_mat.
-            seq_idx = seqid2idx_dic[seq_id]
+        shuff_seqs_dic = {}
+        bg_row_dic = {}  # shuffled input sequence ID -> row index (background count matrix).
+        ref_row_dic = {}  # shuffled --profiles-seq-id sequence ID -> row index.
 
-            kmer_row = kmer_mat[seq_idx]
+        if args.profiles_bg_mode == 1:
+            print("Shuffle input sequences (k = %i, # copies = %i) ... " %(args.profiles_bg_shuff_k, args.profiles_bg_shuff_n))
+            bg_in_dic = {"s%i" %(i): in_seqs_dic[sid] for i, sid in enumerate(seq_ids_sorted)}
+            bg_shuff_dic = shuffle_seqs(bg_in_dic, "_bgshuf", args.profiles_bg_shuff_n)
+            for shuff_id in bg_shuff_dic:
+                bg_row_dic[shuff_id] = len(bg_row_dic)
+            shuff_seqs_dic.update(bg_shuff_dic)
 
-            kmer_profile_str_list = []
-            for kmer in kmer2idx_dic:
-                kmer_idx = kmer2idx_dic[kmer]
-                kmer_perc = kmer_row[kmer_idx]
-                if kmer_perc > 0:
-                    kmer_perc = "%.4f" %(kmer_perc)
-                kmer_profile_str_list.append(str(kmer_perc))
+        if args.profiles_seq_id and args.profiles_ref_shuff_n > 0:
+            print("Shuffle --profiles-seq-id sequence (k = %i, # copies = %i) ... " %(args.profiles_bg_shuff_k, args.profiles_ref_shuff_n))
+            ref_shuff_dic = shuffle_seqs({"ref": in_seqs_dic[args.profiles_seq_id]}, "_refshuf", args.profiles_ref_shuff_n)
+            for shuff_id in ref_shuff_dic:
+                ref_row_dic[shuff_id] = len(ref_row_dic)
+            shuff_seqs_dic.update(ref_shuff_dic)
 
-            motif_row = motif_mat[seq_idx]
+        shuff_hits_list = []
+        if shuff_seqs_dic:
+            print("Run motif search on %i shuffled sequences ... " %(len(shuff_seqs_dic)))
+            shuff_hits_list = search_shuffled_seqs(shuff_seqs_dic)
+            print("# of motif hits in shuffled sequences:", len(shuff_hits_list))
 
-            hit_profile_str_list = []
-            for pid in pid2idx_dic:
-                motif_idx = pid2idx_dic[pid]
-                motif_hit_val = motif_row[motif_idx]
-                if motif_hit_val > 0:
-                    motif_hit_val = "%.4f" %(motif_hit_val)
-                hit_profile_str_list.append(str(motif_hit_val))
+        """
+        Expected motif hit counts (Poisson regression per profile ID, with
+        sequence composition covariates and log length offset).
 
-            # hit_profile_list = seq_feat.hit_profile  # motif hit profile.
-            # kmer_profile_dic = seq_feat.kmer_perc  # k-mer percentages profile.
-            # hit_profile_str_list = []
-            # for hv in hit_profile_list:
-            #     if hv > 0:
-            #         hv = "%.4f" %(hv)
-            #     hit_profile_str_list.append(str(hv))
-            
-            # # hit_profile_str = ";".join(str(hv) for hv in hit_profile_list)
-            # kmer_profile_str_list = []
-            # for kmer in kmer2idx_dic:
-            #     kmer_perc = kmer_profile_dic[kmer]
-            #     if kmer_perc > 0:
-            #         kmer_perc = "%.4f" %(kmer_perc)
-            #     kmer_profile_str_list.append(str(kmer_perc))
+        """
 
-            hit_profile_str = ";".join(hit_profile_str_list)
-            kmer_profile_str = ";".join(kmer_profile_str_list)
-            # kmer_profile_str = ";".join(str(kmer_profile_dic[kmer]) for kmer in profile_kmer_ids_list)
-            perc_A = seq_feat.a_perc
-            perc_C = seq_feat.c_perc
-            perc_G = seq_feat.g_perc
-            perc_T = seq_feat.t_perc
-            row_str = "%s\t%i\t%.4f\t%.2f\t%.2f\t%.2f\t%.2f\t%i\t%s\n" %(seq_id, seq_len, seq_entropy, perc_A, perc_C, perc_G, perc_T, c_hits, hit_profile_str)
-            OUTHITP.write(row_str)
-            row_str = "%s\t%i\t%.4f\t%.2f\t%.2f\t%.2f\t%.2f\t%i\t%s\n" %(seq_id, seq_len, seq_entropy, perc_A, perc_C, perc_G, perc_T, kmer_k, kmer_profile_str)
-            OUTKMERP.write(row_str)
-        OUTHITP.close()
-        OUTKMERP.close()
+        prof_bg_test = False
+        if args.profiles_bg_mode == 1:
+            bg_ids = list(bg_row_dic)
+            bg_counts = benchlib.get_profile_hit_counts(shuff_hits_list, bg_row_dic, pid2idx_dic, id2name_dic,
+                                                        profiles_level=args.profiles_level,
+                                                        count_overlaps=args.profiles_count_overlaps)
+            bg_cov = [benchlib.get_profile_bg_covariates(shuff_seqs_dic[sid]) for sid in bg_ids]
+            bg_lens = [len(shuff_seqs_dic[sid]) for sid in bg_ids]
+            exp_counts = benchlib.get_profile_expected_counts(bg_counts, bg_cov, bg_lens,
+                                                              prof_cov, seq_lens)
+            prof_bg_test = True
+            print("# of profile hits in shuffled sequences (per copy): %.1f" %(bg_counts.sum() / args.profiles_bg_shuff_n))
+        else:
+            exp_counts = benchlib.get_profile_expected_counts(obs_counts, prof_cov, seq_lens,
+                                                              prof_cov, seq_lens)
+
+        def get_hit_prof_values(counts, expected, lens):
+            """
+            Hit profile values (--profiles-norm 1: hits per kb, 2: binary,
+            3: log2 observed / expected).
+            """
+            if args.profiles_norm == 1:
+                return counts / np.maximum(lens, 1.0)[:, None] * 1000.0
+            elif args.profiles_norm == 2:
+                return (counts > 0).astype(np.float64)
+            return benchlib.get_log2_oe(counts, expected)
+
+        motif_mat = get_hit_prof_values(obs_counts, exp_counts, seq_lens).astype(np.float32)
+
+        """
+        Profile ID (RBP / motif) statistics.
+
+        """
+
+        pid_stats, pid_resid = benchlib.get_profile_pid_stats(obs_counts, exp_counts, seq_lens,
+                                                              bg_test=prof_bg_test,
+                                                              bg_n=args.profiles_bg_shuff_n if prof_bg_test else None)
+        # Top sequences per profile ID: lowest per-sequence enrichment p-value (NB, see get_count_enrichment_pvals_vec()).
+        for j, pid in enumerate(pid_list):
+            hit_rows = np.where(obs_counts[:, j] > 0)[0]
+            seq_pvals = benchlib.get_count_enrichment_pvals_vec(obs_counts[hit_rows, j], exp_counts[hit_rows, j],
+                                                                alpha=pid_stats[j]["alpha"])
+            top_rows = hit_rows[np.lexsort((-obs_counts[hit_rows, j], seq_pvals))][:3]
+            pid_stats[j]["top_seqs"] = ["%s (%i/%.2f)" %(seq_ids_sorted[i], obs_counts[i, j], exp_counts[i, j]) for i in top_rows]
+
+        """
+        Profile similarities to --profiles-seq-id sequence.
+
+        """
+
+        # Covariates to remove from profiles for similarity / co-occurrence: GC content, log10 length.
+        sim_cov = np.column_stack([prof_cov[:, 1] + prof_cov[:, 2], np.log10(np.maximum(seq_lens, 1.0))])
+
+        hit_sim_res = None
+        kmer_sim_res = None
+        c_ref_shuff = len(ref_row_dic)
+
+        if args.profiles_seq_id:
+            print("Compute profile similarities to --profiles-seq-id sequence ... ")
+            ref_idx = seqid2idx_dic[args.profiles_seq_id]
+            hit_null = None
+            kmer_null = None
+            if ref_row_dic:
+                ref_counts = benchlib.get_profile_hit_counts(shuff_hits_list, ref_row_dic, pid2idx_dic, id2name_dic,
+                                                             profiles_level=args.profiles_level,
+                                                             count_overlaps=args.profiles_count_overlaps)
+                hit_null = get_hit_prof_values(ref_counts,
+                                               np.repeat(exp_counts[ref_idx:ref_idx + 1], c_ref_shuff, axis=0),
+                                               np.repeat(seq_lens[ref_idx], c_ref_shuff))
+                kmer_null = np.zeros((c_ref_shuff, nr_kmers), dtype=np.float64)
+                for shuff_id, row_idx in ref_row_dic.items():
+                    kmer_obs, kmer_exp = benchlib.get_kmer_counts_obs_exp(shuff_seqs_dic[shuff_id], args.profiles_k,
+                                                                          kmer_codes=kmer_codes)
+                    kmer_null[row_idx] = get_kmer_prof_values(kmer_obs, kmer_exp)
+            hit_sim_res = benchlib.get_profile_similarity_stats(motif_mat, sim_cov, ref_idx, F_null=hit_null)
+            kmer_sim_res = benchlib.get_profile_similarity_stats(kmer_mat, sim_cov, ref_idx, F_null=kmer_null)
+            for res_list in [hit_sim_res, kmer_sim_res]:
+                for res in res_list:
+                    res["seq_id"] = seq_ids_sorted[res["idx"]]
+
+        """
+        Profile ID co-occurrence (partial Spearman correlation, GC content +
+        length effects removed).
+
+        """
+
+        cooc_min_seqs = max(5, int(0.01 * len(seq_ids_sorted)))
+        cooc_corr, cooc_idx = benchlib.get_profile_cooccurrence(motif_mat, sim_cov,
+                                                                 min_seqs=cooc_min_seqs,
+                                                                 nz_mask=obs_counts > 0)
+
+        """
+        Output profile tables.
+
+        """
+
+        hit_norm_info_dic = {1: "hits_per_kb", 2: "binary", 3: "log2_oe"}
+        kmer_norm_info_dic = {1: "perc", 2: "log2_oe"}
+
+        # Wide hit + k-mer profile tables (one column per profile ID / k-mer).
+        kmer_list = list(kmer2idx_dic.keys())
+        hit_val_fmt = "%i" if args.profiles_norm == 2 else "%.4f"
+        with open(hit_profiles_out, "w") as OUTHITP, open(kmer_profiles_out, "w") as OUTKMERP:
+            meta_header = "seq_id\tseq_len\tseq_entropy\tA_perc\tC_perc\tG_perc\tT_perc\tGC_perc"
+            OUTHITP.write(meta_header + "\tc_hits\tc_hits_all\t" + "\t".join(pid_list) + "\n")
+            OUTKMERP.write(meta_header + "\tc_non_zero_kmers\t" + "\t".join(kmer_list) + "\n")
+            for seq_id in seq_ids_sorted:
+                seq_feat = seqid2feat_dic[seq_id]
+                seq_idx = seqid2idx_dic[seq_id]
+                meta_str = "%s\t%i\t%.4f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f" %(seq_id, seq_feat.seq_len, seq_feat.entropy,
+                                                                     seq_feat.a_perc, seq_feat.c_perc,
+                                                                     seq_feat.g_perc, seq_feat.t_perc,
+                                                                     seq_feat.gc_perc)
+                hit_vals = "\t".join([hit_val_fmt %(v) for v in motif_mat[seq_idx]])
+                OUTHITP.write("%s\t%i\t%i\t%s\n" %(meta_str, seq_feat.c_hits, seqid2allhits_dic[seq_id], hit_vals))
+                kmer_vals = "\t".join(["%.4f" %(v) for v in kmer_mat[seq_idx]])
+                OUTKMERP.write("%s\t%i\t%s\n" %(meta_str, seq_feat.c_non_zero_k, kmer_vals))
+
+        # Long hit profile table (sequence ID - profile ID pairs with hits or expected count >= 0.5).
+        alpha_arr = np.array([st["alpha"] for st in pid_stats])
+        rows_i, cols_j = np.where((obs_counts > 0) | (exp_counts >= 0.5))
+        long_pvals = benchlib.get_count_enrichment_pvals_vec(obs_counts[rows_i, cols_j], exp_counts[rows_i, cols_j],
+                                                             alpha=alpha_arr[cols_j])
+        long_log2_oe = benchlib.get_log2_oe(obs_counts[rows_i, cols_j], exp_counts[rows_i, cols_j])
+        with open(hit_profiles_long_out, "w") as OUTLONG:
+            OUTLONG.write("seq_id\tprofile_id\tseq_len\tobs_hits\texp_hits\thits_per_kb\tlog2_oe\tpearson_resid\tpval_enrich\n")
+            for n, (i, j) in enumerate(zip(rows_i, cols_j)):
+                OUTLONG.write("%s\t%s\t%i\t%i\t%.4f\t%.4f\t%.4f\t%.4f\t%.4g\n" %(seq_ids_sorted[i], pid_list[j], seq_lens[i],
+                                                                              obs_counts[i, j], exp_counts[i, j],
+                                                                              obs_counts[i, j] / max(seq_lens[i], 1.0) * 1000.0,
+                                                                              long_log2_oe[n], pid_resid[i, j], long_pvals[n]))
+
+        # Profile ID statistics table.
+        with open(profile_stats_out, "w") as OUTPST:
+            OUTPST.write("profile_id\trbp_id\tmotif_id\tc_seqs\tc_seqs_hits\tfrac_seqs_hits\tc_hits\tmean_hits_per_kb\tmedian_hits_per_kb\t")
+            OUTPST.write("c_exp_hits\tlog2_oe\tnb_alpha\tpval\tqval\ttop_seqs\n")
+            for j, pid in enumerate(pid_list):
+                st = pid_stats[j]
+                rbp_id = pid.split(";")[0]
+                motif_id = pid.split(";")[1] if ";" in pid else "-"
+                bg_str = "-\t-"
+                test_str = "-\t-"
+                if prof_bg_test:
+                    bg_str = "%.2f\t%.4f" %(st["c_exp"], st["log2_oe"])
+                    test_str = "%.4g\t%.4g" %(st["pval"], st["qval"])
+                OUTPST.write("%s\t%s\t%s\t%i\t%i\t%.4f\t%i\t%.4f\t%.4f\t%s\t%.4f\t%s\t%s\n" %(pid, rbp_id, motif_id, len(seq_ids_sorted),
+                                                                                         st["c_seqs_hits"], st["frac_seqs_hits"], st["c_hits"],
+                                                                                         st["mean_hits_kb"], st["median_hits_kb"],
+                                                                                         bg_str, st["alpha"], test_str,
+                                                                                         ";".join(st["top_seqs"]) if st["top_seqs"] else "-"))
+
+        # Remove optional outputs from previous runs.
+        for old_out in [profile_cooc_out, profile_sim_hits_out, profile_sim_kmers_out]:
+            if os.path.exists(old_out):
+                os.remove(old_out)
+
+        # Co-occurrence matrix.
+        if cooc_corr is not None:
+            cooc_ids = [pid_list[j] for j in cooc_idx]
+            with open(profile_cooc_out, "w") as OUTCOOC:
+                OUTCOOC.write("profile_id\t" + "\t".join(cooc_ids) + "\n")
+                for a, pid in enumerate(cooc_ids):
+                    OUTCOOC.write(pid + "\t" + "\t".join(["%.4f" %(v) for v in cooc_corr[a]]) + "\n")
+
+        # Similarity tables.
+        if args.profiles_seq_id:
+            for res_list, sim_out in [(hit_sim_res, profile_sim_hits_out), (kmer_sim_res, profile_sim_kmers_out)]:
+                with open(sim_out, "w") as OUTSIM:
+                    OUTSIM.write("rank\tseq_id\tsim\tnull_z\tpval\tqval\tsim_raw\tseq_len\tGC_perc\tc_hits\n")
+                    for rank, res in enumerate(res_list, start=1):
+                        seq_feat = seqid2feat_dic[res["seq_id"]]
+                        null_strs = ["-" if np.isnan(res[key]) else fmt %(res[key]) for key, fmt in [("null_z", "%.4f"), ("pval", "%.4g"), ("qval", "%.4g")]]
+                        OUTSIM.write("%i\t%s\t%.4f\t%s\t%.4f\t%i\t%.2f\t%i\n" %(rank, res["seq_id"], res["sim"], "\t".join(null_strs),
+                                                                                 res["sim_raw"], seq_feat.seq_len, seq_feat.gc_perc, seq_feat.c_hits))
+
+        # Select profile IDs for co-occurrence heatmap (most variable profile values).
+        cooc_plot_corr = None
+        cooc_plot_ids = []
+        if cooc_corr is not None:
+            var_list = [float(motif_mat[:, j].var()) for j in cooc_idx]
+            sel = sorted(range(len(cooc_idx)), key=lambda a: -var_list[a])[:args.profiles_cooc_top_n]
+            sel = sorted(sel)
+            cooc_plot_corr = cooc_corr[np.ix_(sel, sel)]
+            cooc_plot_ids = [pid_list[cooc_idx[a]] for a in sel]
+
+        prof_res = {"pid_list": pid_list,
+                    "pid_stats": pid_stats,
+                    "bg_test": prof_bg_test,
+                    "hit_sim_res": hit_sim_res,
+                    "kmer_sim_res": kmer_sim_res,
+                    "c_ref_shuff": c_ref_shuff,
+                    "cooc_corr": cooc_plot_corr,
+                    "cooc_ids": cooc_plot_ids,
+                    "c_cooc_all": len(cooc_idx) if cooc_corr is not None else 0,
+                    "cooc_min_seqs": cooc_min_seqs,
+                    "c_hits_all": c_hits_all,
+                    "c_hits_counted": c_hits_counted,
+                    "seqid2allhits_dic": seqid2allhits_dic}
+
 
     """
     Output matched sequence counts in table. 
@@ -13325,6 +13627,7 @@ def main_searchseq(args):
                                                 html_report_out=html_report_out,
                                                 c_search_rbps=len(loaded_rbps_dic),
                                                 c_search_motifs=len(loaded_motif_ids_dic),
+                                                prof_res=prof_res,
                                                 plots_subfolder=plots_subfolder)
 
 
@@ -13410,10 +13713,19 @@ def main_searchseq(args):
     print("Motif hit stats .tsv:\n%s" %(motif_stats_out))
     # if reg_annot_table_file is not None:
     #     print("Region annotations .tsv:\n%s" %(reg_annot_table_file))
+    if args.profiles:
+        print("Hit profiles .tsv:\n%s" %(hit_profiles_out))
+        print("Hit profiles (long format) .tsv:\n%s" %(hit_profiles_long_out))
+        print("k-mer profiles .tsv:\n%s" %(kmer_profiles_out))
+        print("RBP/motif profile statistics .tsv:\n%s" %(profile_stats_out))
+        if os.path.exists(profile_cooc_out):
+            print("RBP/motif co-occurrence (partial correlation) .tsv:\n%s" %(profile_cooc_out))
+        if args.profiles_seq_id:
+            print("Hit profile similarities to --profiles-seq-id .tsv:\n%s" %(profile_sim_hits_out))
+            print("k-mer profile similarities to --profiles-seq-id .tsv:\n%s" %(profile_sim_kmers_out))
+        print("Profiles report .html:\n%s" %(html_report_out))
     if args.plot_motifs:
         print("Motif plots and hit statistics .html:\n%s" %(html_motif_plots_out))
-    # if args.report:
-    #     print("Search report .html:\n%s" %(html_report_out))
     print("")
 
 

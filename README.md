@@ -931,10 +931,26 @@ For LNPEP, all 17 PREs are located in the extended part of the long 3'UTR (8980 
 
 #### Finding similar sequences based on motif hit and k-mer profiles
 
-RBPBench's mode `rbpbench searchseq` offers the creation of motif hit and k-mer profiles for each input sequence, which in turn allows us to show similarities of input sequences based on these profiles (enable with `--profiles`). More specifically, PCA plots (one based on motif hits, one based on k-mer occurrences) are generated in the HTML report. Furthermore, a specific input sequence can be selected (`--profiles-seq-id`), which is then used as a reference, i.e., by highlighting it in the plots, as well as reporting the top n (set via `--profiles-top-n`) most similar other sequences based on cosine similarity and euclidean distance (using the motif hit and k-mer occurrence vectors for calculation). For example, to generate motif hit + k-mer profiles for a set of input sequences in FASTA format (`input_seqs.fa`) and use the sequence `ENST00000270722` as a reference, we can run:
+RBPBench's mode `rbpbench searchseq` offers the creation of motif hit and k-mer profiles for each input sequence, which in turn allows us to show similarities of input sequences based on these profiles (enable with `--profiles`). More specifically, PCA plots (one based on motif hits, one based on k-mer occurrences) are generated in the HTML report. Furthermore, a specific input sequence can be selected (`--profiles-seq-id`), which is then used as a reference, i.e., by highlighting it in the plots, as well as reporting the top n (set via `--profiles-top-n`) most similar other sequences.
+
+Since raw motif hit counts and k-mer frequencies are largely driven by sequence composition (GC content) and length, profiles are corrected for these effects by default:
+
+- **Hit counting**: overlapping hits of the same RBP (or motif, `--profiles-level 2`) on a sequence are resolved by hit score, keeping the best non-overlapping hits (disable with `--profiles-count-overlaps`).
+- **Hit profiles** (`--profiles-norm 3`): log2 ratio of observed / expected hit count per sequence and RBP. Expected counts come from a Poisson regression model per RBP (sequence composition covariates, length offset), fitted on hit counts in k-nt shuffled copies of the input sequences (`--profiles-bg-mode 1`, `--profiles-bg-shuff-k`, `--profiles-bg-shuff-n`), or on the input sequences themselves (`--profiles-bg-mode 2`, faster). Hits per kb (`--profiles-norm 1`) or binary (`--profiles-norm 2`) profiles are also available.
+- **k-mer profiles** (`--profiles-kmer-norm 2`): log2 ratio of observed / expected k-mer count, with expected counts based on the sequence's own di-nucleotide composition (k-mer percentages via `--profiles-kmer-norm 1`).
+- **PCA, similarity, co-occurrence**: linear effects of GC content and sequence length are removed from each profile feature, followed by standardization (z-scores).
+
+The HTML report and output tables include:
+
+- **RBP/motif profile statistics** (`profile_stats.tsv`): fraction of sequences with hits, hit densities, and (`--profiles-bg-mode 1`) a two-sided test of observed vs. expected total hit count (negative binomial approximation, BH-corrected), as well as the top sequences per RBP.
+- **Similarity statistics** (`profile_similarity.hits.tsv`, `profile_similarity.kmers.tsv`): corrected cosine similarity of each sequence to the `--profiles-seq-id` sequence, plus a null model based on `--profiles-ref-shuff-n` k-nt shuffled copies of the reference sequence (z-score, p-value, BH q-value). Raw cosine similarities are reported for comparison.
+- **RBP/motif co-occurrence** (`profile_cooccurrence.tsv`): partial Spearman correlation of hit profile values (GC content and length effects removed), shown as clustered heatmap (top `--profiles-cooc-top-n` RBPs/motifs).
+- **Profile tables**: wide format (`hit_profiles.tsv`, `kmer_profiles.tsv`, one column per RBP/motif or k-mer), plus long format hit profiles (`hit_profiles.long.tsv`, with observed / expected counts, log2 O/E, Pearson residuals, and per-sequence enrichment p-values).
+
+For example, to generate motif hit + k-mer profiles for a set of input sequences in FASTA format (`input_seqs.fa`) and use the sequence `ENST00000270722` as a reference, we can run:
 
 ```
-rbpbench searchseq --in input_seqs.fa --out searchseq_profiles_test_out --rbps ALL --profiles --profiles-level 1 --profiles-k 5 --profiles-top-n 20 --min-seq-len 100 --max-seq-len 5000 --profiles-seq-id 'ENST00000270722'
+rbpbench searchseq --in input_seqs.fa --out searchseq_profiles_test_out --rbps ALL --profiles --profiles-level 1 --profiles-k 5 --profiles-top-n 20 --min-seq-len 100 --max-seq-len 5000 --profiles-seq-id 'ENST00000270722' --random-seed 1
 ```
 
 Here we select all motifs in the database (`--rbps ALL`) and use some additional options, such as `--profiles-level` to define on which hit level to generate the motif hit profile (RBP or individual motif level), `--profiles-k` to set the k-mer size for the k-mer profiles, as well as controlling the minimum and maximum input sequence lengths to consider (`--min-seq-len`, `--max-seq-len`).

@@ -184,6 +184,17 @@ rbpbench searchseq --in seqs.fa --rbps PUM1 PUM2 RBFOX2 --out searchseq_out
 check_file searchseq_out/motif_hits.rbpbench_searchseq.bed
 
 
+run_step "rbpbench searchseq --profiles"
+PROF_REF=$(grep -m1 ">" seqs.fa | sed 's/>//; s/[ :()]//g')
+rbpbench searchseq --in seqs.fa --rbps PUM1 PUM2 RBFOX2 ELAVL1 QKI --out searchseq_prof_out \
+    --profiles --profiles-k 3 --profiles-seq-id "${PROF_REF}" --profiles-ref-shuff-n 10 --random-seed 1
+check_file searchseq_prof_out/report.rbpbench_searchseq.html
+check_file searchseq_prof_out/profile_stats.tsv
+check_file searchseq_prof_out/hit_profiles.long.tsv
+check_file searchseq_prof_out/profile_similarity.hits.tsv
+check_file searchseq_prof_out/profile_similarity.kmers.tsv
+
+
 run_step "rbpbench searchregex"
 rbpbench searchregex --in "${RBFOX2_K562_BED}" --genome "${GENOME}" \
     --regex TGCATG --make-uniq-headers --out searchregex_out

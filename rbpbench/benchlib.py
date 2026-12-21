@@ -30768,6 +30768,675 @@ def min_max_scale(values, new_min=0, new_max=1):
 
 ################################################################################
 
+def get_profile_hit_counts(hits_list, seqid2idx_dic, pid2idx_dic, id2name_dic,
+                           profiles_level=1,
+                           count_overlaps=False):
+    """
+    Get motif hit count matrix (# sequences x # profile IDs) from motif hit
+    objects (FIMO / regex / CMSEARCH hits with attributes seq_name, seq_s
+    (1-based), seq_e, motif_id, score). Profile ID is either the RBP ID
+    (profiles_level=1) or "rbp_id;motif_id" (profiles_level=2).
+    Hits with identical position and motif are counted once. Unless
+    count_overlaps=True, overlapping hits of the same profile ID on a
+    sequence are resolved by score (keeping the best non-overlapping hits,
+    see resolve_scored_hits()), so e.g. low-complexity stretches with many
+    overlapping hits of the same motif (or of several motifs of the same RBP
+    on RBP level) are not counted multiple times. Hits on sequences not in
+    seqid2idx_dic are ignored.
+
+    >>> from collections import namedtuple
+    >>> H = namedtuple("H", "seq_name seq_s seq_e motif_id score")
+    >>> hits = [H("s1", 1, 8, "m1", 5.0), H("s1", 5, 12, "m1", 9.0), H("s1", 5, 12, "m1", 9.0), H("s1", 20, 27, "m2", 1.0), H("s2", 1, 8, "m2", 2.0)]
+    >>> id2name = {"m1": "R1", "m2": "R1"}
+    >>> get_profile_hit_counts(hits, {"s1": 0, "s2": 1}, {"R1": 0}, id2name).tolist()
+    [[2.0], [1.0]]
+    >>> get_profile_hit_counts(hits, {"s1": 0, "s2": 1}, {"R1": 0}, id2name, count_overlaps=True).tolist()
+    [[3.0], [1.0]]
+    >>> pids = {"R1;m1": 0, "R1;m2": 1}
+    >>> get_profile_hit_counts(hits, {"s1": 0}, pids, id2name, profiles_level=2).tolist()
+    [[1.0, 1.0]]
+
+    """
+    counts = np.zeros((len(seqid2idx_dic), len(pid2idx_dic)), dtype=np.float64)
+    hits_dic = {}
+    for hit in hits_list:
+        if hit.seq_name not in seqid2idx_dic:
+            continue
+        rbp_id = id2name_dic[hit.motif_id]
+        if profiles_level == 1:
+            pid = rbp_id
+        else:
+            pid = rbp_id + ";" + hit.motif_id
+        if pid not in pid2idx_dic:
+            continue
+        key = (seqid2idx_dic[hit.seq_name], pid2idx_dic[pid])
+        score = hit.score if hit.score is not None else 0.0
+        hits_dic.setdefault(key, set()).add((hit.seq_s - 1, hit.seq_e, float(score), hit.motif_id))
+    for key, hits in hits_dic.items():
+        if count_overlaps:
+            counts[key] = len(hits)
+        else:
+            hits_resolved = resolve_scored_hits([(h[0], h[1], h[2]) for h in hits])
+            counts[key] = len(hits_resolved)
+    return counts
+
+
+################################################################################
+
+def get_profile_bg_covariates(seq):
+    """
+    Get sequence composition covariates used to model expected motif hit
+    counts (see fit_poisson_glm_offset()): A, C, G fraction, GC fraction
+    squared, and CpG observed / expected ratio. Non-ACGT characters are
+    ignored. Returns list of 5 floats.
+
+    >>> get_profile_bg_covariates("ACGTACGT")
+    [0.25, 0.25, 0.25, 0.25, 4.0]
+    >>> get_profile_bg_covariates("AAAA")
+    [1.0, 0.0, 0.0, 0.0, 0.0]
+    >>> get_profile_bg_covariates("")
+    [0.25, 0.25, 0.25, 0.25, 0.0]
+
+    """
+    seq = seq.upper()
+    c_a = seq.count("A")
+    c_c = seq.count("C")
+    c_g = seq.count("G")
+    c_t = seq.count("T")
+    c_all = c_a + c_c + c_g + c_t
+    if c_all == 0:
+        return [0.25, 0.25, 0.25, 0.25, 0.0]
+    f_a = c_a / c_all
+    f_c = c_c / c_all
+    f_g = c_g / c_all
+    gc = f_c + f_g
+    cpg_oe = 0.0
+    if c_c > 0 and c_g > 0:
+        cpg_oe = (seq.count("CG") * c_all) / (c_c * c_g)
+    return [round(f_a, 6), round(f_c, 6), round(f_g, 6), round(gc * gc, 6), round(cpg_oe, 6)]
+
+
+################################################################################
+
+def fit_poisson_glm_offset(Y, X, offset,
+                           ridge=1e-4,
+                           max_iter=50,
+                           tol=1e-7):
+    """
+    Fit Poisson regression (log link) with offset for each column of count
+    matrix Y (n x d) simultaneously, using iteratively reweighted least
+    squares (IRLS). X: design matrix (n x p), first column == intercept
+    (all 1), other columns ideally standardized. offset: n vector (e.g.
+    log sequence length). A small ridge penalty (ridge * n) is applied to
+    non-intercept coefficients for numerical stability.
+    Returns coefficient matrix B (p x d), with predicted mean
+    mu = exp(X @ B + offset).
+    For columns with no counts, intercept is set so that expected total
+    count is 0.5 (i.e., a pseudo count, avoiding expected counts of 0).
+
+    >>> X = np.ones((4, 1))
+    >>> off = np.log(np.array([100, 200, 300, 400]))
+    >>> Y = np.array([[1, 0], [2, 0], [3, 0], [4, 0]])
+    >>> B = fit_poisson_glm_offset(Y, X, off)
+    >>> [round(float(v), 4) for v in np.exp(X @ B + off[:, None]).sum(axis=0)]
+    [10.0, 0.5]
+
+    """
+    Y = np.asarray(Y, dtype=np.float64)
+    X = np.asarray(X, dtype=np.float64)
+    offset = np.asarray(offset, dtype=np.float64)
+    n, d = Y.shape
+    p = X.shape[1]
+    B = np.zeros((p, d))
+    exposure = np.exp(offset).sum()
+    tot = Y.sum(axis=0)
+    zero_cols = tot <= 0
+    B[0] = np.log(np.where(zero_cols, 0.5, tot) / exposure)
+    fit_cols = np.where(~zero_cols)[0]
+    if p == 1 or len(fit_cols) == 0:
+        return B
+    Yf = Y[:, fit_cols]
+    Bf = B[:, fit_cols]
+    pen = np.full(p, ridge * n)
+    pen[0] = 0.0
+    for _ in range(max_iter):
+        eta = np.clip(X @ Bf + offset[:, None], -30, 30)
+        mu = np.exp(eta)
+        z = eta - offset[:, None] + (Yf - mu) / mu
+        # X^T W X for each column (d x p x p).
+        XtWX = np.empty((len(fit_cols), p, p))
+        for i in range(p):
+            for j in range(i, p):
+                v = (X[:, i] * X[:, j]) @ mu
+                XtWX[:, i, j] = v
+                XtWX[:, j, i] = v
+        XtWX[:, np.arange(p), np.arange(p)] += pen
+        XtWz = (X.T @ (mu * z)).T  # d x p
+        B_new = np.linalg.solve(XtWX, XtWz[:, :, None])[:, :, 0].T
+        delta = np.abs(B_new - Bf).max()
+        Bf = B_new
+        if delta < tol:
+            break
+    B[:, fit_cols] = Bf
+    return B
+
+
+################################################################################
+
+def get_profile_expected_counts(fit_counts, fit_cov, fit_len,
+                                pred_cov, pred_len,
+                                min_rows_per_param=10):
+    """
+    Get expected motif hit counts for sequences to predict (pred_cov,
+    pred_len), by fitting a Poisson regression per profile ID (column) on
+    fit_counts (rows: sequences used for fitting, e.g. shuffled sequences),
+    with sequence composition covariates (fit_cov, see
+    get_profile_bg_covariates()) and log sequence length as offset.
+    Covariates are standardized using fit_cov mean and std. If there are too
+    few fitting rows (< min_rows_per_param * # parameters), only a global
+    rate per profile ID is fitted (expected == rate * length).
+    Returns expected counts matrix (# pred rows x # profile IDs).
+
+    >>> fit_counts = np.array([[2], [4], [6]])
+    >>> e = get_profile_expected_counts(fit_counts, [[0.1], [0.2], [0.3]], [100, 200, 300], [[0.1]], [1000])
+    >>> round(float(e[0][0]), 4)
+    20.0
+
+    """
+    fit_cov = np.asarray(fit_cov, dtype=np.float64)
+    pred_cov = np.asarray(pred_cov, dtype=np.float64)
+    fit_len = np.maximum(np.asarray(fit_len, dtype=np.float64), 1.0)
+    pred_len = np.maximum(np.asarray(pred_len, dtype=np.float64), 1.0)
+    n_fit = fit_cov.shape[0]
+    mean = fit_cov.mean(axis=0)
+    std = fit_cov.std(axis=0)
+    keep = std > 1e-9
+    use_cov = n_fit >= min_rows_per_param * (1 + int(keep.sum())) and keep.any()
+    if use_cov:
+        X_fit = np.hstack([np.ones((n_fit, 1)), (fit_cov[:, keep] - mean[keep]) / std[keep]])
+        X_pred = np.hstack([np.ones((pred_cov.shape[0], 1)), (pred_cov[:, keep] - mean[keep]) / std[keep]])
+        # Limit extrapolation to covariate range seen in fitting.
+        lo = X_fit.min(axis=0)
+        hi = X_fit.max(axis=0)
+        X_pred = np.clip(X_pred, lo, hi)
+    else:
+        X_fit = np.ones((n_fit, 1))
+        X_pred = np.ones((pred_cov.shape[0], 1))
+    B = fit_poisson_glm_offset(fit_counts, X_fit, np.log(fit_len))
+    eta = np.clip(X_pred @ B + np.log(pred_len)[:, None], -30, 30)
+    return np.exp(eta)
+
+
+################################################################################
+
+def get_kmer_code_matrix(k):
+    """
+    Get matrix (4^k x k) with nucleotide codes (A:0, C:1, G:2, T:3) of all
+    k-mers, in lexicographic order (same as itertools.product("ACGT")).
+
+    >>> get_kmer_code_matrix(2)[:3].tolist()
+    [[0, 0], [0, 1], [0, 2]]
+
+    """
+    idx = np.arange(4 ** k)
+    codes = np.zeros((4 ** k, k), dtype=np.int64)
+    for i in range(k):
+        codes[:, k - 1 - i] = (idx // (4 ** i)) % 4
+    return codes
+
+
+################################################################################
+
+def get_kmer_counts_obs_exp(seq, k, kmer_codes=None):
+    """
+    Get observed and expected k-mer counts (lexicographic k-mer order) for
+    a DNA sequence. Windows containing non-ACGT characters are ignored.
+    Expected counts are based on the sequence's own composition:
+    k = 1: uniform (total / 4), k = 2: mono-nucleotide frequencies (order 0
+    Markov), k >= 3: di-nucleotide frequencies (order 1 Markov, i.e., what
+    is expected from a di-nucleotide shuffled sequence). Expected counts sum
+    up to the number of observed k-mers.
+    Returns (observed, expected) numpy arrays of length 4^k.
+
+    >>> o, e = get_kmer_counts_obs_exp("AACGTN", 2)
+    >>> o.reshape(4, 4).tolist()[0]
+    [1.0, 1.0, 0.0, 0.0]
+    >>> round(float(e.sum()), 4)
+    4.0
+    >>> o, e = get_kmer_counts_obs_exp("ACACACAC", 3)
+    >>> round(float(o[4]), 1), round(float(e[4]), 2)
+    (3.0, 2.61)
+
+    """
+    if kmer_codes is None:
+        kmer_codes = get_kmer_code_matrix(k)
+    nr_kmers = 4 ** k
+    lut = np.full(256, -1, dtype=np.int64)
+    for i, nt in enumerate("ACGT"):
+        lut[ord(nt)] = i
+        lut[ord(nt.lower())] = i
+    codes = lut[np.frombuffer(seq.encode("ascii", "replace"), dtype=np.uint8)]
+
+    def count_kmers(kk):
+        n = len(codes) - kk + 1
+        if n <= 0:
+            return np.zeros(4 ** kk)
+        invalid = np.concatenate([[0], np.cumsum(codes < 0)])
+        valid = (invalid[kk:] - invalid[:-kk]) == 0
+        kc = np.zeros(n, dtype=np.int64)
+        for j in range(kk):
+            kc = kc * 4 + np.maximum(codes[j:j + n], 0)
+        return np.bincount(kc[valid], minlength=4 ** kk).astype(np.float64)
+
+    obs = count_kmers(k)
+    total = obs.sum()
+    if total == 0:
+        return obs, np.zeros(nr_kmers)
+    if k == 1:
+        exp = np.full(nr_kmers, total / 4.0)
+    elif k == 2:
+        mono = count_kmers(1) + 0.1
+        mono /= mono.sum()
+        exp = total * mono[kmer_codes[:, 0]] * mono[kmer_codes[:, 1]]
+    else:
+        di = count_kmers(2).reshape(4, 4) + 0.1
+        mono = di.sum(axis=1)
+        trans = di / mono[:, None]
+        mono = mono / mono.sum()
+        logp = np.log(mono[kmer_codes[:, 0]])
+        for j in range(1, k):
+            logp += np.log(trans[kmer_codes[:, j - 1], kmer_codes[:, j]])
+        exp = np.exp(logp)
+        exp = exp / exp.sum() * total
+    return obs, exp
+
+
+################################################################################
+
+def get_log2_oe(obs, exp, pseudo=0.5):
+    """
+    Get log2 observed / expected ratio (with pseudo count).
+
+    >>> get_log2_oe(np.array([1.5, 0.0]), np.array([1.5, 0.5])).tolist()
+    [0.0, -1.0]
+
+    """
+    return np.log2((obs + pseudo) / (exp + pseudo))
+
+
+################################################################################
+
+def bh_qvals(pvals):
+    """
+    Benjamini-Hochberg corrected p-values (NaN values are kept as NaN).
+
+    >>> [round(q, 4) for q in bh_qvals([0.01, 0.04, 0.03])]
+    [0.03, 0.04, 0.04]
+    >>> bh_qvals([])
+    []
+
+    """
+    pvals = np.asarray(pvals, dtype=np.float64)
+    qvals = np.full(len(pvals), np.nan)
+    ok = ~np.isnan(pvals)
+    if ok.sum() > 0:
+        qvals[ok] = false_discovery_control(pvals[ok], method="bh")
+    return qvals.tolist()
+
+
+################################################################################
+
+def get_profile_pid_stats(obs, exp, seq_lens,
+                          bg_test=True,
+                          bg_n=None):
+    """
+    Get statistics for each profile ID (RBP or motif, columns of obs / exp
+    count matrices, rows: sequences).
+    Reported (list of dictionaries, one per profile ID):
+    c_seqs_hits, frac_seqs_hits, c_hits, mean / median hits per kb,
+    NB dispersion alpha (see get_nb_dispersion()), and if bg_test: total
+    expected count, log2 O/E, two-sided p-value (observed total vs.
+    expected total, NB approximation of summed counts: mean M,
+    variance M + alpha * sum(mu_i^2)), BH q-value. If expected counts were
+    estimated from bg_n shuffled copies per sequence, the sampling variance
+    of the expected total is added (variance * (1 + 1 / bg_n)).
+    Also returns Pearson residuals matrix (obs - exp) / sqrt(exp + alpha * exp^2).
+
+    >>> obs = np.array([[2, 1]] * 9 + [[0, 1]])
+    >>> exp = np.ones((10, 2))
+    >>> stats, resid = get_profile_pid_stats(obs, exp, [1000] * 10)
+    >>> stats[1]["log2_oe"], stats[1]["pval"]
+    (0.0, 1.0)
+    >>> stats[0]["c_seqs_hits"], stats[0]["frac_seqs_hits"], stats[0]["c_hits"]
+    (9, 0.9, 18)
+    >>> stats[0]["pval"] < 0.05
+    True
+    >>> stats, resid = get_profile_pid_stats(obs, exp, [1000] * 10, bg_n=1)
+    >>> stats[0]["pval"] > 0.05
+    True
+
+    """
+    obs = np.asarray(obs, dtype=np.float64)
+    exp = np.asarray(exp, dtype=np.float64)
+    seq_lens = np.maximum(np.asarray(seq_lens, dtype=np.float64), 1.0)
+    n, d = obs.shape
+    hits_per_kb = obs / seq_lens[:, None] * 1000.0
+    stats = []
+    resid = np.zeros((n, d))
+    pvals = []
+    for j in range(d):
+        o = obs[:, j]
+        e = exp[:, j]
+        # Dispersion around expected counts scaled to observed total (so that
+        # a global enrichment / depletion is not mistaken for overdispersion).
+        e_sc = e * (o.sum() / e.sum()) if e.sum() > 0 and o.sum() > 0 else e
+        alpha = get_nb_dispersion(o, e_sc, trim_quantile=0.99)
+        resid[:, j] = (o - e) / np.sqrt(e + alpha * e * e + 1e-12)
+        st = {"c_seqs_hits": int((o > 0).sum()),
+              "frac_seqs_hits": float((o > 0).mean()) if n else 0.0,
+              "c_hits": int(round(o.sum())),
+              "mean_hits_kb": float(hits_per_kb[:, j].mean()) if n else 0.0,
+              "median_hits_kb": float(np.median(hits_per_kb[:, j])) if n else 0.0,
+              "alpha": alpha,
+              "c_exp": float(e.sum()),
+              "log2_oe": None,
+              "pval": None}
+        if bg_test:
+            o_tot = o.sum()
+            m_tot = e.sum()
+            st["log2_oe"] = round(float(np.log2((o_tot + 0.5) / (m_tot + 0.5))), 6)
+            var_extra = alpha * (e * e).sum()
+            if bg_n:
+                # Add sampling variance of expected total (from bg_n shuffled copies).
+                var_extra = (m_tot + var_extra) * (1.0 + 1.0 / bg_n) - m_tot
+            if m_tot <= 0:
+                pval = 1.0
+            elif var_extra > 0:
+                size = m_tot * m_tot / var_extra
+                prob = size / (size + m_tot)
+                p_up = nbinom.sf(o_tot - 1, size, prob)
+                p_down = nbinom.cdf(o_tot, size, prob)
+                pval = min(1.0, 2.0 * min(p_up, p_down))
+            else:
+                p_up = poisson.sf(o_tot - 1, m_tot)
+                p_down = poisson.cdf(o_tot, m_tot)
+                pval = min(1.0, 2.0 * min(p_up, p_down))
+            st["pval"] = float(pval)
+            pvals.append(float(pval))
+        stats.append(st)
+    if bg_test:
+        qvals = bh_qvals(pvals)
+        for j in range(d):
+            stats[j]["qval"] = qvals[j]
+    else:
+        for j in range(d):
+            stats[j]["qval"] = None
+    return stats, resid
+
+
+################################################################################
+
+def get_count_enrichment_pvals_vec(counts, expected, alpha=0.0):
+    """
+    Vectorized version of get_count_enrichment_pvals(): one-sided p-values
+    P(X >= count), given expected counts and NB dispersion alpha (scalar or
+    array broadcastable to counts, alpha = 0: Poisson). Counts of 0 or
+    expected counts of 0 get p-value 1.0.
+
+    >>> [round(float(p), 4) for p in get_count_enrichment_pvals_vec([0, 3, 10], [1, 1, 1])]
+    [1.0, 0.0803, 0.0]
+    >>> [round(float(p), 4) for p in get_count_enrichment_pvals_vec([0, 3, 10], [1, 1, 1], alpha=[0.5, 0.5, 0.0])]
+    [1.0, 0.1111, 0.0]
+
+    """
+    counts = np.asarray(counts, dtype=np.float64)
+    expected = np.asarray(expected, dtype=np.float64)
+    alpha = np.broadcast_to(np.asarray(alpha, dtype=np.float64), counts.shape)
+    pvals = np.ones(counts.shape)
+    ok = (counts > 0) & (expected > 0)
+    nb = ok & (alpha > 0)
+    po = ok & (alpha <= 0)
+    if po.any():
+        pvals[po] = poisson.sf(counts[po] - 1, expected[po])
+    if nb.any():
+        nb_n = 1.0 / alpha[nb]
+        nb_p = nb_n / (nb_n + expected[nb])
+        pvals[nb] = nbinom.sf(counts[nb] - 1, nb_n, nb_p)
+    return pvals
+
+
+################################################################################
+
+def get_profile_residualizer(F, C, eps=1e-9):
+    """
+    Remove linear effect of covariates C (n x c, e.g. GC content, log
+    length) from each profile feature (columns of F, n x d), then
+    standardize residuals (z-scores). Features with ~zero variance (before
+    or after removing covariate effects) are dropped.
+    Returns function transform(F_new, C_new) -> standardized residuals, and
+    boolean mask of kept features.
+
+    >>> F = np.array([[1.0, 2.0, 5.0], [2.0, 4.0, 5.0], [3.0, 6.5, 5.0], [4.0, 7.5, 5.0]])
+    >>> C = np.array([[1.0], [2.0], [3.0], [4.0]])
+    >>> tf, keep = get_profile_residualizer(F, C)
+    >>> keep.tolist()
+    [False, True, False]
+    >>> tf(F, C).shape
+    (4, 1)
+
+    """
+    F = np.asarray(F, dtype=np.float64)
+    C = np.asarray(C, dtype=np.float64)
+    c_mean = C.mean(axis=0)
+    c_std = C.std(axis=0)
+    c_keep = c_std > eps
+    def design(Cn):
+        Cn = np.asarray(Cn, dtype=np.float64)
+        return np.hstack([np.ones((Cn.shape[0], 1)), (Cn[:, c_keep] - c_mean[c_keep]) / c_std[c_keep]])
+    keep = F.std(axis=0) > eps
+    X = design(C)
+    B = np.linalg.lstsq(X, F[:, keep], rcond=None)[0]
+    R = F[:, keep] - X @ B
+    sd = R.std(axis=0)
+    keep2 = sd > eps * 1000
+    keep_idx = np.where(keep)[0][keep2]
+    keep_final = np.zeros(F.shape[1], dtype=bool)
+    keep_final[keep_idx] = True
+    B = B[:, keep2]
+    sd = sd[keep2]
+    def transform(F_new, C_new):
+        F_new = np.asarray(F_new, dtype=np.float64)
+        return (F_new[:, keep_final] - design(C_new) @ B) / sd
+    return transform, keep_final
+
+
+################################################################################
+
+def get_profile_similarity_stats(F, C, ref_idx,
+                                 F_null=None,
+                                 min_features=3,
+                                 eps=1e-12):
+    """
+    Get similarity of reference sequence profile (row ref_idx of profile
+    matrix F) to all other sequence profiles.
+    Similarity: cosine similarity of standardized profiles after removing
+    linear effects of covariates C (e.g. GC content, log length, see
+    get_profile_residualizer()). If F_null is given (profiles of shuffled
+    copies of the reference sequence, >= 2 rows), similarity of each
+    sequence to the shuffled copies is used as null: z = (sim - mean) / sd,
+    one-sided normal p-value P(Z >= z), BH q-value over all sequences.
+    Also reports raw cosine similarity (unscaled profiles).
+    Returns list of dictionaries (one per other sequence: idx, sim, sim_raw,
+    null_z, pval, qval), sorted by sim (descending). Returns empty list if
+    < min_features non-constant profile features remain.
+
+    >>> rng = np.random.default_rng(1)
+    >>> F = rng.normal(size=(200, 50))
+    >>> F[1] = F[0] + rng.normal(scale=0.1, size=50)
+    >>> C = rng.normal(size=(200, 1))
+    >>> res = get_profile_similarity_stats(F, C, 0, F_null=rng.normal(size=(20, 50)))
+    >>> res[0]["idx"], res[0]["sim"] > 0.9, res[0]["qval"] < 0.05
+    (1, True, True)
+
+    """
+    F = np.asarray(F, dtype=np.float64)
+    C = np.asarray(C, dtype=np.float64)
+    n = F.shape[0]
+    transform, keep = get_profile_residualizer(F, C)
+    if keep.sum() < min_features:
+        return []
+    Z = transform(F, C)
+    def cos_to(M, v):
+        nv = np.linalg.norm(v)
+        nm = np.linalg.norm(M, axis=1)
+        return (M @ v) / (nm * nv + eps)
+    others = np.array([i for i in range(n) if i != ref_idx])
+    if len(others) == 0:
+        return []
+    sims = cos_to(Z[others], Z[ref_idx])
+    sims_raw = cos_to(F[others], F[ref_idx])
+    null_z = np.full(len(others), np.nan)
+    pvals = np.full(len(others), np.nan)
+    if F_null is not None and len(F_null) >= 2:
+        C_null = np.repeat(C[ref_idx:ref_idx + 1], len(F_null), axis=0)
+        Zn = transform(F_null, C_null)
+        Zo = Z[others]
+        nm_o = np.linalg.norm(Zo, axis=1)
+        nm_n = np.linalg.norm(Zn, axis=1)
+        null_sims = (Zo @ Zn.T) / (nm_o[:, None] * nm_n[None, :] + eps)  # others x null
+        mu = null_sims.mean(axis=1)
+        sd = null_sims.std(axis=1, ddof=1)
+        sd = np.maximum(sd, 1e-6)
+        null_z = (sims - mu) / sd
+        pvals = norm.sf(null_z)
+    qvals = bh_qvals(pvals)
+    res = []
+    for i, idx in enumerate(others):
+        res.append({"idx": int(idx), "sim": float(sims[i]), "sim_raw": float(sims_raw[i]),
+                    "null_z": float(null_z[i]), "pval": float(pvals[i]), "qval": float(qvals[i])})
+    res.sort(key=lambda r: -r["sim"])
+    return res
+
+
+################################################################################
+
+def get_profile_cooccurrence(F, C, min_seqs=5, nz_mask=None):
+    """
+    Get partial Spearman correlation matrix of profile features (columns of
+    F, rows: sequences), after removing linear effects of covariates C
+    (e.g. GC content, log length) from the feature ranks. Only features
+    with ~non-zero variance and (if nz_mask given, boolean matrix n x d
+    marking sequences with hits) >= min_seqs sequences with hits are
+    included. Returns (correlation matrix, indices of included features).
+
+    >>> F = np.array([[1, 2, 0], [2, 4, 1], [3, 5, 0], [4, 9, 1], [5, 9.5, 0]], dtype=float)
+    >>> C = np.zeros((5, 1))
+    >>> corr, idx = get_profile_cooccurrence(F, C, min_seqs=1)
+    >>> idx, round(float(corr[0, 1]), 4)
+    ([0, 1, 2], 1.0)
+
+    """
+    from scipy.stats import rankdata
+    F = np.asarray(F, dtype=np.float64)
+    sel = F.std(axis=0) > 1e-9
+    if nz_mask is not None:
+        sel &= np.asarray(nz_mask).sum(axis=0) >= min_seqs
+    idx = np.where(sel)[0]
+    if len(idx) < 2:
+        return None, idx.tolist()
+    R = np.apply_along_axis(rankdata, 0, F[:, idx])
+    transform, keep = get_profile_residualizer(R, C)
+    Z = np.zeros_like(R)
+    Z[:, keep] = transform(R, C)
+    corr = np.corrcoef(Z, rowvar=False)
+    corr = np.nan_to_num(corr, nan=0.0)
+    np.fill_diagonal(corr, 1.0)
+    return corr, idx.tolist()
+
+
+################################################################################
+
+def create_profile_cooc_heatmap_plotly(corr, labels, plot_out,
+                                       include_plotlyjs="cdn",
+                                       full_html=False):
+    """
+    Plot profile co-occurrence (partial Spearman correlation) matrix as
+    plotly heatmap, rows / columns ordered by hierarchical clustering
+    (average linkage on 1 - correlation).
+
+    """
+    from scipy.cluster.hierarchy import linkage, leaves_list
+    from scipy.spatial.distance import squareform
+    import plotly.graph_objects as go
+    n = len(labels)
+    order = list(range(n))
+    if n > 2:
+        dist = np.clip(1.0 - corr, 0.0, 2.0)
+        np.fill_diagonal(dist, 0.0)
+        dist = (dist + dist.T) / 2.0
+        order = leaves_list(linkage(squareform(dist, checks=False), method="average")).tolist()
+    corr_o = corr[np.ix_(order, order)]
+    labels_o = [labels[i] for i in order]
+    fig = go.Figure(data=go.Heatmap(
+        z=corr_o, x=labels_o, y=labels_o,
+        zmin=-1, zmax=1, zmid=0,
+        colorscale="RdBu_r",
+        colorbar=dict(title="Partial<br>Spearman"),
+        hovertemplate="%{y} / %{x}<br>correlation: %{z:.3f}<extra></extra>"))
+    size = max(500, min(1200, 18 * n + 200))
+    fig.update_layout(width=size, height=size,
+                      margin=dict(l=10, r=10, t=10, b=10),
+                      xaxis=dict(tickfont=dict(size=9), tickangle=-90),
+                      yaxis=dict(tickfont=dict(size=9), autorange="reversed"),
+                      plot_bgcolor="white")
+    fig.write_html(plot_out, full_html=full_html, include_plotlyjs=include_plotlyjs)
+    plotly_export_images(fig, plot_out)
+    return size
+
+
+################################################################################
+
+def get_pca_cov_correlations(pcs, cov_dic):
+    """
+    Get Spearman correlations of principal components (columns of pcs) with
+    covariates (cov_dic: covariate name -> values). Returns dictionary
+    covariate name -> list of rho values (one per PC).
+
+    >>> pcs = np.array([[1, 3], [2, 1], [3, 2]], dtype=float)
+    >>> get_pca_cov_correlations(pcs, {"GC": [1, 2, 3]})
+    {'GC': [1.0, -0.5]}
+
+    """
+    from scipy.stats import spearmanr
+    res = {}
+    for name, vals in cov_dic.items():
+        rhos = []
+        for j in range(pcs.shape[1]):
+            rho = spearmanr(pcs[:, j], vals)[0]
+            rhos.append(round(float(rho), 4) if np.isfinite(rho) else 0.0)
+        res[name] = rhos
+    return res
+
+
+################################################################################
+
+def scale_profile_features(X, eps=1e-9):
+    """
+    Standardize profile features (columns of X) to z-scores, dropping
+    features with ~zero variance.
+
+    >>> scale_profile_features(np.array([[1.0, 5.0], [3.0, 5.0]])).tolist()
+    [[-1.0], [1.0]]
+
+    """
+    X = np.asarray(X, dtype=np.float64)
+    sd = X.std(axis=0)
+    keep = sd > eps
+    return (X[:, keep] - X[:, keep].mean(axis=0)) / sd[keep]
+
+
+################################################################################
+
 def top_similar_and_closest(feat_mat: np.ndarray,
                             seqid2idx_dic: dict,
                             highlight_id: str,
@@ -30869,6 +31538,7 @@ def create_pca_hit_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic,
                                     motif_mat, plot_out,
                                     color_var="GC content",
                                     highlight_id=False,
+                                    remove_cov_effects=True,
                                     include_plotlyjs="cdn",
                                     full_html=False):
     """
@@ -30914,14 +31584,9 @@ def create_pca_hit_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic,
     # Apply mask for motif matrix to get only rows with >= 1 non-zero motif hit count / normalized count.
     X = motif_mat[mask]
 
-    if highlight_id:
-        assert (
-            highlight_id in seq_ids_list
-        ), (
-            'sequence ID "%s" to be highlighted is not in sequence IDs list '
-            "(either from the beginning or because there were no motif hits in the sequence"
-            % (highlight_id)
-        )
+    # Highlighted sequence might not be in plot (e.g. no hits / profile all zero).
+    if highlight_id and highlight_id not in seq_ids_list:
+        highlight_id = False
 
     hover_data = [
         "Sequence length",
@@ -30933,7 +31598,18 @@ def create_pca_hit_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic,
     color = color_var
     color_scale = ["#c6dbef", "#9ecae1", "#6baed6", "#4292c6", "#2171b5", "#08519c", "#08306b"]
 
-    # PCA
+    # Standardize features (z-scores, dropping constant features), so that
+    # features with large values / variances do not dominate the PCA.
+    # If remove_cov_effects, remove linear effects of GC content and log10
+    # sequence length from features first (see get_profile_residualizer()).
+    if remove_cov_effects:
+        C = np.column_stack([np.array(gc_perc_list, dtype=float),
+                             np.log10(np.maximum(np.array(seq_len_list, dtype=float), 1.0))])
+        transform, _ = get_profile_residualizer(X, C)
+        X = transform(X, C)
+    else:
+        X = scale_profile_features(X)
+    assert X.shape[1] >= 3, "< 3 non-constant profile features for PCA"
     pca = PCA(n_components=3)
     data_3d_pca = pca.fit_transform(X)
 
@@ -30943,6 +31619,7 @@ def create_pca_hit_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic,
     df["Motif hit count"] = hits_c_list
     df["Sequence complexity"] = seq_entr_list
     df["GC content"] = gc_perc_list
+    df["log10 sequence length"] = np.log10(np.maximum(np.array(seq_len_list, dtype=float), 1.0)).round(4)
     df["Mono-nucleotide percentages"] = nt_perc_str_list
 
     explained_variance = pca.explained_variance_ratio_ * 100
@@ -31091,8 +31768,32 @@ def create_pca_hit_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic,
             tr.marker.line.width = 0.4
         tr.marker.line.color = "white"
 
+    # Dropdown menu to switch point coloring (trace 0 == non-highlighted points).
+    df_c = df[df["Sequence ID"] != highlight_id] if highlight_id else df
+    color_buttons = []
+    for col, title in [("GC content", "GC content"),
+                       ("log10 sequence length", "log10 length"),
+                       ("Motif hit count", "Motif hits"),
+                       ("Sequence complexity", "Complexity")]:
+        color_buttons.append(dict(label="Color: " + title, method="update",
+                                  args=[{"marker.color": [df_c[col].tolist()]},
+                                        {"coloraxis.colorbar.title.text": title}, [0]]))
+    menus = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
+    menus.append(dict(type="dropdown", direction="down", x=0.01, y=0.99,
+                      xanchor="left", yanchor="top", showactive=True,
+                      buttons=color_buttons))
+    fig.update_layout(updatemenus=menus)
+
     fig.write_html(plot_out, full_html=full_html, include_plotlyjs=include_plotlyjs)
     plotly_export_images(fig, plot_out)
+
+    # Correlation of PCs with GC content and sequence length.
+    pc_rhos = get_pca_cov_correlations(data_3d_pca, {"gc": df["GC content"].tolist(),
+                                                     "len": df["Sequence length"].tolist()})
+    return {"var_expl": [float(v) for v in explained_variance],
+            "rho_gc": pc_rhos["gc"], "rho_len": pc_rhos["len"],
+            "n_feat": int(X.shape[1]), "n_seqs": int(X.shape[0]),
+            "cov_removed": remove_cov_effects}
 
 
 ################################################################################
@@ -31345,6 +32046,7 @@ def create_pca_kmer_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic,
                                      kmer_mat, plot_out,
                                      color_var="GC content",
                                      highlight_id=False,
+                                    remove_cov_effects=True,
                                      include_plotlyjs="cdn",
                                      full_html=False):
     """
@@ -31391,12 +32093,9 @@ def create_pca_kmer_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic,
     # Apply mask for k-mer hit percentage matrix to get only rows with >= 1 non-zero percentage.
     X = kmer_mat[mask]
 
-    if highlight_id:
-        assert highlight_id in seq_ids_list, (
-            'sequence ID "%s" to be highlighted is not in sequence IDs list '
-            "(either from the beginning or because there were no k-mers on the sequence)"
-            % (highlight_id)
-        )
+    # Highlighted sequence might not be in plot (e.g. no hits / profile all zero).
+    if highlight_id and highlight_id not in seq_ids_list:
+        highlight_id = False
 
     hover_data = [
         "Sequence length",
@@ -31408,6 +32107,18 @@ def create_pca_kmer_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic,
     color = color_var
     color_scale = ["#c6dbef", "#9ecae1", "#6baed6", "#4292c6", "#2171b5", "#08519c", "#08306b"]
 
+    # Standardize features (z-scores, dropping constant features), so that
+    # features with large values / variances do not dominate the PCA.
+    # If remove_cov_effects, remove linear effects of GC content and log10
+    # sequence length from features first (see get_profile_residualizer()).
+    if remove_cov_effects:
+        C = np.column_stack([np.array(gc_perc_list, dtype=float),
+                             np.log10(np.maximum(np.array(seq_len_list, dtype=float), 1.0))])
+        transform, _ = get_profile_residualizer(X, C)
+        X = transform(X, C)
+    else:
+        X = scale_profile_features(X)
+    assert X.shape[1] >= 3, "< 3 non-constant profile features for PCA"
     pca = PCA(n_components=3)
     data_3d_pca = pca.fit_transform(X)
 
@@ -31417,6 +32128,7 @@ def create_pca_kmer_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic,
     df["Non-zero k-mer count"] = c_non_zero_k_list
     df["Sequence complexity"] = seq_entr_list
     df["GC content"] = gc_perc_list
+    df["log10 sequence length"] = np.log10(np.maximum(np.array(seq_len_list, dtype=float), 1.0)).round(4)
     df["Mono-nucleotide percentages"] = nt_perc_str_list
 
     explained_variance = pca.explained_variance_ratio_ * 100
@@ -31555,8 +32267,32 @@ def create_pca_kmer_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic,
             tr.marker.line.width = 0.4
         tr.marker.line.color = "white"
 
+    # Dropdown menu to switch point coloring (trace 0 == non-highlighted points).
+    df_c = df[df["Sequence ID"] != highlight_id] if highlight_id else df
+    color_buttons = []
+    for col, title in [("GC content", "GC content"),
+                       ("log10 sequence length", "log10 length"),
+                       ("Non-zero k-mer count", "Non-zero k-mers"),
+                       ("Sequence complexity", "Complexity")]:
+        color_buttons.append(dict(label="Color: " + title, method="update",
+                                  args=[{"marker.color": [df_c[col].tolist()]},
+                                        {"coloraxis.colorbar.title.text": title}, [0]]))
+    menus = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
+    menus.append(dict(type="dropdown", direction="down", x=0.01, y=0.99,
+                      xanchor="left", yanchor="top", showactive=True,
+                      buttons=color_buttons))
+    fig.update_layout(updatemenus=menus)
+
     fig.write_html(plot_out, full_html=full_html, include_plotlyjs=include_plotlyjs)
     plotly_export_images(fig, plot_out)
+
+    # Correlation of PCs with GC content and sequence length.
+    pc_rhos = get_pca_cov_correlations(data_3d_pca, {"gc": df["GC content"].tolist(),
+                                                     "len": df["Sequence length"].tolist()})
+    return {"var_expl": [float(v) for v in explained_variance],
+            "rho_gc": pc_rhos["gc"], "rho_len": pc_rhos["len"],
+            "n_feat": int(X.shape[1]), "n_seqs": int(X.shape[0]),
+            "cov_removed": remove_cov_effects}
 
 
 ################################################################################
@@ -31571,6 +32307,7 @@ def searchseq_generate_html_report(args,
                                    plotly_embed_style=1,
                                    c_search_rbps=0,
                                    c_search_motifs=0,
+                                   prof_res=None,
                                    plots_subfolder="html_report_plots",
                                    float_toc=True):
 
@@ -31721,18 +32458,24 @@ def searchseq_generate_html_report(args,
 """ %(sorttable_js_html)
 
     # Markdown part.
+    has_cooc = prof_res is not None and prof_res["cooc_corr"] is not None and len(prof_res["cooc_ids"]) >= 2
+
     mdtext = """
 
 List of available statistics and plots generated
 by RBPBench (%s, rbpbench %s):
 
 - [Sequence length and hit statistics](#seq-stats)
+- [RBP/motif profile statistics](#prof-stats)
 - [Sequence motif hit profiles plot](#hit-profiles-plot)""" %(version_str, rbpbench_mode)
 
     mdtext += "\n"
 
     if args.profiles_seq_id:
         mdtext += "- [Sequence motif hit profile similarity statistics](#motif-sim-stats)\n"
+
+    if has_cooc:
+        mdtext += "- [RBP/motif co-occurrence heatmap](#cooc-heatmap)\n"
 
     mdtext += "- [Sequence k-mer profiles plot](#kmer-profiles-plot)\n"
 
@@ -31747,66 +32490,217 @@ by RBPBench (%s, rbpbench %s):
 
     mdtext += "\n&nbsp;\n"
 
+    def embed_plotly(plot_file, plot_file_out, width=1200, height=1000):
+        """
+        Embed plotly plot HTML in report.
+        """
+        plot_path = os.path.join(plots_folder, plot_file)
+        md = ""
+        if args.plotly_js_mode in [5, 6, 7]:
+            js_code = read_file_content_into_str_var(plot_file_out)
+            js_code = js_code.replace("height:100%; width:100%;", "height:%ipx; width:%ipx;" %(height, width))
+            md += js_code + "\n"
+        else:
+            if plotly_embed_style == 1:
+                md += "<div>\n"
+                md += '<iframe src="' + plot_path + '" width="%i" height="%i"></iframe>' %(width, height) + "\n"
+                md += '</div>'
+            elif plotly_embed_style == 2:
+                md += '<object data="' + plot_path + '" width="%i" height="%i"> </object>' %(width, height) + "\n"
+        return md
+
+    def fmt_pval(pval):
+        """
+        Format p-value / q-value for table.
+        """
+        if pval is None or not isfinite(pval):
+            return "-"
+        return "%.3g" %(pval)
+
+    def pca_cov_info(pca_info):
+        """
+        Describe correlation of PCs with GC content and sequence length.
+        """
+        if not pca_info:
+            return ""
+        pc_strs = []
+        for i in range(3):
+            pc_strs.append("PC%i: %.2f / %.2f" %(i + 1, pca_info["rho_gc"][i], pca_info["rho_len"][i]))
+        info = "Spearman correlation of principal components with GC content / sequence length: %s." %(", ".join(pc_strs))
+        max_gc = max(abs(r) for r in pca_info["rho_gc"])
+        if max_gc >= 0.5 and not pca_info["cov_removed"]:
+            info += " Note that profile differences are largely driven by GC content (|correlation| >= 0.5), i.e., sequences close to each other might mainly share a similar composition."
+        info += " PCA uses standardized profile values (z-scores, # of non-constant features: %i)%s. Use the dropdown menu (upper left) to color points by GC content, sequence length, hit count, or sequence complexity." %(pca_info["n_feat"], ", after removing linear effects of GC content and sequence length (log10) from each feature (i.e., remaining structure is not explained by GC content or length)" if pca_info["cov_removed"] else "")
+        return info
+
+    def sim_table(res_list, top_n, count_label, count_func):
+        """
+        Similarity statistics table.
+        """
+        md = '<table style="max-width: 1400px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
+        md += "<thead>\n<tr>\n"
+        for col in ["Rank", "Sequence ID", "Similarity", "Null z", "p-value", "q-value", "Raw cosine sim",
+                    count_label, "Length", "GC %", "Entropy", "A %", "C %", "G %", "T %"]:
+            md += "<th>%s</th>\n" %(col)
+        md += "</tr>\n</thead>\n<tbody>\n"
+        for rank, res in enumerate(res_list[:top_n], start=1):
+            sf = seqid2feat_dic[res["seq_id"]]
+            md += "<tr>\n"
+            md += "<td>%i</td>\n" %(rank)
+            md += "<td>%s</td>\n" %(res["seq_id"])
+            md += "<td>%.4f</td>\n" %(res["sim"])
+            md += "<td>%s</td>\n" %("-" if not isfinite(res["null_z"]) else "%.2f" %(res["null_z"]))
+            md += "<td>%s</td>\n" %(fmt_pval(res["pval"]))
+            md += "<td>%s</td>\n" %(fmt_pval(res["qval"]))
+            md += "<td>%.4f</td>\n" %(res["sim_raw"])
+            md += "<td>%i</td>\n" %(count_func(sf))
+            md += "<td>%i</td>\n" %(sf.seq_len)
+            md += "<td>%.2f</td>\n" %(sf.gc_perc)
+            md += "<td>%.4f</td>\n" %(sf.entropy)
+            md += "<td>%.2f</td>\n" %(sf.a_perc)
+            md += "<td>%.2f</td>\n" %(sf.c_perc)
+            md += "<td>%.2f</td>\n" %(sf.g_perc)
+            md += "<td>%.2f</td>\n" %(sf.t_perc)
+            md += "</tr>\n"
+        md += "</tbody>\n</table>\n"
+        return md
+
+    def sim_info(res_list, prof_label):
+        """
+        Similarity table legend.
+        """
+        c_sig = 0
+        has_null = False
+        for res in res_list:
+            if isfinite(res["qval"]):
+                has_null = True
+                if res["qval"] <= args.profiles_qval_thr:
+                    c_sig += 1
+        info = """
+**Table:** List of sequences (top %i of %i) most similar to set sequence \"%s\" (via --profiles-seq-id) based on their %s profiles.
+**Similarity**: cosine similarity of standardized profiles (z-scores) after removing linear effects of GC content and sequence length (log10) from each profile feature,
+i.e., sequences do not appear similar just because of a similar GC content or length. **Raw cosine sim**: cosine similarity of profile values without standardization / correction (for comparison).
+""" %(min(args.profiles_top_n, len(res_list)), len(res_list), args.profiles_seq_id, prof_label)
+        if has_null:
+            info += """**Null z**: z-score of similarity compared to the similarities of the sequence to %i k-nt shuffled (k = %i) copies of the set sequence (null model: random sequence with same composition and length as set sequence).
+**p-value**: one-sided normal p-value of null z, **q-value**: Benjamini-Hochberg corrected over all %i sequences (# of sequences with q-value <= %s: %i).
+Note that similarities and their significance become uninformative if the set sequence is short, and/or if only one or a few motifs are selected for search.
+""" %(prof_res["c_ref_shuff"], args.profiles_bg_shuff_k, len(res_list), str(args.profiles_qval_thr), c_sig)
+        else:
+            info += "No null model statistics computed (set --profiles-ref-shuff-n > 1 to enable).\n"
+        info += "Similarities for all sequences can be found in profile_similarity.*.tsv output files.\n"
+        return info
+
     c_input_seqs = len(seqid2feat_dic)
 
     mdtext += """
 ## Sequence length and hit statistics ### {#seq-stats}
 
-**Table:** Sequence length and motif hit statistics of input sequences (# sequences = %i). 
+**Table:** Sequence length and motif hit statistics of input sequences (# sequences = %i).
 Number of database RBPs (motifs) selected for search = %i (%i).
-Sequence length statistics in nt.
+Sequence length statistics in nt. Motif hit count: number of hits used for hit profiles, i.e., unless --profiles-count-overlaps is set,
+overlapping hits of the same %s on a sequence are resolved by hit score (keeping the best non-overlapping hits).
+All unique hits count: number of all unique motif hits (before overlap resolution).
 
-""" %(c_input_seqs, c_search_rbps, c_search_motifs)
-    
+""" %(c_input_seqs, c_search_rbps, c_search_motifs, "RBP" if args.profiles_level == 1 else "motif")
+
     seq_len_list = []
     c_hits_list = []
+    c_hits_all_list = []
     for seq_id in seqid2feat_dic:
         seq_len_list.append(seqid2feat_dic[seq_id].seq_len)
         c_hits_list.append(seqid2feat_dic[seq_id].c_hits)
-
-    seq_len_mean = statistics.mean(seq_len_list)
-    seq_len_median = statistics.median(seq_len_list)
-    seq_len_min = min(seq_len_list)
-    seq_len_max = max(seq_len_list)
-
-    c_hits_mean = statistics.mean(c_hits_list)
-    c_hits_median = statistics.median(c_hits_list)
-    c_hits_min = min(c_hits_list)
-    c_hits_max = max(c_hits_list)
+        if prof_res is not None:
+            c_hits_all_list.append(prof_res["seqid2allhits_dic"][seq_id])
 
     mdtext += '<table style="max-width: 1000px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
-    mdtext += "<thead>\n"
-    mdtext += "<tr>\n"
-    mdtext += "<th>Modality</th>\n"
-    mdtext += "<th>Mean</th>\n"
-    mdtext += "<th>Median</th>\n"
-    mdtext += "<th>Min</th>\n"
-    mdtext += "<th>Max</th>\n"
-    mdtext += "</tr>\n"
-    mdtext += "</thead>\n"
-    mdtext += "<tbody>\n"
-
-    mdtext += "<tr>\n"
-    mdtext += "<td>Sequence length</td>\n"
-    mdtext += "<td>%.1f</td>\n" %(seq_len_mean)
-    mdtext += "<td>%.1f</td>\n" %(seq_len_median)
-    mdtext += "<td>%i</td>\n" %(seq_len_min)
-    mdtext += "<td>%i</td>\n" %(seq_len_max)
-    mdtext += "</tr>\n"
-
-    mdtext += "<tr>\n"
-    mdtext += "<td>Motif hit count</td>\n"
-    mdtext += "<td>%.1f</td>\n" %(c_hits_mean)
-    mdtext += "<td>%.1f</td>\n" %(c_hits_median)
-    mdtext += "<td>%i</td>\n" %(c_hits_min)
-    mdtext += "<td>%i</td>\n" %(c_hits_max)
-    mdtext += "</tr>\n"
-
-    mdtext += "</tbody>\n"
-    mdtext += "</table>\n"
-
+    mdtext += "<thead>\n<tr>\n<th>Modality</th>\n<th>Mean</th>\n<th>Median</th>\n<th>Min</th>\n<th>Max</th>\n</tr>\n</thead>\n<tbody>\n"
+    stat_rows = [("Sequence length", seq_len_list), ("Motif hit count", c_hits_list)]
+    if c_hits_all_list:
+        stat_rows.append(("All unique hits count", c_hits_all_list))
+    for label, vals in stat_rows:
+        mdtext += "<tr>\n"
+        mdtext += "<td>%s</td>\n" %(label)
+        mdtext += "<td>%.1f</td>\n" %(statistics.mean(vals))
+        mdtext += "<td>%.1f</td>\n" %(statistics.median(vals))
+        mdtext += "<td>%i</td>\n" %(min(vals))
+        mdtext += "<td>%i</td>\n" %(max(vals))
+        mdtext += "</tr>\n"
+    mdtext += "</tbody>\n</table>\n"
     mdtext += "\n&nbsp;\n"
 
+    """
+    RBP / motif profile statistics table.
+
+    """
+
+    bg_mode_info = "Expected hit counts for each sequence and %s come from a Poisson regression model (one per %s), with sequence composition (A, C, G content, GC content squared, CpG observed/expected) as covariates and sequence length as offset" %("RBP" if args.profiles_level == 1 else "motif", "RBP" if args.profiles_level == 1 else "motif")
+    if args.profiles_bg_mode == 1:
+        bg_mode_info += ", fitted on hit counts in %i k-nt shuffled (k = %i) copies of each input sequence (--profiles-bg-mode 1), i.e., expected counts reflect what is expected by chance given sequence composition and length" %(args.profiles_bg_shuff_n, args.profiles_bg_shuff_k)
+    else:
+        bg_mode_info += ", fitted on hit counts in the input sequences (--profiles-bg-mode 2), i.e., expected counts reflect what is typical for a sequence of given composition and length within the input set (no enrichment test possible)"
+
+    mdtext += """
+## RBP/motif profile statistics ### {#prof-stats}
+
+"""
+    if prof_res is not None:
+        level_str = "RBP" if args.profiles_level == 1 else "Motif"
+        pid_order = list(range(len(prof_res["pid_list"])))
+        if prof_res["bg_test"]:
+            pid_order.sort(key=lambda j: (prof_res["pid_stats"][j]["pval"], -abs(prof_res["pid_stats"][j]["log2_oe"])))
+            c_enr = sum(1 for st in prof_res["pid_stats"] if st["qval"] <= args.profiles_qval_thr and st["log2_oe"] > 0)
+            c_depl = sum(1 for st in prof_res["pid_stats"] if st["qval"] <= args.profiles_qval_thr and st["log2_oe"] < 0)
+            test_info = """**log2 O/E**: log2 ratio of observed / expected total hit count. **p-value**: two-sided test of observed vs. expected total hit count
+(negative binomial approximation of summed counts, with NB dispersion estimated from per-sequence counts), Benjamini-Hochberg corrected (**q-value**).
+Number of %ss with significantly enriched (depleted) hit counts (q-value <= %s): **%i** (**%i**).""" %(level_str, str(args.profiles_qval_thr), c_enr, c_depl)
+        else:
+            pid_order.sort(key=lambda j: -prof_res["pid_stats"][j]["frac_seqs_hits"])
+            test_info = "No enrichment test (requires --profiles-bg-mode 1)."
+        max_table_rows = 50
+        table_rows_info = ""
+        if len(pid_order) > max_table_rows:
+            table_rows_info = "Only the top %i of %i %ss are shown." %(max_table_rows, len(pid_order), level_str)
+        mdtext += """
+**Table:** %s hit profile statistics (sorted by %s). **# seqs with hits**: number (percentage) of input sequences with >= 1 hit, **# hits**: total hit count,
+**Mean / median hits per kb**: hit density over all sequences. %s.
+**Exp. hits**: expected total hit count. %s
+**Top sequences**: sequences with most significant hit count enrichment relative to expected (per-sequence NB p-value), format: sequence ID (observed / expected count).
+%s
+Statistics for all %ss can be found in profile_stats.tsv, statistics for each sequence and %s in hit_profiles.long.tsv.
+
+""" %(level_str, "p-value" if prof_res["bg_test"] else "% of sequences with hits", bg_mode_info, test_info, table_rows_info, level_str, level_str)
+
+        mdtext += '<table style="max-width: 1400px; width: 100%; border-collapse: collapse; line-height: 1.0;">' + "\n"
+        mdtext += "<thead>\n<tr>\n"
+        for col in [level_str + " ID", "# seqs with hits", "# hits", "Mean hits per kb", "Median hits per kb",
+                    "Exp. hits", "log2 O/E", "p-value", "q-value", "Top sequences"]:
+            mdtext += "<th>%s</th>\n" %(col)
+        mdtext += "</tr>\n</thead>\n<tbody>\n"
+        for j in pid_order[:max_table_rows]:
+            st = prof_res["pid_stats"][j]
+            mdtext += "<tr>\n"
+            mdtext += "<td>%s</td>\n" %(prof_res["pid_list"][j])
+            mdtext += "<td>%i (%.1f%%)</td>\n" %(st["c_seqs_hits"], st["frac_seqs_hits"] * 100)
+            mdtext += "<td>%i</td>\n" %(st["c_hits"])
+            mdtext += "<td>%.3f</td>\n" %(st["mean_hits_kb"])
+            mdtext += "<td>%.3f</td>\n" %(st["median_hits_kb"])
+            if prof_res["bg_test"]:
+                mdtext += "<td>%.1f</td>\n" %(st["c_exp"])
+                mdtext += "<td>%.3f</td>\n" %(st["log2_oe"])
+                mdtext += "<td>%s</td>\n" %(fmt_pval(st["pval"]))
+                mdtext += "<td>%s</td>\n" %(fmt_pval(st["qval"]))
+            else:
+                mdtext += "<td>-</td>\n<td>-</td>\n<td>-</td>\n<td>-</td>\n"
+            mdtext += '<td style="font-size: 0.85em;">%s</td>\n' %("<br>".join(st["top_seqs"]) if st["top_seqs"] else "-")
+            mdtext += "</tr>\n"
+        mdtext += "</tbody>\n</table>\n"
+        mdtext += "\n&nbsp;\n"
+
+    """
+    Hit profiles PCA plot.
+
+    """
 
     mdtext += """
 ## Sequence motif hit profiles plot ### {#hit-profiles-plot}
@@ -31821,9 +32715,11 @@ Sequence length statistics in nt.
         if seqid2feat_dic[seq_id].c_non_zero_k > 0:
             c_seqs_non_zero_k += 1
 
-    profiles_norm_info = "The profile for each sequence is the vector of motif hit counts, normalized by sequence length."
+    profiles_norm_info = "The profile for each sequence is the vector of motif hit counts, normalized by sequence length (hits per kb)."
     if args.profiles_norm == 2:
         profiles_norm_info = "The profile for each sequence is the vector of motif hit counts, normalized by setting motifs with hits to 1 and motifs with no hits to 0."
+    elif args.profiles_norm == 3:
+        profiles_norm_info = "The profile for each sequence is the vector of log2 ratios of observed / expected motif hit counts (pseudo count 0.5). " + bg_mode_info + "."
 
     c_hit_feat = c_search_rbps
     profiles_level_info = "Motif hits are counted on the RBP level, i.e., the profile includes one hit count value per RBP."
@@ -31835,57 +32731,47 @@ Sequence length statistics in nt.
     if args.profiles_seq_id:
         profiles_seq_id_info = "Selected sequence ID \"%s\" is highlighted in orange (click *Focus highlight* to zoom in on highlighted sequence point, or *Show all* to zoom out on all points)." %(args.profiles_seq_id)
 
-    # 3-dimensional PCA needs >= 3 features (RBPs or motifs) and >= 4 sequences with hits.
-    if c_seqs_with_hits > 3 and c_hit_feat > 2:
+    # Number of non-constant hit profile features.
+    c_hit_feat_var = int((motif_mat.std(axis=0) > 1e-9).sum())
+    # Sequences included in plot (sequences with non-zero profile).
+    c_seqs_hit_prof = int((motif_mat != 0).any(axis=1).sum())
 
-        hit_prof_plot_plotly =  "motif_hit_profiles.plotly.html"
+    # 3-dimensional PCA needs >= 3 non-constant features (RBPs or motifs) and >= 4 sequences.
+    if c_seqs_hit_prof > 3 and c_hit_feat_var > 2:
+
+        hit_prof_plot_plotly = "motif_hit_profiles.plotly.html"
         hit_prof_plot_plotly_out = os.path.join(plots_out_folder, hit_prof_plot_plotly)
 
-        create_pca_hit_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic, motif_mat,
-                                        hit_prof_plot_plotly_out,
-                                        highlight_id=args.profiles_seq_id,
-                                        include_plotlyjs=include_plotlyjs,
-                                        full_html=plotly_full_html)
+        pca_info = create_pca_hit_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic, motif_mat,
+                                                   hit_prof_plot_plotly_out,
+                                                   highlight_id=args.profiles_seq_id,
+                                                   include_plotlyjs=include_plotlyjs,
+                                                   full_html=plotly_full_html)
 
-        plot_path = os.path.join(plots_folder, hit_prof_plot_plotly)
-
-        if args.plotly_js_mode in [5, 6, 7]:
-            # Read in plotly code.
-            # mdtext += '<div style="width: 1200px; height: 1200px; align-items: center;">' + "\n"
-            js_code = read_file_content_into_str_var(hit_prof_plot_plotly_out)
-            js_code = js_code.replace("height:100%; width:100%;", "height:1000px; width:1200px;")
-            mdtext += js_code + "\n"
-            # mdtext += '</div>'
-        else:
-            if plotly_embed_style == 1:
-                # mdtext += '<div class="container-fluid" style="margin-top:40px">' + "\n"
-                mdtext += "<div>\n"
-                mdtext += '<iframe src="' + plot_path + '" width="1200" height="1000"></iframe>' + "\n"
-                mdtext += '</div>'
-            elif plotly_embed_style == 2:
-                mdtext += '<object data="' + plot_path + '" width="1200" height="1000"> </object>' + "\n"
+        mdtext += embed_plotly(hit_prof_plot_plotly, hit_prof_plot_plotly_out)
 
         mdtext += """
 
-**Figure:** Comparison of input sequences, using their motif hit profiles (3-dimensional PCA) as features, 
+**Figure:** Comparison of input sequences, using their motif hit profiles (3-dimensional PCA) as features,
 to show similarities of input sequences based on type and amount of occurring motif hits (points close to each other have similar hit profiles).
-Note that only sequences with motif hits are included in the plot (# of sequences with hits: %i).
+Note that only sequences with non-zero profiles are included in the plot (# of sequences: %i, # of sequences with hits: %i).
+%s
 %s
 %s
 %s
 
 &nbsp;
 
-""" %(c_seqs_with_hits, profiles_norm_info, profiles_level_info, profiles_seq_id_info)
+""" %(c_seqs_hit_prof, c_seqs_with_hits, profiles_norm_info, profiles_level_info, pca_cov_info(pca_info), profiles_seq_id_info)
 
     else:
         mdtext += """
 
-No motif hit profiles plot generated since < 4 input sequences have motif hits (# of sequences with hits: %i) or < 3 motif hit features (# of features: %i, RBPs or motifs depending on --profiles-level, or only regex) were included in the search.
+No motif hit profiles plot generated since < 4 input sequences have non-zero profiles (# of sequences: %i) or < 3 non-constant motif hit features (# of features: %i, RBPs or motifs depending on --profiles-level, or only regex) were included in the search.
 
 &nbsp;
 
-""" %(c_seqs_with_hits, c_hit_feat)
+""" %(c_seqs_hit_prof, c_hit_feat_var)
 
     if args.profiles_seq_id:
 
@@ -31893,180 +32779,94 @@ No motif hit profiles plot generated since < 4 input sequences have motif hits (
 ## Sequence motif hit profile similarity statistics ### {#motif-sim-stats}
 
 """
-        top_cos, top_euc, failed = top_similar_and_closest(
-                                            feat_mat=motif_mat,
-                                            seqid2idx_dic=seqid2idx_dic,
-                                            highlight_id=args.profiles_seq_id,
-                                            x=args.profiles_top_n)
-
-        # If successful (i.e. at least one non-zero vector combination found).
-        if not failed:
-
-            mdtext += """
-**Table:** List of sequences (top %i) most similar to set sequence \"%s\" (via --profiles-seq-id) based on their motif hit profiles.
-**Cosine similarity** of motif hit vectors is used as similarity measure. Note that sequences with no hits cannot appear in this list.
-Also note that similarity statistics become uninformative if the set sequence is rather short, and/or if only one or a few motifs are selected for search (since many sequences might have zero or one hit).
-""" %(args.profiles_top_n, args.profiles_seq_id)
-
-            # Top cosine similarities list.
-            mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
-            mdtext += "<thead>\n"
-            mdtext += "<tr>\n"
-            mdtext += "<th>Sequence ID</th>\n"
-            mdtext += "<th>Cosine Sim</th>\n"
-            mdtext += "<th># motif hits</th>\n"
-            mdtext += "<th>Length</th>\n"
-            mdtext += "<th>GC %</th>\n"
-            mdtext += "<th>Entropy</th>\n"
-            mdtext += "<th>A %</th>\n"
-            mdtext += "<th>C %</th>\n"
-            mdtext += "<th>G %</th>\n"
-            mdtext += "<th>T %</th>\n"
-            mdtext += "</tr>\n"
-            mdtext += "</thead>\n"
-            mdtext += "<tbody>\n"
-
-            for seq_id, sim in top_cos:
-            
-                mdtext += "<tr>\n"
-                mdtext += "<td>%s</td>\n" % seq_id
-                mdtext += "<td>%.4f</td>\n" % sim
-                mdtext += "<td>%i</td>\n" % seqid2feat_dic[seq_id].c_hits
-                mdtext += "<td>%i</td>\n" % seqid2feat_dic[seq_id].seq_len
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].gc_perc
-                mdtext += "<td>%.4f</td>\n" % seqid2feat_dic[seq_id].entropy
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].a_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].c_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].g_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].t_perc
-                mdtext += "</tr>\n"
-
-            mdtext += "</tbody>\n"
-            mdtext += "</table>\n"
+        hit_sim_res = prof_res["hit_sim_res"] if prof_res is not None else None
+        if hit_sim_res:
+            mdtext += sim_info(hit_sim_res, "motif hit")
+            mdtext += "\n"
+            mdtext += sim_table(hit_sim_res, args.profiles_top_n, "# motif hits", lambda sf: sf.c_hits)
             mdtext += "\n&nbsp;\n"
-
-
-            mdtext += """
-**Table:** List of sequences (top %i) closest to set sequence \"%s\" (via --profiles-seq-id) based on their motif hit profiles.
-**Euclidean distance** of motif hit vectors is used as distance measure. Note that sequences with no hits cannot appear in this list.
-Also note that similarity statistics become uninformative if the set sequence is rather short, and/or if only one or a few motifs are selected for search (since many sequences might have zero or one hit).
-""" %(args.profiles_top_n, args.profiles_seq_id)
-            
-            # Top euclidean distances list.
-            mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
-            mdtext += "<thead>\n"
-            mdtext += "<tr>\n"
-            mdtext += "<th>Sequence ID</th>\n"
-            mdtext += "<th>Euclidean Dist</th>\n"
-            mdtext += "<th># motif hits</th>\n"
-            mdtext += "<th>Length</th>\n"
-            mdtext += "<th>GC %</th>\n"
-            mdtext += "<th>Entropy</th>\n"
-            mdtext += "<th>A %</th>\n"
-            mdtext += "<th>C %</th>\n"
-            mdtext += "<th>G %</th>\n"
-            mdtext += "<th>T %</th>\n"
-            mdtext += "</tr>\n"
-            mdtext += "</thead>\n"
-            mdtext += "<tbody>\n"
-
-            for seq_id, dist in top_euc:
-
-                mdtext += "<tr>\n"
-                mdtext += "<td>%s</td>\n" % seq_id
-                mdtext += "<td>%.4f</td>\n" % dist
-                mdtext += "<td>%i</td>\n" % seqid2feat_dic[seq_id].c_hits
-                mdtext += "<td>%i</td>\n" % seqid2feat_dic[seq_id].seq_len
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].gc_perc
-                mdtext += "<td>%.4f</td>\n" % seqid2feat_dic[seq_id].entropy
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].a_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].c_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].g_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].t_perc
-                mdtext += "</tr>\n"
-            
-            mdtext += "</tbody>\n"
-            mdtext += "</table>\n"
-            mdtext += "\n&nbsp;\n"
-
         else:
-            if failed == 1:
-                mdtext += """
-No top similar/closest sequences to highlighted sequence \"%s\" computed since all other sequences have zero motif hits.
+            mdtext += """
+No similarity statistics computed for sequence \"%s\" (< 3 non-constant motif hit profile features, i.e., RBPs or motifs depending on --profiles-level).
 
 &nbsp;
 
 """ %(args.profiles_seq_id)
 
-            elif failed == 2:
-                mdtext += """
-No top similar/closest sequences to highlighted sequence \"%s\" computed since highlighted sequence has zero motif hits.
+    """
+    Co-occurrence heatmap.
+
+    """
+
+    if has_cooc:
+
+        mdtext += """
+## RBP/motif co-occurrence heatmap ### {#cooc-heatmap}
+
+"""
+        cooc_plot = "profile_cooccurrence.plotly.html"
+        cooc_plot_out = os.path.join(plots_out_folder, cooc_plot)
+        plot_size = create_profile_cooc_heatmap_plotly(prof_res["cooc_corr"], prof_res["cooc_ids"], cooc_plot_out,
+                                                       include_plotlyjs=include_plotlyjs,
+                                                       full_html=plotly_full_html)
+        mdtext += embed_plotly(cooc_plot, cooc_plot_out, width=plot_size + 20, height=plot_size + 20)
+        mdtext += """
+
+**Figure:** Co-occurrence of %ss in input sequences, measured as partial Spearman correlation of hit profile values over all sequences,
+after removing linear effects of GC content and sequence length (log10) (i.e., positive correlation: two %ss tend to have high profile values in the same sequences,
+beyond what is explained by GC content and length). Rows / columns are ordered by hierarchical clustering (average linkage, 1 - correlation as distance).
+Only %ss with hits in >= %i sequences are included (# = %i), of which the %i with the highest profile value variance are shown
+(correlations of all included %ss can be found in profile_cooccurrence.tsv). Note that correlations from motifs with similar binding preferences (similar motif sequences) are expected.
 
 &nbsp;
 
-""" %(args.profiles_seq_id)
+""" %(level_str.lower(), level_str.lower(), level_str.lower(), prof_res["cooc_min_seqs"], prof_res["c_cooc_all"],
+      len(prof_res["cooc_ids"]), level_str.lower())
 
-            else:
-                assert False, "invalid failed reason given"
+    """
+    k-mer profiles PCA plot.
 
-
+    """
 
     mdtext += """
 ## Sequence k-mer profiles plot ### {#kmer-profiles-plot}
 
 """
 
+    kmer_norm_info = "k-mer profile values: k-mer percentages."
+    if args.profiles_kmer_norm == 2:
+        kmer_norm_info = "k-mer profile values: log2 ratios of observed / expected k-mer counts (pseudo count 0.5), with expected counts based on the sequence's own composition (%s), i.e., profiles capture k-mer preferences beyond sequence composition." %("uniform" if args.profiles_k == 1 else "mono-nucleotide composition" if args.profiles_k == 2 else "di-nucleotide composition")
+
     if c_seqs_non_zero_k > 3:
 
-        """
-        k-mer profiles plot.
-
-        """ 
-
-        kmer_prof_plot_plotly =  "kmer_hit_profiles.plotly.html"
+        kmer_prof_plot_plotly = "kmer_hit_profiles.plotly.html"
         kmer_prof_plot_plotly_out = os.path.join(plots_out_folder, kmer_prof_plot_plotly)
+        pca_info = create_pca_kmer_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic, kmer_mat,
+                                                    kmer_prof_plot_plotly_out,
+                                                    highlight_id=args.profiles_seq_id,
+                                                    include_plotlyjs=include_plotlyjs,
+                                                    full_html=plotly_full_html)
 
-        create_pca_kmer_prof_plot_plotly(seqid2feat_dic, seqid2idx_dic, kmer_mat,
-                                         kmer_prof_plot_plotly_out,
-                                         highlight_id=args.profiles_seq_id,
-                                         include_plotlyjs=include_plotlyjs,
-                                         full_html=plotly_full_html)
-
-        plot_path = os.path.join(plots_folder, kmer_prof_plot_plotly)
-
-        if args.plotly_js_mode in [5, 6, 7]:
-            # Read in plotly code.
-            # mdtext += '<div style="width: 1200px; height: 1200px; align-items: center;">' + "\n"
-            js_code = read_file_content_into_str_var(kmer_prof_plot_plotly_out)
-            js_code = js_code.replace("height:100%; width:100%;", "height:1000px; width:1200px;")
-            mdtext += js_code + "\n"
-            # mdtext += '</div>'
-        else:
-            if plotly_embed_style == 1:
-                # mdtext += '<div class="container-fluid" style="margin-top:40px">' + "\n"
-                mdtext += "<div>\n"
-                mdtext += '<iframe src="' + plot_path + '" width="1200" height="1000"></iframe>' + "\n"
-                mdtext += '</div>'
-            elif plotly_embed_style == 2:
-                mdtext += '<object data="' + plot_path + '" width="1200" height="1000"> </object>' + "\n"
+        mdtext += embed_plotly(kmer_prof_plot_plotly, kmer_prof_plot_plotly_out)
 
         nr_kmers = 4 ** args.profiles_k
-
         mdtext += """
 
-**Figure:** Comparison of input sequences, using their k-mer hit profiles (3-dimensional PCA, k = %i &rarr; # of k-mers = %i) as features, 
+**Figure:** Comparison of input sequences, using their k-mer profiles (3-dimensional PCA, k = %i &rarr; # of k-mers = %i) as features,
 to show similarities of input sequences based on type and amount of occurring k-mers (points close to each other have similar k-mer profiles).
 Note that only sequences with valid k-mers are included in the plot (# of sequences with profiles: %i).
+%s
+%s
 %s
 
 &nbsp;
 
-""" %(args.profiles_k, nr_kmers, c_seqs_non_zero_k, profiles_seq_id_info)
+""" %(args.profiles_k, nr_kmers, c_seqs_non_zero_k, kmer_norm_info, pca_cov_info(pca_info), profiles_seq_id_info)
 
     else:
         mdtext += """
 
-No k-mer hit profiles plot generated since < 4 input sequences have non-zero k-mer counts.
+No k-mer profiles plot generated since < 4 input sequences have non-zero k-mer counts.
 
 &nbsp;
 
@@ -32078,120 +32878,19 @@ No k-mer hit profiles plot generated since < 4 input sequences have non-zero k-m
 ## Sequence k-mer profile similarity statistics ### {#kmer-sim-stats}
 
 """
-
-        top_cos, top_euc, failed = top_similar_and_closest(
-                                            feat_mat=kmer_mat,
-                                            seqid2idx_dic=seqid2idx_dic,
-                                            highlight_id=args.profiles_seq_id,
-                                            x=args.profiles_top_n)
-
-        # If successful (i.e. at least one non-zero vector combination found).
-        if not failed:
-
-            mdtext += """
-**Table:** List of sequences (top %i) most similar to set sequence \"%s\" (via --profiles-seq-id) based on their k-mer (k = %i) percentage profiles.
-**Cosine similarity** of k-mer percentage vectors is used as similarity measure. Note that sequences without valid k-mers cannot appear in this list.
-""" %(args.profiles_top_n, args.profiles_seq_id, args.profiles_k)
-
-            # Top cosine similarities list.
-            mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
-            mdtext += "<thead>\n"
-            mdtext += "<tr>\n"
-            mdtext += "<th>Sequence ID</th>\n"
-            mdtext += "<th>Cosine Sim</th>\n"
-            mdtext += "<th># non-zero k-mers</th>\n"
-            mdtext += "<th>Length</th>\n"
-            mdtext += "<th>GC %</th>\n"
-            mdtext += "<th>Entropy</th>\n"
-            mdtext += "<th>A %</th>\n"
-            mdtext += "<th>C %</th>\n"
-            mdtext += "<th>G %</th>\n"
-            mdtext += "<th>T %</th>\n"
-            mdtext += "</tr>\n"
-            mdtext += "</thead>\n"
-            mdtext += "<tbody>\n"
-
-            for seq_id, sim in top_cos:
-            
-                mdtext += "<tr>\n"
-                mdtext += "<td>%s</td>\n" % seq_id
-                mdtext += "<td>%.4f</td>\n" % sim
-                mdtext += "<td>%i</td>\n" % seqid2feat_dic[seq_id].c_non_zero_k
-                mdtext += "<td>%i</td>\n" % seqid2feat_dic[seq_id].seq_len
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].gc_perc
-                mdtext += "<td>%.4f</td>\n" % seqid2feat_dic[seq_id].entropy
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].a_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].c_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].g_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].t_perc
-                mdtext += "</tr>\n"
-
-            mdtext += "</tbody>\n"
-            mdtext += "</table>\n"
+        kmer_sim_res = prof_res["kmer_sim_res"] if prof_res is not None else None
+        if kmer_sim_res:
+            mdtext += sim_info(kmer_sim_res, "k-mer (k = %i)" %(args.profiles_k))
+            mdtext += "\n"
+            mdtext += sim_table(kmer_sim_res, args.profiles_top_n, "# non-zero k-mers", lambda sf: sf.c_non_zero_k)
             mdtext += "\n&nbsp;\n"
-
-
-            mdtext += """
-**Table:** List of sequences (top %i) closest to set sequence \"%s\" (via --profiles-seq-id) based on their k-mer (k = %i) percentage profiles.
-**Euclidean distance** of k-mer percentage vectors is used as distance measure. Note that sequences without valid k-mers cannot appear in this list.
-""" %(args.profiles_top_n, args.profiles_seq_id, args.profiles_k)
-            
-            # Top euclidean distances list.
-            mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
-            mdtext += "<thead>\n"
-            mdtext += "<tr>\n"
-            mdtext += "<th>Sequence ID</th>\n"
-            mdtext += "<th>Euclidean Dist</th>\n"
-            mdtext += "<th># non-zero k-mers</th>\n"
-            mdtext += "<th>Length</th>\n"
-            mdtext += "<th>GC %</th>\n"
-            mdtext += "<th>Entropy</th>\n"
-            mdtext += "<th>A %</th>\n"
-            mdtext += "<th>C %</th>\n"
-            mdtext += "<th>G %</th>\n"
-            mdtext += "<th>T %</th>\n"
-            mdtext += "</tr>\n"
-            mdtext += "</thead>\n"
-            mdtext += "<tbody>\n"
-
-            for seq_id, dist in top_euc:
-
-                mdtext += "<tr>\n"
-                mdtext += "<td>%s</td>\n" % seq_id
-                mdtext += "<td>%.4f</td>\n" % dist
-                mdtext += "<td>%i</td>\n" % seqid2feat_dic[seq_id].c_non_zero_k
-                mdtext += "<td>%i</td>\n" % seqid2feat_dic[seq_id].seq_len
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].gc_perc
-                mdtext += "<td>%.4f</td>\n" % seqid2feat_dic[seq_id].entropy
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].a_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].c_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].g_perc
-                mdtext += "<td>%.2f</td>\n" % seqid2feat_dic[seq_id].t_perc
-                mdtext += "</tr>\n"
-            
-            mdtext += "</tbody>\n"
-            mdtext += "</table>\n"
-            mdtext += "\n&nbsp;\n"
-
         else:
-            if failed == 1:
-                mdtext += """
-No top similar/closest sequences to highlighted sequence \"%s\" computed since all other sequences have zero valid k-mers.
+            mdtext += """
+No similarity statistics computed for sequence \"%s\" (< 3 non-constant k-mer profile features).
 
 &nbsp;
 
 """ %(args.profiles_seq_id)
-
-            elif failed == 2:
-                mdtext += """
-No top similar/closest sequences to highlighted sequence \"%s\" computed since highlighted sequence has zero valid k-mers.
-
-&nbsp;
-
-""" %(args.profiles_seq_id)
-
-            else:
-                assert False, "invalid failed reason given"
 
 
     # Convert mdtext to html.
