@@ -8922,9 +8922,12 @@ def isocomp_search_regex_hits(seqs_dic, regex, gid2iso_dic,
                               regex_max_gu=1.0,
                               regex_min_gc=0.0,
                               regex_maximal_stems=False,
+                              hit_search_func=None,
                               digits_round=4):
     """
     Compare regex hit counts between transcript isoforms of each gene.
+    If hit_search_func is given, it is used to get hits instead of regex
+    search (see sponge_get_hits()).
 
     Isoforms with identical sequence (same genomic intervals if
     tr_gen_ivs_dic is given, else same sequence) are collapsed (first
@@ -8987,6 +8990,7 @@ def isocomp_search_regex_hits(seqs_dic, regex, gid2iso_dic,
                                   regex_max_gu=regex_max_gu,
                                   regex_min_gc=regex_min_gc,
                                   regex_maximal_stems=regex_maximal_stems,
+                                  hit_search_func=hit_search_func,
                                   digits_round=digits_round)
 
     # Repeat hit flags.
@@ -8999,7 +9003,7 @@ def isocomp_search_regex_hits(seqs_dic, regex, gid2iso_dic,
 
     # Output regex hits to BED file if specified.
     if hits_bed_out:
-        print("Output regex hits to BED ... ")
+        print("Output motif hits to BED ... ")
         HITOUT = open(hits_bed_out, "w")
         for seq_id in all_hit_dic:
             for hit_idx, hit in enumerate(all_hit_dic[seq_id]):
@@ -9255,7 +9259,8 @@ def plot_isocomp_gene(gene_id, gene_name, reps, tr_gen_ivs_dic, tr2pol_dic,
                       chr_id="",
                       best_pair=None,
                       gene_qval=None,
-                      max_isoforms=12):
+                      max_isoforms=12,
+                      hit_label="Regex"):
     """
     Plot isoforms of a gene (genomic intervals of compared sequences, introns
     compressed, 5' to 3' from left to right) with regex hits. Hits present
@@ -9587,6 +9592,47 @@ def get_count_enrichment_pvals(counts, expected, alpha=0.0):
 
 ################################################################################
 
+def resolve_scored_hits(hits, allow_overlaps=False, min_spacing=0):
+    """
+    Resolve overlapping motif hits (e.g. FIMO / CMSEARCH hits) on a sequence.
+    hits: list of (start_0, end_1, score) tuples (higher score == better).
+    Hits are selected greedily by score: a hit is kept if it does not
+    overlap with an already kept hit (if allow_overlaps=False), and is at
+    least min_spacing nt away from kept hits (if min_spacing > 0).
+    If allow_overlaps=True and min_spacing=0, all hits are kept.
+    Returns kept hits sorted by start.
+
+    >>> resolve_scored_hits([(0, 8, 5.0), (4, 12, 9.0), (12, 20, 3.0)])
+    [(4, 12, 9.0), (12, 20, 3.0)]
+    >>> resolve_scored_hits([(0, 8, 5.0), (4, 12, 9.0), (12, 20, 3.0)], allow_overlaps=True)
+    [(0, 8, 5.0), (4, 12, 9.0), (12, 20, 3.0)]
+    >>> resolve_scored_hits([(0, 8, 5.0), (4, 12, 9.0), (12, 20, 3.0)], min_spacing=2)
+    [(4, 12, 9.0)]
+    >>> resolve_scored_hits([])
+    []
+
+    """
+    if allow_overlaps and min_spacing <= 0:
+        return sorted(hits)
+    kept_s = []  # Sorted starts of kept hits.
+    kept = []  # Kept hits, same order as kept_s.
+    for hit in sorted(hits, key=lambda h: (-h[2], h[0])):
+        hit_s, hit_e = hit[0], hit[1]
+        idx = bisect_left(kept_s, hit_s)
+        ok = True
+        # Check neighbors (kept hits are non-overlapping, so only adjacent ones matter).
+        if idx > 0 and kept[idx - 1][1] + min_spacing > hit_s:
+            ok = False
+        if ok and idx < len(kept) and hit_e + min_spacing > kept[idx][0]:
+            ok = False
+        if ok:
+            kept_s.insert(idx, hit_s)
+            kept.insert(idx, hit)
+    return kept
+
+
+################################################################################
+
 def sponge_get_hits(seqs_dic, regex,
                     regex_type="sequence",
                     min_spacing=0,
@@ -9597,15 +9643,24 @@ def sponge_get_hits(seqs_dic, regex,
                     regex_min_gc=0.0,
                     regex_maximal_stems=False,
                     report_progress=True,
+                    hit_search_func=None,
                     digits_round=4):
     """
     Get regex / structure pattern hits for sequences in seqs_dic.
     Return hits dictionary: seq_id -> [[start_0, end_1, match, ...], ...].
 
+    hit_search_func:
+        If given, use this function to get hits instead of regex search
+        (e.g. FIMO / CMSEARCH search of a single motif), called with
+        hit_search_func(seqs_dic, report_progress=report_progress), and
+        returning hits dictionary of same format.
+
     >>> sponge_get_hits({"s1": "ACGTTACGTT", "s2": "AAAA"}, "ACG")
     {'s1': [[0, 3, 'ACG'], [5, 8, 'ACG']]}
 
     """
+    if hit_search_func is not None:
+        return hit_search_func(seqs_dic, report_progress=report_progress)
     assert regex_type in ["sequence", "structure"], "regex_type %s not in valid types" %(regex_type)
     if regex_type == "sequence":
         hit_dic = search_regex_in_seqs_dic(regex, seqs_dic,
@@ -9707,10 +9762,13 @@ def sponge_search_regex_hits(seqs_dic, regex,
                              cluster_window=200,
                              cluster_min_hits=3,
                              rank_by=1,
+                             hit_search_func=None,
                              digits_round=4):
     """
     Search for regex hits in sequences dictionary seqs_dic, and calculate
-    hit statistics for each sequence.
+    hit statistics for each sequence. If hit_search_func is given, it is
+    used to get hits instead of regex search (see sponge_get_hits()), e.g.
+    to search for a single sequence (MEME) or structure (CM) motif.
 
     Hit count enrichment: expected hit count for each sequence is either
     based on the global hit rate (bg_mode=1, expected = total hits / total
@@ -9772,6 +9830,7 @@ def sponge_search_regex_hits(seqs_dic, regex,
                      "regex_max_gu": regex_max_gu,
                      "regex_min_gc": regex_min_gc,
                      "regex_maximal_stems": regex_maximal_stems,
+                     "hit_search_func": hit_search_func,
                      "digits_round": digits_round}
 
     # Run regex search.
@@ -9787,7 +9846,7 @@ def sponge_search_regex_hits(seqs_dic, regex,
 
     # Output regex hits to BED file if specified.
     if hits_bed_out:
-        print("Output regex hits to BED ... ")
+        print("Output motif hits to BED ... ")
         HITOUT = open(hits_bed_out, "w")
         for seq_id in all_hit_dic:
             for hit_idx, hit in enumerate(all_hit_dic[seq_id]):
@@ -9940,7 +9999,8 @@ def plot_sponge_hits_vs_length(df, save_path,
                                global_rate_kb=None,
                                qval_thr=0.05,
                                label_top_n=10,
-                               rank_label="q-value"):
+                               rank_label="q-value",
+                               hit_label="Regex"):
     """
     Scatter plot of regex hit count vs. sequence length (log scale) for all
     sequences in df (sponge_search_regex_hits() output). Sequences with
@@ -9995,8 +10055,8 @@ def plot_sponge_hits_vs_length(df, save_path,
         ax.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
     ax.set_ylim(bottom=-0.5)
     ax.set_xlabel("Sequence length (nt)")
-    ax.set_ylabel("Regex hit count")
-    ax.set_title("Regex hit count vs. sequence length (top %i significant numbered, ranked by %s)" %(label_top_n, rank_label), fontsize=11)
+    ax.set_ylabel("%s hit count" %(hit_label))
+    ax.set_title("%s hit count vs. sequence length (top %i significant numbered, ranked by %s)" %(hit_label, label_top_n, rank_label), fontsize=11)
     ax.grid(True, linestyle="--", alpha=0.3)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
@@ -10012,7 +10072,8 @@ def plot_sponge_top_hit_positions(df, hit_dic, save_path,
                                   rep_flags_dic=None,
                                   all_hit_dic=None,
                                   tid2regl_dic=None,
-                                  top_n=20):
+                                  top_n=20,
+                                  hit_label="Regex"):
     """
     Plot regex hit positions along the top_n ranked sequences (with >= 1
     hit) in df. Positions are shown relative to sequence length (0: 5' end,
@@ -10076,14 +10137,14 @@ def plot_sponge_top_hit_positions(df, hit_dic, save_path,
     ax.set_ylim(-0.8, n_rows - 0.2)
     ax.set_xlim(-0.01, 1.01)
     ax.set_xlabel("Relative position on sequence (0 = 5' end, 1 = 3' end)")
-    ax.set_title("Regex hit positions on top %i ranked sequences" %(n_rows), fontsize=11)
+    ax.set_title("%s hit positions on top %i ranked sequences" %(hit_label, n_rows), fontsize=11)
     for spine in ["top", "right", "left"]:
         ax.spines[spine].set_visible(False)
     ax.tick_params(axis="y", length=0)
 
-    legend_handles = [matplotlib.lines.Line2D([0], [0], color=hit_color, linewidth=2, label="Regex hit")]
+    legend_handles = [matplotlib.lines.Line2D([0], [0], color=hit_color, linewidth=2, label="%s hit" %(hit_label))]
     if has_rep:
-        legend_handles.append(matplotlib.lines.Line2D([0], [0], color=rep_color, linewidth=2, label="Regex hit in repeat (soft-masked) region"))
+        legend_handles.append(matplotlib.lines.Line2D([0], [0], color=rep_color, linewidth=2, label="%s hit in repeat (soft-masked) region" %(hit_label)))
     if has_mrna:
         legend_handles.append(matplotlib.patches.Patch(facecolor=reg_colors["CDS"], label="CDS"))
         legend_handles.append(matplotlib.patches.Patch(facecolor=reg_colors["5'UTR"], label="5'UTR / 3'UTR"))
@@ -10098,7 +10159,8 @@ def plot_sponge_top_hit_positions(df, hit_dic, save_path,
 ################################################################################
 
 def plot_sponge_top_region_hits(df, hit_dic, tid2regl_dic, save_path,
-                                top_n=20):
+                                top_n=20,
+                                hit_label="Regex"):
     """
     For the top_n ranked mRNA sequences (with >= 1 hit, full transcripts
     with tid2regl_dic entry), plot the percentage of regex hits in 5'UTR,
@@ -10132,7 +10194,7 @@ def plot_sponge_top_region_hits(df, hit_dic, tid2regl_dic, save_path,
     x = np.arange(len(reg_labels))
     bar_w = 0.36
     fig, ax = plt.subplots(figsize=(7, 5))
-    b1 = ax.bar(x - bar_w / 2 - 0.01, hit_perc, bar_w, color="#1f5fa8", label="%% regex hits (%i hits)" %(total_hits))
+    b1 = ax.bar(x - bar_w / 2 - 0.01, hit_perc, bar_w, color="#1f5fa8", label="%% %s hits (%i hits)" %(hit_label.lower(), total_hits))
     b2 = ax.bar(x + bar_w / 2 + 0.01, len_perc, bar_w, color="#b5b5b5", label="% sequence length")
     for bars in [b1, b2]:
         for bar in bars:
@@ -10141,7 +10203,7 @@ def plot_sponge_top_region_hits(df, hit_dic, tid2regl_dic, save_path,
     ax.set_xticks(x)
     ax.set_xticklabels(reg_labels)
     ax.set_ylabel("Percentage (%)")
-    ax.set_title("Regex hits in mRNA regions (top %i ranked mRNAs)" %(len(df_top)), fontsize=11)
+    ax.set_title("%s hits in mRNA regions (top %i ranked mRNAs)" %(hit_label, len(df_top)), fontsize=11)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.legend(frameon=False, fontsize=9)

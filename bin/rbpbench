@@ -21,6 +21,76 @@ __version__ = "1.2.0"
 
 ################################################################################
 
+def add_single_motif_args(parser):
+    """
+    Add single motif definition arguments (alternatives to --regex) +
+    FIMO / CMSEARCH settings to parser (used by sponge + isocomp).
+
+    """
+    parser.add_argument("--motif-id",
+                   dest="motif_id",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Instead of --regex, provide ID of a motif from the motif database (set via --motif-db or --custom-db), e.g. --motif-id PUM2_2. Can be a sequence motif (MEME, searched with FIMO), structure motif (covariance model, searched with CMSEARCH), or regex motif. Use rbpbench info to list available motif IDs")
+    parser.add_argument("--motif-db",
+                   dest="motif_db",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to select --motif-id from (see rbpbench search --motif-db for details) (default: 1)")
+    parser.add_argument("--custom-db",
+                   dest="custom_db",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Provide custom motif database folder to select --motif-id from (see rbpbench search --custom-db for details)")
+    parser.add_argument("--user-meme",
+                   dest="user_meme",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Instead of --regex, provide MEME/DREME motif format file (plain text format, not XML) containing one sequence motif (searched with FIMO)")
+    parser.add_argument("--user-cm",
+                   dest="user_cm",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Instead of --regex, provide covariance model (.cm) file containing one structure motif (searched with CMSEARCH). Note that CMSEARCH is considerably slower than FIMO or regex search, so consider restricting the searched transcripts (e.g. --tr-list, --select-mode, --min-seq-len)")
+    parser.add_argument("--fimo-pval",
+                   dest="fimo_pval",
+                   type=float,
+                   metavar='float',
+                   default=0.0005,
+                   help="FIMO p-value threshold for sequence motif hits (FIMO option: --thresh) (default: 0.0005)")
+    parser.add_argument("--fimo-ntf-mode",
+                   dest="fimo_ntf_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Set which internal nucleotide frequencies to use for FIMO search. 1: human ENSEMBL transcripts (excluding introns). 2: human ENSEMBL transcripts (including introns). 3: uniform frequencies (default: 1)")
+    parser.add_argument("--fimo-ntf-file",
+                   dest="fimo_user_ntf_file",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Provide FIMO nucleotide frequencies (FIMO option: --bfile) file (default: use internal frequencies file, define which with --fimo-ntf-mode)")
+    parser.add_argument("--cmsearch-bs",
+                   dest="cmsearch_bs",
+                   type=float,
+                   metavar='float',
+                   default=1.0,
+                   help="CMSEARCH bit score threshold for structure motif hits (CMSEARCH options: -T --incT) (default: 1.0)")
+    parser.add_argument("--cmsearch-mode",
+                   dest="cmsearch_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Set CMSEARCH mode. 1: default setting (--default). 2: max setting (--max, slower, more sensitive). 3: default setting with relaxed final filter (--default --F6 0.001) (default: 1)")
+
+
+################################################################################
+
 def setup_argument_parser():
     """Setup argparse parser."""
     # Tool description text.
@@ -3981,18 +4051,19 @@ def setup_argument_parser():
     # Add required arguments group.
     p_spnm = p_spn.add_argument_group("required arguments")
     # Required arguments for sponge.
-    p_spnm.add_argument("--regex",
-                   dest="regex",
-                   type=str,
-                   metavar='str',
-                   required=True,
-                   help="Specify regular expression (regex) DNA motif for which to look for sponge transcripts, e.g. --regex AAACCC, --regex 'C[ACGT]AC[AC]' .. IUPAC code is also supported, e.g. AAARN resolves to AAA[AG][ACGT]. Alternatively, supply structure pattern, e.g. AA((((ARA))))AA or CC(((A...R)))CC with variable spacer")
     p_spnm.add_argument("--out",
                    dest="out_folder",
                    type=str,
                    metavar='str',
                    required=True,
                    help="Results output folder")
+    p_spn.add_argument("--regex",
+                   dest="regex",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Specify motif via regular expression (regex) DNA motif for which to look for sponge transcripts, e.g. --regex AAACCC, --regex 'C[ACGT]AC[AC]' .. IUPAC code is also supported, e.g. AAARN resolves to AAA[AG][ACGT]. Alternatively, supply structure pattern, e.g. AA((((ARA))))AA or CC(((A...R)))CC with variable spacer. One motif needs to be specified, via --regex, --motif-id, --user-meme, or --user-cm")
+    add_single_motif_args(p_spn)
     # Optional arguments for sponge.
     p_spn.add_argument("--fasta",
                    dest="in_fasta",
@@ -4169,18 +4240,19 @@ def setup_argument_parser():
     # Add required arguments group.
     p_isom = p_iso.add_argument_group("required arguments")
     # Required arguments for isocomp.
-    p_isom.add_argument("--regex",
-                   dest="regex",
-                   type=str,
-                   metavar='str',
-                   required=True,
-                   help="Specify regular expression (regex) DNA motif for which to check for differences in hit occurrences between transcript isoforms, e.g. --regex AAACCC, --regex 'C[ACGT]AC[AC]' .. IUPAC code is also supported, e.g. AAARN resolves to AAA[AG][ACGT]. Alternatively, supply structure pattern, e.g. AA((((ARA))))AA or CC(((A...R)))CC with variable spacer")
     p_isom.add_argument("--out",
                    dest="out_folder",
                    type=str,
                    metavar='str',
                    required=True,
                    help="Results output folder")
+    p_iso.add_argument("--regex",
+                   dest="regex",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Specify motif via regular expression (regex) DNA motif for which to check for differences in hit occurrences between transcript isoforms, e.g. --regex AAACCC, --regex 'C[ACGT]AC[AC]' .. IUPAC code is also supported, e.g. AAARN resolves to AAA[AG][ACGT]. Alternatively, supply structure pattern, e.g. AA((((ARA))))AA or CC(((A...R)))CC with variable spacer. One motif needs to be specified, via --regex, --motif-id, --user-meme, or --user-cm")
+    add_single_motif_args(p_iso)
     # Optional arguments for isocomp.
     p_iso.add_argument("--fasta",
                    dest="in_fasta",
@@ -24927,6 +24999,178 @@ def main_con(args):
 
 ################################################################################
 
+def get_single_motif_search(args):
+    """
+    Define single motif for sponge / isocomp search. Exactly one of:
+    --regex: regular expression / structure pattern.
+    --motif-id: motif ID from motif database (--motif-db or --custom-db),
+        sequence (MEME), structure (CM) or regex motif.
+    --user-meme: MEME motif file containing one sequence motif.
+    --user-cm: covariance model file containing one structure motif.
+
+    Returns (motif label, motif type, regex, regex type, hit search function).
+    motif type: "regex", "meme", or "cm".
+    For regex motifs, hit search function is None (regex search done via
+    benchlib.sponge_get_hits()). For MEME / CM motifs, hit search function
+    runs FIMO / CMSEARCH on given sequences dictionary, and returns hits
+    dictionary: seq_id -> [[start_0, end_1, matched sequence], ...] (hits
+    resolved by score via --allow-overlaps / --min-spacer-len, see
+    benchlib.resolve_scored_hits()).
+
+    """
+    c_set = sum(1 for opt in [args.regex, args.motif_id, args.user_meme, args.user_cm] if opt)
+    assert c_set == 1, "please provide exactly one motif via --regex, --motif-id, --user-meme, or --user-cm"
+
+    benchlib_path = os.path.dirname(benchlib.__file__)
+    db_path = os.path.join(benchlib_path, "content")
+
+    regex = False
+    regex_type = "sequence"
+    motif_type = "regex"
+    motif_label = False
+    motif_blocks_dic = {}
+
+    if args.regex:
+        regex = args.regex
+        motif_label = regex
+
+    elif args.motif_id:
+        motif_id = args.motif_id
+        if args.custom_db:
+            assert os.path.exists(args.custom_db), "--custom-db folder \"%s\" not found" %(args.custom_db)
+            seq_motifs_db_file, str_motifs_db_file, rbp2ids_file = specify_custom_motif_db(args.custom_db)
+            motif_db_str = "custom database %s" %(args.custom_db)
+        else:
+            seq_motifs_db_file, str_motifs_db_file, rbp2ids_file, motif_db_str = specify_motif_db(args.motif_db, db_path=db_path)
+        name2ids_dic, id2type_dic, _, _, _, _ = benchlib.get_rbp_id_mappings(rbp2ids_file)
+        id2name_dic = {}
+        for rbp_id in name2ids_dic:
+            for mid in name2ids_dic[rbp_id]:
+                id2name_dic[mid] = rbp_id
+        assert motif_id in id2type_dic, "--motif-id \"%s\" not found in motif database (%s). Use rbpbench info to list available motif IDs" %(motif_id, motif_db_str)
+        motif_type = id2type_dic[motif_id]
+        print("Motif ID \"%s\" (RBP: %s, motif type: %s, database: %s) ... " %(motif_id, id2name_dic[motif_id], motif_type, motif_db_str))
+        motif_label = motif_id
+        if motif_type == "regex":
+            regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
+            assert motif_id in regex_motifs_dic, "no regex found for regex motif ID \"%s\"" %(motif_id)
+            regex = regex_motifs_dic[motif_id][0]
+            print("Database regex: %s" %(regex))
+        elif motif_type == "meme":
+            assert seq_motifs_db_file and os.path.exists(seq_motifs_db_file), "sequence motifs file of motif database not found"
+            seq_blocks_dic = benchlib.read_in_meme_motifs(seq_motifs_db_file, empty_check=True)
+            assert motif_id in seq_blocks_dic, "MEME motif ID \"%s\" not found in sequence motifs file %s" %(motif_id, seq_motifs_db_file)
+            motif_blocks_dic = {motif_id: seq_blocks_dic[motif_id]}
+        elif motif_type == "cm":
+            assert str_motifs_db_file and os.path.exists(str_motifs_db_file), "structure motifs file of motif database not found"
+            str_blocks_dic = benchlib.read_in_cm_blocks(str_motifs_db_file, empty_check=True)
+            assert motif_id in str_blocks_dic, "CM motif ID \"%s\" not found in structure motifs file %s" %(motif_id, str_motifs_db_file)
+            motif_blocks_dic = {motif_id: str_blocks_dic[motif_id]}
+        else:
+            assert False, "unsupported motif type \"%s\" for motif ID \"%s\"" %(motif_type, motif_id)
+
+    elif args.user_meme:
+        assert os.path.exists(args.user_meme), "--user-meme file \"%s\" not found" %(args.user_meme)
+        motif_blocks_dic = benchlib.read_in_meme_motifs(args.user_meme, empty_check=False)
+        assert len(motif_blocks_dic) == 1, "--user-meme file needs to contain exactly one motif (found %i)" %(len(motif_blocks_dic))
+        motif_type = "meme"
+        motif_label = list(motif_blocks_dic.keys())[0]
+
+    elif args.user_cm:
+        assert os.path.exists(args.user_cm), "--user-cm file \"%s\" not found" %(args.user_cm)
+        motif_blocks_dic = benchlib.read_in_cm_blocks(args.user_cm)
+        assert len(motif_blocks_dic) == 1, "--user-cm file needs to contain exactly one covariance model (found %i)" %(len(motif_blocks_dic))
+        motif_type = "cm"
+        motif_label = list(motif_blocks_dic.keys())[0]
+
+    # Regex motif: check + format.
+    if motif_type == "regex":
+        if benchlib.looks_like_structure(regex):
+            print("Given regex \"%s\" looks like structure pattern ... " % regex)
+            regex = benchlib.check_format_str_pattern(regex)
+            regex_type = "structure"
+        else:
+            print("Given regex \"%s\" assumed to be standard regex ... " % regex)
+            assert benchlib.is_valid_regex(regex), "given regex \"%s\" is not a valid regular expression. Please provide valid expression" % (regex)
+            regex = benchlib.convert_iupac_in_regex(regex)
+            regex_type = "sequence"
+        return motif_label, motif_type, regex, regex_type, None
+
+    # Sequence / structure motif: write motif file + define search function.
+    if motif_type == "meme":
+        assert benchlib.is_tool("fimo"), "fimo not in PATH (MEME suite needed for sequence motif search)"
+        fimo_params = "--norc --verbosity 1 --skip-matched-sequence --text"
+        check, meme_version = benchlib.check_tool_version("meme -version", "5.5.4")
+        if check:
+            fimo_params += " --no-pgc"
+        fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt.txt")
+        if args.fimo_ntf_mode == 2:
+            fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt_with_introns.txt")
+        elif args.fimo_ntf_mode == 3:
+            fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.uniform.txt")
+        if args.fimo_user_ntf_file:
+            fimo_freqs_file = args.fimo_user_ntf_file
+        assert os.path.exists(fimo_freqs_file), "FIMO nucleotide frequencies file \"%s\" not found" %(fimo_freqs_file)
+        motif_file = os.path.join(args.out_folder, "search_motif.meme")
+        out_str, _ = benchlib.blocks_to_meme_txt_string(motif_blocks_dic, {motif_label: 1})
+        benchlib.output_string_to_file(out_str, motif_file)
+    else:
+        assert benchlib.is_tool("cmsearch"), "cmsearch not in PATH (Infernal needed for structure motif search)"
+        motif_file = os.path.join(args.out_folder, "search_motif.cm")
+        benchlib.output_cm_blocks_to_file(motif_blocks_dic, {motif_label: 1}, motif_file)
+        cmsh_mode = "--default"
+        if args.cmsearch_mode == 2:
+            cmsh_mode = "--max"
+        elif args.cmsearch_mode == 3:
+            cmsh_mode = "--default --F6 0.001"
+        cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
+
+    allow_overlaps = args.allow_overlaps
+    min_spacing = args.min_spacer_len
+
+    def search_func(seqs_dic, report_progress=True):
+        tmp_fa = os.path.join(args.out_folder, "search_motif_seqs.tmp.fa")
+        tmp_out = os.path.join(args.out_folder, "search_motif_hits.tmp.out")
+        idx2id_dic = {}
+        with open(tmp_fa, "w") as OUTFA:
+            for idx, seq_id in enumerate(seqs_dic):
+                idx2id_dic["s%i" %(idx)] = seq_id
+                OUTFA.write(">s%i\n%s\n" %(idx, seqs_dic[seq_id]))
+        if report_progress:
+            print("Run %s on %i sequences ... " %("FIMO" if motif_type == "meme" else "cmsearch", len(seqs_dic)))
+        if motif_type == "meme":
+            benchlib.run_fast_fimo(tmp_fa, motif_file, tmp_out,
+                                   pval_thr=args.fimo_pval,
+                                   nt_freqs_file=fimo_freqs_file,
+                                   params=fimo_params,
+                                   error_check=False)
+            assert os.path.exists(tmp_out), "FIMO output file %s not found" %(tmp_out)
+            hits_list = benchlib.read_in_fimo_results(tmp_out, seq_based=True)
+        else:
+            benchlib.run_cmsearch(tmp_fa, motif_file, tmp_out,
+                                  error_check=False,
+                                  params=cmsh_params)
+            assert os.path.exists(tmp_out), "cmsearch output file %s not found" %(tmp_out)
+            hits_list, _ = benchlib.read_in_cmsearch_results(tmp_out, seq_based=True, check=True)
+        seq_hits_dic = {}
+        for hit in hits_list:
+            seq_hits_dic.setdefault(hit.seq_name, []).append((hit.start - 1, hit.end, hit.score))
+        hit_dic = {}
+        for tmp_id, hits in seq_hits_dic.items():
+            seq_id = idx2id_dic[tmp_id]
+            seq = seqs_dic[seq_id]
+            kept = benchlib.resolve_scored_hits(hits, allow_overlaps=allow_overlaps, min_spacing=min_spacing)
+            hit_dic[seq_id] = [[h_s, h_e, seq[h_s:h_e]] for h_s, h_e, _ in kept]
+        for tmp_file in [tmp_fa, tmp_out]:
+            if os.path.exists(tmp_file):
+                os.remove(tmp_file)
+        return hit_dic
+
+    return motif_label, motif_type, regex, regex_type, search_func
+
+
+################################################################################
+
 def main_sponge(args):
     """
     Check for sponge transcript sequences given a regex.
@@ -24942,21 +25186,6 @@ def main_sponge(args):
     # assert benchlib.fasta_check_format(args.in_fa), "--in \"%s\" not in FASTA format" % (args.in_fa)
 
     # Check regex.
-    regex = args.regex
-    regex_type = "sequence"
-
-    if benchlib.looks_like_structure(regex):
-
-        print("Given regex \"%s\" looks like structure pattern ... " % regex)
-        regex = benchlib.check_format_str_pattern(regex)
-        regex_type = "structure"
-
-    else:
-
-        print("Given regex \"%s\" assumed to be standard regex ... " % regex)
-        assert benchlib.is_valid_regex(regex), "given regex \"%s\" is not a valid regular expression. Please provide valid expression" % (regex)
-        regex = benchlib.convert_iupac_in_regex(regex)
-        regex_type = "sequence"
 
     assert args.in_genome or args.in_gtf or args.in_fasta, "Please provide either --genome, --gtf or --fasta file to extract transcript sequences for sponge testing"
 
@@ -24982,6 +25211,10 @@ def main_sponge(args):
     # Output files.
     if not os.path.exists(args.out_folder):
         os.makedirs(args.out_folder)
+
+    # Motif to search for (--regex, --motif-id, --user-meme, --user-cm).
+    motif_label, motif_type, regex, regex_type, hit_search_func = get_single_motif_search(args)
+    hit_label = "Regex" if motif_type == "regex" else "Motif"
     percentile_ranks_out = os.path.join(args.out_folder, "sponge_transcripts_ranked.tsv")
     hits_vs_len_plot_out = os.path.join(args.out_folder, "hit_count_vs_length.png")
     top_hit_pos_plot_out = os.path.join(args.out_folder, "top_transcripts_hit_positions.png")
@@ -25237,6 +25470,7 @@ def main_sponge(args):
                                                       regex_min_gc=args.regex_min_gc,
                                                       regex_max_gu=args.regex_max_gu,
                                                       regex_maximal_stems=args.regex_maximal_stems,
+                                                      hit_search_func=hit_search_func,
                                                       rep_regions_dic=tr_rep_regions_dic,
                                                       rep_min_frac=args.rep_min_frac,
                                                       exclude_rep_hits=args.exclude_rep_hits,
@@ -25264,20 +25498,20 @@ def main_sponge(args):
         c_tested = stats_info_dic["c_tested"]
         hit_entries = int((result_df["hit_count"] > 0).sum())
         if args.min_hit_count:
-            print("# sequences for regex search:           %i" % (c_tested))
+            print("# sequences for motif search:           %i" % (c_tested))
             print("# sequences in output (>= %i hits):      %i" % (args.min_hit_count, len(result_df)))
         else:
             zero_hits = c_tested - hit_entries
-            print("# sequences for regex search:           %i" % (c_tested))
+            print("# sequences for motif search:           %i" % (c_tested))
             print("# sequences with hits:                  %i (%.2f%%)" % (hit_entries, hit_entries / c_tested * 100))
             print("# sequences with zero hits:             %i (%.2f%%)" % (zero_hits, zero_hits / c_tested * 100))
         c_all_hits = stats_info_dic["c_all_hits"]
         c_rep_hits = stats_info_dic["c_total_rep_hits"]
         perc_rep_hits = c_rep_hits / c_all_hits * 100 if c_all_hits > 0 else 0.0
-        print("# regex hits:                           %i" % (c_all_hits))
-        print("# regex hits in repeat regions:         %i (%.2f%%)" % (c_rep_hits, perc_rep_hits))
+        print("# motif hits:                           %i" % (c_all_hits))
+        print("# motif hits in repeat regions:         %i (%.2f%%)" % (c_rep_hits, perc_rep_hits))
         if args.exclude_rep_hits:
-            print("# regex hits used for statistics:       %i" % (stats_info_dic["c_total_hits"]))
+            print("# motif hits used for statistics:       %i" % (stats_info_dic["c_total_hits"]))
         print("Average hits per kb:                    %.4f" % (stats_info_dic["global_rate_kb"]))
         if args.count_model == 1:
             print("Negative binomial dispersion (alpha):   %.4f" % (stats_info_dic["alpha"]))
@@ -25293,24 +25527,27 @@ def main_sponge(args):
         benchlib.plot_sponge_hits_vs_length(result_df, hits_vs_len_plot_out,
                                             global_rate_kb=stats_info_dic["global_rate_kb"],
                                             qval_thr=args.qval_thr,
-                                            rank_label=rank_label)
+                                            rank_label=rank_label,
+                                            hit_label=hit_label)
         print("Plot hit positions on top ranked sequences ... ")
         benchlib.plot_sponge_top_hit_positions(result_df, stats_hit_dic, top_hit_pos_plot_out,
                                                rep_flags_dic=stats_info_dic["rep_flags_dic"] if c_rep_nt > 0 else None,
                                                all_hit_dic=stats_info_dic["all_hit_dic"] if c_rep_nt > 0 else None,
                                                tid2regl_dic=tid2regl_dic if tid2regl_dic else None,
-                                               top_n=args.plot_top_n)
+                                               top_n=args.plot_top_n,
+                                               hit_label=hit_label)
         if tid2regl_dic and not tr2reg_dic:
             print("Plot mRNA region hits on top ranked mRNAs ... ")
             plotted = benchlib.plot_sponge_top_region_hits(result_df, stats_hit_dic, tid2regl_dic, top_reg_hits_plot_out,
-                                                           top_n=args.plot_top_n)
+                                                           top_n=args.plot_top_n,
+                                               hit_label=hit_label)
             if not plotted:
                 top_reg_hits_plot_out = False
         else:
             top_reg_hits_plot_out = False
 
     else:
-        print("WARNING: No transcript sequences available for regex search! Please provide valid --fasta or --gtf + --genome files")
+        print("WARNING: No transcript sequences available for motif search! Please provide valid --fasta or --gtf + --genome files")
 
     """
     Output parameter settings.
@@ -25333,7 +25570,7 @@ def main_sponge(args):
         print("Hit positions on top ranked sequences plot .png:\n%s" %(top_hit_pos_plot_out))
         if top_reg_hits_plot_out:
             print("mRNA region hits on top ranked mRNAs plot .png:\n%s" %(top_reg_hits_plot_out))
-    print("Regex hits in transcript sequences .bed:\n%s" %(hits_bed_out))
+    print("Motif hits in transcript sequences .bed:\n%s" %(hits_bed_out))
     print("Transcript sequences ranked (with hit statistics) .tsv:\n%s" %(percentile_ranks_out))
     print("")
 
@@ -25352,21 +25589,6 @@ def main_isocomp(args):
     args = parser.parse_args()
 
     # Check regex.
-    regex = args.regex
-    regex_type = "sequence"
-
-    if benchlib.looks_like_structure(regex):
-
-        print("Given regex \"%s\" looks like structure pattern ... " % regex)
-        regex = benchlib.check_format_str_pattern(regex)
-        regex_type = "structure"
-
-    else:
-
-        print("Given regex \"%s\" assumed to be standard regex ... " % regex)
-        assert benchlib.is_valid_regex(regex), "given regex \"%s\" is not a valid regular expression. Please provide valid expression" % (regex)
-        regex = benchlib.convert_iupac_in_regex(regex)
-        regex_type = "sequence"
 
     assert args.in_genome or args.in_gtf or args.in_fasta, "Please provide either --genome, --gtf or --fasta file to extract transcript sequences for sponge testing"
 
@@ -25386,6 +25608,10 @@ def main_isocomp(args):
     # Output files.
     if not os.path.exists(args.out_folder):
         os.makedirs(args.out_folder)
+
+    # Motif to search for (--regex, --motif-id, --user-meme, --user-cm).
+    motif_label, motif_type, regex, regex_type, hit_search_func = get_single_motif_search(args)
+    hit_label = "Regex" if motif_type == "regex" else "Motif"
     
     compared_isoforms_out = os.path.join(args.out_folder, "compared_isoforms.tsv")
     tr_seqs_fa = os.path.join(args.out_folder, "transcript_seqs.fa")  # Transcript sequences (spliced) in FASTA format.
@@ -25765,7 +25991,8 @@ def main_isocomp(args):
                                                        regex_spacer_max=args.regex_spacer_max,
                                                        regex_min_gc=args.regex_min_gc,
                                                        regex_max_gu=args.regex_max_gu,
-                                                       regex_maximal_stems=args.regex_maximal_stems)
+                                                       regex_maximal_stems=args.regex_maximal_stems,
+                                                       hit_search_func=hit_search_func)
 
         sig_pairs_mask = None
         if len(pairs_df) > 0:
@@ -25784,9 +26011,9 @@ def main_isocomp(args):
         print("# isoform sequences:                       %i" % (iso_info_dic["c_isoforms"]))
         print("# unique isoform sequences (per gene):     %i" % (iso_info_dic["c_unique_isoforms"]))
         print("# genes with >= 2 unique isoforms:         %i" % (len(genes_df)))
-        print("# regex hits:                              %i" % (c_all_hits))
-        print("# regex hits in repeat regions:            %i (%.2f%%)" % (c_rep_hits, (c_rep_hits / c_all_hits * 100) if c_all_hits else 0.0))
-        print("Median regex hit length:                   %i" % (iso_info_dic["hit_len"]))
+        print("# motif hits:                              %i" % (c_all_hits))
+        print("# motif hits in repeat regions:            %i (%.2f%%)" % (c_rep_hits, (c_rep_hits / c_all_hits * 100) if c_all_hits else 0.0))
+        print("Median motif hit length:                   %i" % (iso_info_dic["hit_len"]))
         print("Background hits per kb:                    %.4f" % (iso_info_dic["bg_rate_kb"]))
         if args.count_model == 1:
             print("Negative binomial dispersion (alpha):      %.4f" % (iso_info_dic["alpha"]))
@@ -25821,11 +26048,12 @@ def main_isocomp(args):
                                            chr_id=chr_id,
                                            best_pair=(grow["best_tr_id1"], grow["best_tr_id2"]),
                                            gene_qval=grow["gene_qval"],
-                                           max_isoforms=args.plot_max_isoforms)
+                                           max_isoforms=args.plot_max_isoforms,
+                                           hit_label=hit_label)
                 plotted_c += 1
 
     else:
-        print("WARNING: No transcript sequences available for regex search! Please provide valid --fasta or --gtf + --genome files")
+        print("WARNING: No transcript sequences available for motif search! Please provide valid --fasta or --gtf + --genome files")
 
     """
     Output parameter settings.
@@ -25843,7 +26071,7 @@ def main_isocomp(args):
     print("OUTPUT FILES")
     print("============")
     print("")
-    print("Regex hits in transcript sequences .bed:\n%s" %(hits_bed_out))
+    print("Motif hits in transcript sequences .bed:\n%s" %(hits_bed_out))
     print("Compared isoform pairs .tsv:\n%s" %(compared_isoforms_out))
     if tr_seqs_dic:
         print("Compared isoforms gene summary .tsv:\n%s" %(genes_out))

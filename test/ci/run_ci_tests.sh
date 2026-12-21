@@ -204,6 +204,16 @@ check_file sponge_fasta_out/sponge_transcripts_ranked.tsv
 check_file sponge_fasta_out/top_transcripts_hit_positions.png
 
 
+run_step "rbpbench sponge + isocomp (database sequence + structure motifs)"
+rbpbench sponge --motif-id PUM2_3 --genome "${GENOME}" --gtf "${GTF}" \
+    --out sponge_meme_out
+check_file sponge_meme_out/sponge_transcripts_ranked.tsv
+check_file sponge_meme_out/top_transcripts_hit_positions.png
+rbpbench isocomp --motif-id RBFOX1_SLM1 --genome "${GENOME}" --gtf "${GTF}" \
+    --select-mode 3 --out isocomp_cm_out
+check_file isocomp_cm_out/compared_isoforms_genes.tsv
+
+
 run_step "rbpbench isocomp (GTF + genome, FASTA)"
 rbpbench isocomp --regex 'TGTA' --genome "${GENOME}" --gtf "${GTF}" \
     --select-mode 3 --out isocomp_out
