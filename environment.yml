@@ -24,6 +24,7 @@ dependencies:
   - plotly
   - pybigwig
   - requests
+  - samtools
   - scikit-learn
   - scipy
   - textdistance
