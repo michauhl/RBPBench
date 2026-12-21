@@ -246,5 +246,63 @@ rbpbench tomtom --in TGTAAATA --out tomtom_out
 check_file tomtom_out/tomtom.tsv
 
 
+run_step "rbpbench con"
+# Input sites with unique IDs + paired control sites (shifted 100 nt downstream, same IDs).
+awk 'BEGIN{OFS="\t"}{print $1,$2,$3,"site"NR,$5,$6}' "${PUM2_BED}" > con_in.bed
+awk 'BEGIN{OFS="\t"}{if($6=="+"){$2+=100;$3+=100}else{$2-=100;$3-=100} print}' con_in.bed > con_ctrl.bed
+# Small synthetic phastCons / phyloP bigWig files (scores only around sites, input sites more conserved).
+python - con_in.bed "${GENOME}" <<'PYEOF'
+import sys, random
+import pyBigWig
+random.seed(1)
+bed_file, genome_fa = sys.argv[1], sys.argv[2]
+chr_lens = {}
+chr_id = None
+with open(genome_fa) as f:
+    for line in f:
+        if line.startswith(">"):
+            chr_id = line[1:].split()[0]
+            chr_lens[chr_id] = 0
+        else:
+            chr_lens[chr_id] += len(line.strip())
+sites = {}
+for line in open(bed_file):
+    cols = line.split("\t")
+    sites.setdefault(cols[0], []).append((int(cols[1]), int(cols[2])))
+for bw_file, mode in [("con_phastcons.bw", "pc"), ("con_phylop.bw", "pp")]:
+    bw = pyBigWig.open(bw_file, "w")
+    bw.addHeader(sorted(chr_lens.items()))
+    for chr_id in sorted(chr_lens):
+        if chr_id not in sites:
+            continue
+        wins = sorted((max(0, s - 300), min(chr_lens[chr_id], e + 300)) for s, e in sites[chr_id])
+        merged = []
+        for s, e in wins:
+            if merged and s <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], e)
+            else:
+                merged.append([s, e])
+        for s, e in merged:
+            vals = []
+            for pos in range(s, e):
+                in_site = any(ss <= pos < se for ss, se in sites[chr_id])
+                if mode == "pc":
+                    vals.append(random.uniform(0.6, 1.0) if in_site else random.uniform(0.0, 0.4))
+                else:
+                    vals.append(random.gauss(2.0, 1.0) if in_site else random.gauss(0.0, 1.0))
+            bw.addEntries(chr_id, s, values=vals, span=1, step=1)
+    bw.close()
+PYEOF
+rbpbench con --in con_in.bed --ctrl-in con_ctrl.bed --phastcons con_phastcons.bw \
+    --phylop con_phylop.bw --gtf "${GTF}" --out con_out
+check_file con_out/report.rbpbench_con.html
+check_file con_out/con_test_stats.tsv
+check_file con_out/con_profiles.png
+grep -q "signed-rank" con_out/con_test_stats.tsv || { echo "ERROR: paired sites not detected"; exit 1; }
+rbpbench con --in con_in.bed --ctrl-in con_ctrl.bed --phylop con_phylop.bw \
+    --pair-mode 3 --wrs-mode 3 --center-ext 10 --con-stat 2 --out con_unpaired_out
+grep -q "rank-sum" con_unpaired_out/con_test_stats.tsv || { echo "ERROR: unpaired test not used"; exit 1; }
+
+
 echo ""
 echo "ALL CI TESTS PASSED"

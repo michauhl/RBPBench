@@ -829,9 +829,18 @@ It can be informative to compare the conservation scores of two sets of genomic 
 `rbpbench con` allows us to do this, supporting both phastCons and phyloP conservation scores 
 for the comparison. Two sets of genomic sites in BED format have to be provided 
 (input sites via `--in`, control sites via `--ctrl-in`).
-For each genomic site the average conservation score is taken (i.e., by averaging over all single position scores), 
-and the distributions of the two sets are compared using the Wilcoxon rank-sum test. 
-A low p-value indicates that input sites have significantly higher conservation scores, and an effect size (explained [here](#input-region-score-motif-enrichment-statistics)) for interpreting the p-values is provided as well. 
+For each genomic site, several per-site measures are computed from the single position scores (NaN positions excluded): 
+mean score, maximum score, fraction of conserved positions (phastCons >= `--phastcons-thr`, phyloP >= `--phylop-thr`), 
+and fraction of accelerated positions (phyloP <= -`--phylop-thr`). The measure shown in the distribution plots is set via `--con-stat`, 
+but all measures are tested and reported. If input and control sites have identical site IDs (BED column 4, e.g. control sites obtained by shifting input sites), 
+they are treated as paired and compared via Wilcoxon signed-rank test, otherwise via Wilcoxon rank-sum test (set via `--pair-mode`). 
+By default, a low p-value indicates that input sites have significantly higher conservation scores (`--wrs-mode 2`: lower, `--wrs-mode 3`: two-sided). 
+In addition to the p-value, an effect size (explained [here](#input-region-score-motif-enrichment-statistics)) and a median-based location shift with bootstrap 95% confidence interval are reported (`con_test_stats.tsv`). 
+Positional conservation profiles (mean score at each position relative to the site centers, +- `--profile-ext` nt, strand-aware) show where conservation differences occur. 
+Since conservation strongly depends on genomic context, control sites should ideally come from similar genomic regions as the input sites. 
+If `--gtf` is provided, input and control sites are annotated (most prominent transcript per gene, or `--tr-list` transcripts), 
+and the report shows the annotation composition of both sets, warning if they differ substantially. 
+The report also warns if the median site lengths differ by more than 1.5-fold (use `--center-ext` to compare fixed-size windows around site centers). 
 This mode can thus be used e.g. to compare different sets of motif hit regions, 
 or sets from different peak callers. An HTML report is produced to summarize and visually inspect the results.
 
@@ -853,6 +862,7 @@ bed_shift_regions.py --in mrna_region_end_pos.bed --num 50 > mrna_region_end_pos
 ```
 
 This should result in a drop in conservation scores in the control sites. 
+Since input and control sites share their site IDs, they are compared as pairs (Wilcoxon signed-rank test). 
 We can simply check this with the following example call:
 
 ```

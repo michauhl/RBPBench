@@ -4074,8 +4074,80 @@ def setup_argument_parser():
                    dest="wrs_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2],
-                   help="Defines Wilcoxon rank-sum test alternative hypothesis for testing whether --in sites have significantly different average conservation scores compared to --ctrl-in sites. 1: test for higher (greater) scores, 2: test for lower (less) scores (default: 1)")
+                   choices=[1, 2, 3],
+                   help="Defines Wilcoxon test (rank-sum or signed-rank, see --pair-mode) alternative hypothesis for testing whether --in sites have significantly different conservation scores compared to --ctrl-in sites. 1: test for higher (greater) scores, 2: test for lower (less) scores, 3: two-sided test (default: 1)")
+    p_cn.add_argument("--pair-mode",
+                   dest="pair_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Define whether --in and --ctrl-in sites are paired (i.e., each input site has one corresponding control site with identical BED column 4 site ID, e.g. control sites obtained by shifting input sites). Paired sites are compared via Wilcoxon signed-rank test, unpaired sites via Wilcoxon rank-sum test. 1: auto-detect (paired if both sets have identical site IDs). 2: paired (requires identical site IDs). 3: unpaired (default: 1)")
+    p_cn.add_argument("--con-stat",
+                   dest="con_stat",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Define per-site conservation measure shown in score distribution plots. 1: mean score over site positions. 2: fraction of conserved site positions (phastCons >= --phastcons-thr, phyloP >= --phylop-thr). 3: maximum score over site positions. Note that all measures are tested and reported in HTML report and output tables (default: 1)")
+    p_cn.add_argument("--phastcons-thr",
+                   dest="phastcons_thr",
+                   type=float,
+                   metavar='float',
+                   default=0.5,
+                   help="phastCons score threshold to count a position as conserved (default: 0.5)")
+    p_cn.add_argument("--phylop-thr",
+                   dest="phylop_thr",
+                   type=float,
+                   metavar='float',
+                   default=2.0,
+                   help="phyloP score threshold to count a position as conserved (score >= threshold) or accelerated (score <= -threshold). Note that phyloP scores are -log10 p-values, i.e., 2.0 corresponds to p = 0.01 (default: 2.0)")
+    p_cn.add_argument("--center-ext",
+                   dest="center_ext",
+                   type=int,
+                   metavar='int',
+                   default=0,
+                   help="Instead of whole sites, use windows of length 2 * --center-ext + 1 centered on site centers to compute per-site conservation measures (and site annotations), e.g. to compare sets with different site lengths. By default (0) whole sites are used (default: 0)")
+    p_cn.add_argument("--profile-ext",
+                   dest="profile_ext",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help="Plot positional conservation profiles (mean score at each position relative to site centers) for input and control sites, extending +- --profile-ext nt from site centers (strand-aware). Set to 0 to disable (default: 50)")
+    p_cn.add_argument("--n-boot",
+                   dest="n_boot",
+                   type=int,
+                   metavar='int',
+                   default=1000,
+                   help="Number of bootstrap resamples to compute 95%% confidence intervals of location shifts between input and control sites (default: 1000)")
+    p_cn.add_argument("--random-seed",
+                   dest="random_seed",
+                   type=int,
+                   metavar='int',
+                   default=1,
+                   help="Random seed for bootstrap resampling (default: 1)")
+    p_cn.add_argument("--gtf",
+                   dest="in_gtf",
+                   type=str,
+                   metavar='str',
+                   default = False,
+                   help = "Input GTF file with genomic region annotations (e.g. from Ensembl or GENCODE). If set, input and control sites are annotated (CDS, 5'UTR, 3'UTR, transcript biotypes, intron, unassigned genic, intergenic), and the annotation compositions of the two sets are compared in the HTML report (warning if they differ substantially, since conservation strongly depends on genomic context). By default the most prominent transcript of each gene is used for annotation (or provide transcripts via --tr-list)")
+    p_cn.add_argument("--tr-list",
+                   dest="tr_list",
+                   type=str,
+                   metavar='str',
+                   default = False,
+                   help = "Supply file with transcript IDs (one ID per row) to define which transcripts to use from --gtf for site annotation (instead of most prominent transcripts)")
+    p_cn.add_argument("--tr-types",
+                   dest="tr_types_list",
+                   type=str,
+                   default = False,
+                   nargs='+',
+                   help="List of transcript biotypes to consider for --gtf site annotations. By default an internal selection of transcript biotypes is used (in addition to intron, CDS, UTR, unassigned genic, intergenic). Note that provided biotype strings need to be in GTF file")
+    p_cn.add_argument("--gtf-feat-min-overlap",
+                   dest="gtf_feat_min_overlap",
+                   type=float,
+                   metavar='float',
+                   default=0.1,
+                   help="Minimum amount of overlap required for a site to be assigned to a --gtf feature (if less or no overlap, site will be assigned to \"unassigned genic\" or \"intergenic\"). If there is overlap with several features, assign the one with highest overlap. If same overlap, choose one with more prominent transcript (default: 0.1)")
     # Report / plot options.
     p_cn.add_argument("--plot-abs-paths",
                    dest="plot_abs_paths",
@@ -25210,6 +25282,11 @@ def main_con(args):
 
     assert os.path.exists(args.in_bed), "given --bed file \"%s\" not found" % (args.in_bed)
     assert os.path.exists(args.in_control_bed), "given --ctrl-in file \"%s\" not found" % (args.in_control_bed)
+    assert args.center_ext >= 0, "set --center-ext expected to be >= 0"
+    assert args.profile_ext >= 0, "set --profile-ext expected to be >= 0"
+    assert args.n_boot >= 100, "set --n-boot expected to be >= 100"
+    assert benchlib.boundary_check(args.phastcons_thr, 0, 1), "set --phastcons-thr expected to be >= 0 and <= 1"
+    assert args.phylop_thr > 0, "set --phylop-thr expected to be > 0"
 
     if not os.path.exists(args.out_folder):
         os.makedirs(args.out_folder)
@@ -25270,17 +25347,70 @@ def main_con(args):
     html_report_out = "report.rbpbench_con.html"
     in_con_sc_name = "in_regions.avg_con_sc.tsv"
     ctrl_con_sc_name = "control_regions.avg_con_sc.tsv"
+    test_stats_name = "con_test_stats.tsv"
+    profiles_name = "con_profiles.tsv"
+
+    """
+    Paired or unpaired sites.
+
+    """
+
+    same_ids = set(in_regions_dic) == set(control_regions_dic)
+    paired = False
+    if args.pair_mode == 1:
+        paired = same_ids
+    elif args.pair_mode == 2:
+        assert same_ids, "--pair-mode 2 set, but --in and --ctrl-in site IDs differ. Paired sites need identical site IDs (BED column 4)"
+        paired = True
+    if paired:
+        print("--in and --ctrl-in sites are paired (identical site IDs) ... ")
+    else:
+        print("--in and --ctrl-in sites are unpaired ... ")
+
+    """
+    Fixed-size windows around site centers (--center-ext).
+
+    """
+
+    orig_len_stats = None
+    if args.center_ext > 0:
+        print("Use windows of length %i centered on site centers ... " %(2 * args.center_ext + 1))
+        orig_len_stats = (benchlib.get_region_dic_stats(in_regions_dic), benchlib.get_region_dic_stats(control_regions_dic))
+        in_regions_dic = benchlib.get_con_center_regions(in_regions_dic, args.center_ext)
+        control_regions_dic = benchlib.get_con_center_regions(control_regions_dic, args.center_ext)
+
+    """
+    Site annotations (--gtf).
+
+    """
+
+    in_annot_dic = None
+    ctrl_annot_dic = None
+    if args.in_gtf:
+        assert os.path.exists(args.in_gtf), "given --gtf file \"%s\" not found" % (args.in_gtf)
+        assert benchlib.boundary_check(args.gtf_feat_min_overlap, 1E-9, 1.0), "set --gtf-feat-min-overlap expected to be >= 1E-9 and <= 1.0"
+        print("Annotate sites with --gtf features ... ")
+        in_annot_dic, ctrl_annot_dic = benchlib.con_annotate_sites(args, [in_regions_dic, control_regions_dic], args.out_folder)
+    else:
+        assert not args.tr_list, "--tr-list requires --gtf"
 
     benchlib.compare_conservation_scores(args,
-                                in_regions_dic, control_regions_dic, 
+                                in_regions_dic, control_regions_dic,
                                 benchlib_path,
                                 pc_bw=args.pc_bw,
                                 pp_bw=args.pp_bw,
                                 html_report_out=html_report_out,
                                 in_con_sc_name=in_con_sc_name,
                                 ctrl_con_sc_name=ctrl_con_sc_name,
+                                test_stats_name=test_stats_name,
+                                profiles_name=profiles_name,
                                 pc_plot_name="phastCons_scores.png",
-                                pp_plot_name="phyloP_scores.png")
+                                pp_plot_name="phyloP_scores.png",
+                                profile_plot_name="con_profiles.png",
+                                paired=paired,
+                                in_annot_dic=in_annot_dic,
+                                ctrl_annot_dic=ctrl_annot_dic,
+                                orig_len_stats=orig_len_stats)
 
     """
     Output parameter settings.
@@ -25305,6 +25435,9 @@ def main_con(args):
     print("")
     print("Input sites scores .tsv:\n%s" %(in_con_sc_path))
     print("Control sites scores .tsv:\n%s" %(ctrl_con_sc_path))
+    print("Test statistics .tsv:\n%s" %(os.path.join(args.out_folder, test_stats_name)))
+    if args.profile_ext > 0:
+        print("Positional conservation profiles .tsv:\n%s" %(os.path.join(args.out_folder, profiles_name)))
     print("Conservation scores comparison report .html:\n%s" %(html_report_path))
     print("")
 

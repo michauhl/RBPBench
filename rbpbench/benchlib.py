@@ -3734,128 +3734,737 @@ def get_val_dic_stats(val_dic):
 
 ################################################################################
 
-def create_con_sc_violin_plot(in_scores, control_scores, plot_out, 
-                              pval=1.0,
-                              cl_es=0.5,
-                              con_type="phastCons",
-                              in_id="Input sites",
-                              control_id="Control sites",
-                              add_pval=True,
-                              plot_title=False,
-                              plot_pdf=False):
-    """
-    Create conservation scores comparison plot.
-    
-    """
-
-    plt.figure(figsize=(6, 4))
-    plt.violinplot([in_scores, control_scores], showmeans=True, widths=0.8)
-    plt.xticks([1, 2], [in_id, control_id])
-    plt.ylabel("Mean site %s conservation score" %(con_type))
-    if plot_title:
-        plt.title("%s Conservation Score Distribution" %(con_type))
-
-    # Optional: Add p-value + effect size (common language effect size) to plot.
-    # if add_pval:
-    #     plt.text(1.5, max(max(in_scores), max(control_scores)), f'p = {pval:.3g}', 
-    #             ha='center', va='bottom', fontsize=10)
-    if add_pval:
-        y_pos = max(max(in_scores), max(control_scores))
-        stats_text = (
-            f"p = {pval:.3g}\n"
-            f"effect size = {cl_es:.3f}"
-        )
-        plt.text(
-            1.5,
-            y_pos,
-            stats_text,
-            ha='center',
-            va='top',
-            fontsize=9
-        )
-
-    plt.tight_layout()
-    # plt.show()
-    plt.savefig(plot_out, dpi=250)
-
-    if plot_pdf and plot_out.endswith('.png'):
-        pdf_out = plot_out[:-4] + '.pdf'
-        # plt.savefig(pdf_out, dpi=110, bbox_inches='tight')
-        plt.savefig(pdf_out, dpi=110)
+CON_IN_COLOR = "#257de0"  # Input sites (categorical slot 1).
+CON_CTRL_COLOR = "#f47230"  # Control sites (categorical slot 2).
+CON_TEXT_COLOR = "#191919"
+CON_TEXT2_COLOR = "#666666"
 
 
 ################################################################################
 
-def con_generate_html_report(args, stats_dic, benchlib_path,
-                             html_report_out="report.rbpbench_con.html",
-                             pc_plot_name="phastCons_scores.png",
-                             pp_plot_name="phyloP_scores.png",
-                             pc_pval_stats=False,
-                             pp_pval_stats=False):
+def get_con_center_regions(regions_dic, center_ext):
+    """
+    Get windows of length 2 * center_ext + 1 centered on region centers.
+    regions_dic format: {region_id: [chr_id, start, end, strand]} (0-based start).
+    Center position for even-length regions: (start + end) // 2.
+
+    >>> get_con_center_regions({"r1": ["chr1", 10, 20, "+"], "r2": ["chr1", 3, 4, "-"]}, 5)
+    {'r1': ['chr1', 10, 21, '+'], 'r2': ['chr1', 0, 9, '-']}
+
+    """
+    new_dic = {}
+    for reg_id, (chr_id, start, end, strand) in regions_dic.items():
+        center = (start + end) // 2
+        new_dic[reg_id] = [chr_id, max(0, center - center_ext), center + center_ext + 1, strand]
+    return new_dic
+
+
+################################################################################
+
+def get_bw_interval_values(bw_data, chr_id, start, end, chr_len_dic=None):
+    """
+    Get bigWig values for interval (0-based start, end exclusive) as numpy
+    array of length end - start. Positions outside the chromosome (or
+    chromosomes not in bigWig) get NaN.
+
+    """
+    n = end - start
+    vals = np.full(n, np.nan)
+    if chr_len_dic is None:
+        chr_len_dic = bw_data.chroms()
+    if chr_id not in chr_len_dic or n <= 0:
+        return vals
+    s = max(0, start)
+    e = min(chr_len_dic[chr_id], end)
+    if e <= s:
+        return vals
+    vals[s - start:e - start] = np.array(bw_data.values(chr_id, s, e, numpy=True), dtype=float)
+    return vals
+
+
+################################################################################
+
+def get_con_site_measures(scores, con_type="phastCons",
+                          cons_thr=0.5,
+                          acc_thr=None):
+    """
+    Get per-site conservation measures from position scores (NaN positions
+    ignored): mean, max, fraction of conserved positions (score >= cons_thr),
+    and (if acc_thr is not None) fraction of accelerated positions
+    (score <= acc_thr, phyloP). Returns None if all positions are NaN.
+
+    >>> m = get_con_site_measures(np.array([0.1, 0.9, np.nan, 0.6]))
+    >>> round(m["mean"], 4), m["max"], round(m["frac_cons"], 4), m["c_valid"], m["c_nan"]
+    (0.5333, 0.9, 0.6667, 3, 1)
+    >>> m = get_con_site_measures(np.array([-3.0, 2.5, 0.0, 1.0]), cons_thr=2.0, acc_thr=-2.0)
+    >>> m["frac_cons"], m["frac_acc"]
+    (0.25, 0.25)
+    >>> get_con_site_measures(np.array([np.nan, np.nan])) is None
+    True
+
+    """
+    valid = scores[~np.isnan(scores)]
+    if valid.size == 0:
+        return None
+    measures = {"mean": float(valid.mean()),
+                "max": float(valid.max()),
+                "frac_cons": float((valid >= cons_thr).mean()),
+                "c_valid": int(valid.size),
+                "c_nan": int(scores.size - valid.size)}
+    if acc_thr is not None:
+        measures["frac_acc"] = float((valid <= acc_thr).mean())
+    return measures
+
+
+################################################################################
+
+def format_pval_str(pval, min_pval=1e-300):
+    """
+    Format p-value for output (p-values underflowing to 0 are reported as
+    "< 1e-300").
+
+    >>> format_pval_str(0.0)
+    '< 1e-300'
+    >>> format_pval_str(0.012345)
+    '0.01235'
+    >>> format_pval_str(None)
+    '-'
+
+    """
+    if pval is None or (isinstance(pval, float) and np.isnan(pval)):
+        return "-"
+    if pval < min_pval:
+        return "< %.0e" %(min_pval)
+    return "%.4g" %(pval)
+
+
+################################################################################
+
+def compare_con_values(x, y, paired=False,
+                       alternative="greater",
+                       n_boot=1000,
+                       random_seed=1):
+    """
+    Compare input site values x with control site values y.
+    Unpaired: Wilcoxon rank-sum (Mann-Whitney U) test, effect size =
+    common language effect size (probability that random input site value >
+    random control site value, ties count half), location shift = median(x) -
+    median(y).
+    Paired (x[i], y[i] belong together): Wilcoxon signed-rank test (Pratt
+    method for zero differences), effect size = probability that input value
+    > paired control value (ties count half), location shift = median of
+    paired differences.
+    Location shift 95% confidence interval from n_boot bootstrap resamples
+    (percentile method).
+    Returns dictionary with test, stat, pval, eff_size, med_diff, ci_low,
+    ci_high, n_in, n_ctrl, median_in, median_ctrl, mean_in, mean_ctrl.
+
+    >>> r = compare_con_values([5, 6, 7, 8], [1, 2, 3, 4])
+    >>> r["test"], round(r["pval"], 4), r["eff_size"], r["med_diff"]
+    ('rank-sum', 0.0143, 1.0, 4.0)
+    >>> r = compare_con_values([2, 3, 4, 5, 6, 7], [1, 2, 3, 4, 5, 6], paired=True)
+    >>> r["test"], round(r["pval"], 4), r["eff_size"], r["med_diff"]
+    ('signed-rank', 0.0156, 1.0, 1.0)
+    >>> r = compare_con_values([1, 1, 1], [1, 1, 1], paired=True)
+    >>> r["pval"], r["eff_size"]
+    (1.0, 0.5)
+
+    """
+    from scipy.stats import wilcoxon
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    assert x.size and y.size, "empty value list(s) given"
+    rng = np.random.default_rng(random_seed)
+    res = {"n_in": int(x.size), "n_ctrl": int(y.size),
+           "median_in": float(np.median(x)), "median_ctrl": float(np.median(y)),
+           "mean_in": float(x.mean()), "mean_ctrl": float(y.mean())}
+    if paired:
+        assert x.size == y.size, "paired comparison needs equal number of values"
+        d = x - y
+        res["test"] = "signed-rank"
+        if np.all(d == 0):
+            stat, pval = 0.0, 1.0
+        else:
+            wres = wilcoxon(x, y, zero_method="pratt", alternative=alternative)
+            stat, pval = float(wres.statistic), float(wres.pvalue)
+            if np.isnan(pval):
+                pval = 1.0
+        res["eff_size"] = float((d > 0).mean() + 0.5 * (d == 0).mean())
+        res["med_diff"] = float(np.median(d))
+        boot = []
+        for _ in range(0, n_boot, 100):
+            idx = rng.integers(0, d.size, size=(min(100, n_boot - len(boot)), d.size))
+            boot.extend(np.median(d[idx], axis=1).tolist())
+    else:
+        res["test"] = "rank-sum"
+        stat, pval = mann_whitney_u_test(x, y, alternative=alternative)
+        u_greater = mannwhitneyu(x, y, alternative="greater").statistic
+        res["eff_size"] = float(u_greater / (x.size * y.size))
+        res["med_diff"] = res["median_in"] - res["median_ctrl"]
+        boot = []
+        for _ in range(0, n_boot, 100):
+            b = min(100, n_boot - len(boot))
+            ix = rng.integers(0, x.size, size=(b, x.size))
+            iy = rng.integers(0, y.size, size=(b, y.size))
+            boot.extend((np.median(x[ix], axis=1) - np.median(y[iy], axis=1)).tolist())
+    res["stat"] = float(stat)
+    res["pval"] = float(pval)
+    res["ci_low"] = float(np.percentile(boot, 2.5)) if boot else float("nan")
+    res["ci_high"] = float(np.percentile(boot, 97.5)) if boot else float("nan")
+    return res
+
+
+################################################################################
+
+def get_con_profile_matrix(bw_data, regions_dic, ext):
+    """
+    Get conservation score matrix (# regions x (2 * ext + 1)) for windows
+    centered on region centers (see get_con_center_regions()), strand-aware
+    (minus strand windows are reversed, i.e., columns go 5' -> 3').
+    Positions without scores are NaN.
+
+    """
+    chr_len_dic = bw_data.chroms()
+    cen_dic = get_con_center_regions(regions_dic, ext)
+    mat = np.full((len(regions_dic), 2 * ext + 1), np.nan)
+    for i, reg_id in enumerate(regions_dic):
+        chr_id, _, _, strand = regions_dic[reg_id]
+        center = (regions_dic[reg_id][1] + regions_dic[reg_id][2]) // 2
+        vals = get_bw_interval_values(bw_data, chr_id, center - ext, center + ext + 1,
+                                      chr_len_dic=chr_len_dic)
+        if strand == "-":
+            vals = vals[::-1]
+        mat[i] = vals
+    return mat
+
+
+################################################################################
+
+def get_con_profile_stats(mat):
+    """
+    Get mean + 95% confidence interval (normal approximation) of
+    conservation scores for each column (position) of score matrix (NaN
+    values ignored). Returns (mean, ci_low, ci_high, counts) arrays.
+
+    >>> m, lo, hi, c = get_con_profile_stats(np.array([[1.0, np.nan], [3.0, 2.0]]))
+    >>> m.tolist(), c.tolist(), round(float(hi[0] - m[0]), 4)
+    ([2.0, 2.0], [2, 1], 1.96)
+
+    """
+    counts = (~np.isnan(mat)).sum(axis=0)
+    sums = np.nansum(mat, axis=0)
+    mean = np.where(counts > 0, sums / np.maximum(counts, 1), np.nan)
+    dev2 = np.nansum((mat - mean) ** 2, axis=0)
+    sd = np.where(counts > 1, np.sqrt(dev2 / np.maximum(counts - 1, 1)), 0.0)
+    se = sd / np.sqrt(np.maximum(counts, 1))
+    return mean, mean - 1.96 * se, mean + 1.96 * se, counts
+
+
+################################################################################
+
+def create_con_profile_plot(profile_dic, ext, plot_out,
+                            in_id="Input sites",
+                            control_id="Control sites",
+                            median_lens=None,
+                            plot_pdf=False):
+    """
+    Plot mean conservation score (+ 95% CI band) along positions relative
+    to site centers for input and control sites, one panel per score type.
+    profile_dic format: {con_type: {"in": (mean, lo, hi, counts), "ctrl": (...)}}
+    median_lens: (median input site length, median control site length), shown
+    as shaded region (input site extent).
+
+    """
+    con_types = list(profile_dic.keys())
+    x = np.arange(-ext, ext + 1)
+    fig, axes = plt.subplots(len(con_types), 1, figsize=(7, 3.2 * len(con_types)), squeeze=False)
+    for ax, con_type in zip(axes[:, 0], con_types):
+        for set_key, label, color in [("in", in_id, CON_IN_COLOR), ("ctrl", control_id, CON_CTRL_COLOR)]:
+            mean, lo, hi, _ = profile_dic[con_type][set_key]
+            ax.fill_between(x, lo, hi, color=color, alpha=0.2, linewidth=0)
+            ax.plot(x, mean, color=color, linewidth=2, label=label)
+        if median_lens:
+            half = median_lens[0] / 2.0
+            if half < ext:
+                ax.axvspan(-half, half, color="#e6e6e6", zorder=0, linewidth=0)
+        ax.axvline(0, color=CON_TEXT2_COLOR, linewidth=0.8, linestyle="--", zorder=1)
+        ax.set_xlim(-ext, ext)
+        ax.set_ylabel("Mean %s score" %(con_type), color=CON_TEXT_COLOR)
+        ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
+        ax.set_axisbelow(True)
+        for side in ["top", "right"]:
+            ax.spines[side].set_visible(False)
+        ax.tick_params(colors=CON_TEXT2_COLOR)
+    axes[-1, 0].set_xlabel("Position relative to site center (nt, 5' \u2192 3')", color=CON_TEXT_COLOR)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=2, frameon=False, fontsize=9)
+    plt.tight_layout(rect=(0, 0, 1, 1 - 0.3 / (3.2 * len(con_types))))
+    plt.savefig(plot_out, dpi=200)
+    if plot_pdf and plot_out.endswith(".png"):
+        plt.savefig(plot_out[:-4] + ".pdf")
+    plt.close()
+
+
+################################################################################
+
+def con_annotate_sites(args, regions_dic_list, out_folder):
+    """
+    Annotate genomic sites with --gtf features (CDS, 5'UTR, 3'UTR, transcript
+    biotypes, intron, unassigned genic, intergenic), using most prominent
+    transcript per gene (or --tr-list transcripts), same as in rbpbench search.
+    Returns list of dictionaries (one per regions_dic): region_id -> annotation.
+
+    """
+    chr_ids_dic = {}
+    for regions_dic in regions_dic_list:
+        for reg_info in regions_dic.values():
+            chr_ids_dic[reg_info[0]] = 1
+    chr_style = guess_chr_id_style(chr_ids_dic)
+
+    print("Read in gene features from --gtf ... ")
+    tr2gid_dic = {}
+    tr_types_dic = {}
+    gid2gio_dic = gtf_read_in_gene_infos(args.in_gtf,
+                                         tr2gid_dic=tr2gid_dic,
+                                         tr_types_dic=tr_types_dic,
+                                         check_chr_ids_dic=None,
+                                         chr_style=chr_style,
+                                         empty_check=False)
+    assert gid2gio_dic, "no gene infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or GENCODE)"
+
+    if args.tr_list:
+        assert os.path.exists(args.tr_list), "given --tr-list file \"%s\" not found" % (args.tr_list)
+        tr_ids_dic = read_ids_into_dic(args.tr_list, check_dic=False)
+        assert tr_ids_dic, "no IDs read in from provided --tr-list file. Please provide a valid IDs file (one ID per row)"
+        for tr_id in tr_ids_dic:
+            assert tr_id in tr2gid_dic, "transcript ID \"%s\" from provided --tr-list file does not appear in --gtf file. Please provide compatible IDs + files" %(tr_id)
+            tr_ids_dic[tr_id] = tr2gid_dic[tr_id]
+        print("# of transcript IDs (read in from --tr-list): ", len(tr_ids_dic))
+    else:
+        print("Select most prominent transcript (MPT) for each gene ... ")
+        tr_ids_dic = select_mpts_from_gene_infos(gid2gio_dic,
+                                                 basic_tag=False,
+                                                 ensembl_canonical_tag=False,
+                                                 prior_basic_tag=True,
+                                                 prior_mane_select=True,
+                                                 prior_lncrna_primary_tag=True,
+                                                 only_tsl=False)
+        assert tr_ids_dic, "most prominent transcript selection from gene infos failed. Please contact developers"
+        print("# of transcript IDs (most prominent transcripts): ", len(tr_ids_dic))
+
+    correct_min_ex_order = gtf_check_exon_order(args.in_gtf)
+    tid2tio_dic = gtf_read_in_transcript_infos(args.in_gtf,
+                                               tr_ids_dic=tr_ids_dic,
+                                               correct_min_ex_order=correct_min_ex_order,
+                                               chr_style=chr_style,
+                                               empty_check=False)
+    assert tid2tio_dic, "no transcript infos read in from --gtf. Please provide a valid/compatible GTF file"
+
+    annot_bed = os.path.join(out_folder, "con_annotations.tmp.bed")
+    output_transcript_info_intron_exon_to_bed(tid2tio_dic, annot_bed,
+                                              output_mode=3,
+                                              report_counts=False,
+                                              add_tr_id=True,
+                                              add_numbers=True,
+                                              number_format=1,
+                                              empty_check=False)
+    custom_annot_dic = None
+    if args.tr_types_list:
+        custom_annot_dic = {}
+        for tr_type in args.tr_types_list:
+            assert tr_type in tr_types_dic, "given transcript biotype ID \"%s\" not found in GTF file" %(tr_type)
+            custom_annot_dic[tr_type] = tr_type
+    output_exon_annotations(tid2tio_dic, annot_bed,
+                            custom_annot_dic=custom_annot_dic,
+                            add_numbers=True,
+                            append=True)
+    gene_bed = os.path.join(out_folder, "con_gene_regions.tmp.bed")
+    output_gene_regions_to_bed(gid2gio_dic, gene_bed, add_gene_str=True)
+    with open(gene_bed) as src, open(annot_bed, "a") as dst:
+        dst.write(src.read())
+
+    annot_dic_list = []
+    sites_bed = os.path.join(out_folder, "con_sites.tmp.bed")
+    ol_bed = os.path.join(out_folder, "con_sites_annot_overlap.tmp.bed")
+    for regions_dic in regions_dic_list:
+        with open(sites_bed, "w") as OUTBED:
+            for reg_id, (chr_id, start, end, strand) in regions_dic.items():
+                OUTBED.write("%s\t%i\t%i\t%s\t0\t%s\n" %(chr_id, start, end, reg_id, strand))
+        params = "-s -wo -f %s" %(str(args.gtf_feat_min_overlap))
+        bed_intersect_files(sites_bed, annot_bed, ol_bed, params=params)
+        reg_ids_dic = {reg_id: 1 for reg_id in regions_dic}
+        reg2annot_dic = get_region_annotations(ol_bed, tid2tio_dic, reg_ids_dic=reg_ids_dic)
+        annot_dic_list.append({reg_id: reg2annot_dic[reg_id][0] for reg_id in regions_dic})
+    for tmp_file in [annot_bed, gene_bed, sites_bed, ol_bed]:
+        if os.path.exists(tmp_file):
+            os.remove(tmp_file)
+    return annot_dic_list
+
+
+################################################################################
+
+def get_con_annot_composition(in_annot_dic, ctrl_annot_dic):
+    """
+    Compare annotation composition of input and control sites.
+    Returns (rows, tvd, chi2 p-value), with rows: [annotation, c_in, perc_in,
+    c_ctrl, perc_ctrl] sorted by input count, tvd: total variation distance
+    of the two annotation distributions (0: identical, 1: no overlap).
+
+    >>> rows, tvd, p = get_con_annot_composition({"a": "CDS", "b": "intron"}, {"c": "intron", "d": "intron"})
+    >>> rows[0][0], tvd
+    ('intron', 0.5)
+
+    """
+    from scipy.stats import chi2_contingency
+    c_in = Counter(in_annot_dic.values())
+    c_ctrl = Counter(ctrl_annot_dic.values())
+    n_in = sum(c_in.values())
+    n_ctrl = sum(c_ctrl.values())
+    annots = sorted(set(c_in) | set(c_ctrl), key=lambda a: (-c_in.get(a, 0), -c_ctrl.get(a, 0), a))
+    rows = []
+    tvd = 0.0
+    for annot in annots:
+        p_in = c_in.get(annot, 0) / n_in if n_in else 0.0
+        p_ctrl = c_ctrl.get(annot, 0) / n_ctrl if n_ctrl else 0.0
+        tvd += abs(p_in - p_ctrl)
+        rows.append([annot, c_in.get(annot, 0), p_in * 100, c_ctrl.get(annot, 0), p_ctrl * 100])
+    tvd = round(tvd / 2.0, 6)
+    pval = None
+    if len(annots) > 1 and n_in and n_ctrl:
+        table = [[c_in.get(a, 0) for a in annots], [c_ctrl.get(a, 0) for a in annots]]
+        pval = float(chi2_contingency(table)[1])
+    return rows, tvd, pval
+
+
+################################################################################
+
+def create_con_sc_violin_plot(in_scores, control_scores, plot_out,
+                              pval_str="-",
+                              cl_es=0.5,
+                              con_type="phastCons",
+                              measure_label="Mean site",
+                              in_id="Input sites",
+                              control_id="Control sites",
+                              plot_pdf=False):
+    """
+    Create conservation scores comparison violin plot (input vs. control
+    site values of one per-site measure).
+
+    """
+    fig, ax = plt.subplots(figsize=(6, 4))
+    parts = ax.violinplot([in_scores, control_scores], showmeans=True, showmedians=False, widths=0.8)
+    for body, color in zip(parts["bodies"], [CON_IN_COLOR, CON_CTRL_COLOR]):
+        body.set_facecolor(color)
+        body.set_edgecolor(color)
+        body.set_alpha(0.5)
+    for key in ["cmeans", "cmins", "cmaxes", "cbars"]:
+        if key in parts:
+            parts[key].set_color(CON_TEXT2_COLOR)
+            parts[key].set_linewidth(1)
+    ax.set_xticks([1, 2])
+    ax.set_xticklabels(["%s\n(n = %i)" %(in_id, len(in_scores)), "%s\n(n = %i)" %(control_id, len(control_scores))])
+    ax.set_ylabel("%s %s score" %(measure_label, con_type), color=CON_TEXT_COLOR)
+    for side in ["top", "right"]:
+        ax.spines[side].set_visible(False)
+    ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
+    ax.set_axisbelow(True)
+    ax.set_title("p = %s, effect size = %.3f" %(pval_str, cl_es), fontsize=9, color=CON_TEXT_COLOR)
+    plt.tight_layout()
+    plt.savefig(plot_out, dpi=250)
+    if plot_pdf and plot_out.endswith(".png"):
+        plt.savefig(plot_out[:-4] + ".pdf", dpi=110)
+    plt.close()
+
+
+################################################################################
+
+def compare_conservation_scores(args,
+                                in_regions_dic, control_regions_dic,
+                                benchlib_path,
+                                pc_bw=False,
+                                pp_bw=False,
+                                html_report_out="report.rbpbench_con.html",
+                                in_con_sc_name="in_regions.avg_con_sc.tsv",
+                                ctrl_con_sc_name="control_regions.avg_con_sc.tsv",
+                                test_stats_name="con_test_stats.tsv",
+                                profiles_name="con_profiles.tsv",
+                                pc_plot_name="phastCons_scores.png",
+                                pp_plot_name="phyloP_scores.png",
+                                profile_plot_name="con_profiles.png",
+                                paired=False,
+                                in_annot_dic=None,
+                                ctrl_annot_dic=None,
+                                orig_len_stats=None):
+    """
+    Extract and compare phylogenomic conservation scores for given genomic input
+    and control sites.
+
+    in_regions_dic / control_regions_dic format:
+    {region_id: [chr_id, start, end, strand]} with 0-based start.
+
+    Per-site measures (NaN positions ignored): mean, max, fraction of
+    conserved positions (phastCons >= --phastcons-thr, phyloP >=
+    --phylop-thr), fraction of accelerated positions (phyloP <= -
+    --phylop-thr). All measures are compared between input and control sites
+    (paired: Wilcoxon signed-rank test, unpaired: Wilcoxon rank-sum test,
+    see compare_con_values()), --con-stat measure is plotted.
+
+    paired:
+        If True, input and control sites have identical IDs, i.e., each input
+        site has one corresponding control site.
+    in_annot_dic / ctrl_annot_dic:
+        Site annotations (region_id -> annotation), if --gtf is given.
+    orig_len_stats:
+        Site length stats of original sites (if --center-ext is set).
+
+    """
+    assert in_regions_dic, "in_regions_dic empty"
+    assert control_regions_dic, "control_regions_dic empty"
+    assert pc_bw or pp_bw, "No conservation scores provided. Please provide --phastcons and/or --phylop files"
+    assert os.path.exists(args.out_folder), "given --out folder \"%s\" not found" % (args.out_folder)
+
+    import pyBigWig
+
+    for out_name in [pc_plot_name, pp_plot_name, profile_plot_name, profiles_name, html_report_out]:
+        out_path = os.path.join(args.out_folder, out_name)
+        if os.path.exists(out_path):
+            os.remove(out_path)
+
+    alt_dic = {1: "greater", 2: "less", 3: "two-sided"}
+    assert args.wrs_mode in alt_dic, "Invalid --wrs-mode %i" %(args.wrs_mode)
+    alternative = alt_dic[args.wrs_mode]
+    main_measure = {1: "mean", 2: "frac_cons", 3: "max"}[args.con_stat]
+
+    res = {"paired": paired,
+           "alternative": alternative,
+           "main_measure": main_measure,
+           "in_len_stats": get_region_dic_stats(in_regions_dic),
+           "ctrl_len_stats": get_region_dic_stats(control_regions_dic),
+           "orig_len_stats": orig_len_stats,
+           "con_types": [],
+           "annot": None,
+           "profile_plot": None,
+           "c_pairs": len(in_regions_dic) if paired else None}
+
+    if in_annot_dic is not None and ctrl_annot_dic is not None:
+        res["annot"] = get_con_annot_composition(in_annot_dic, ctrl_annot_dic)
+
+    con_type_list = []
+    if pc_bw:
+        assert os.path.exists(pc_bw), "given --phastcons file \"%s\" not found" % (pc_bw)
+        con_type_list.append(("phastCons", pc_bw, args.phastcons_thr, None, pc_plot_name))
+    if pp_bw:
+        assert os.path.exists(pp_bw), "given --phylop file \"%s\" not found" % (pp_bw)
+        con_type_list.append(("phyloP", pp_bw, args.phylop_thr, -args.phylop_thr, pp_plot_name))
+
+    site_measures_dic = {}  # con_type -> {"in": {reg_id: measures}, "ctrl": {..}}
+    profile_dic = {}
+    test_rows = []
+
+    for con_type, bw_file, cons_thr, acc_thr, plot_name in con_type_list:
+
+        print("Read in %s conservation scores ... " %(con_type))
+        bw_data = pyBigWig.open(bw_file)
+        chr_len_dic = bw_data.chroms()
+        ct_res = {"con_type": con_type, "cons_thr": cons_thr, "acc_thr": acc_thr,
+                  "plot_name": plot_name, "tests": [], "nan_stats": {}}
+        site_measures_dic[con_type] = {}
+
+        for set_key, regions_dic in [("in", in_regions_dic), ("ctrl", control_regions_dic)]:
+            meas_dic = {}
+            c_nan_pos = 0
+            c_pos = 0
+            c_all_nan = 0
+            for reg_id, (chr_id, start, end, strand) in regions_dic.items():
+                scores = get_bw_interval_values(bw_data, chr_id, start, end, chr_len_dic=chr_len_dic)
+                c_pos += scores.size
+                c_nan_pos += int(np.isnan(scores).sum())
+                meas = get_con_site_measures(scores, con_type=con_type,
+                                             cons_thr=cons_thr, acc_thr=acc_thr)
+                if meas is None:
+                    c_all_nan += 1
+                else:
+                    meas_dic[reg_id] = meas
+            site_measures_dic[con_type][set_key] = meas_dic
+            ct_res["nan_stats"][set_key] = (c_nan_pos, c_pos, c_all_nan, len(regions_dic))
+            print("# %s sites with scores (%s): %i (all NaN: %i)" %("--in" if set_key == "in" else "--ctrl-in", con_type, len(meas_dic), c_all_nan))
+
+        if args.profile_ext > 0:
+            print("Get %s positional profiles ... " %(con_type))
+            profile_dic[con_type] = {}
+            for set_key, regions_dic in [("in", in_regions_dic), ("ctrl", control_regions_dic)]:
+                mat = get_con_profile_matrix(bw_data, regions_dic, args.profile_ext)
+                profile_dic[con_type][set_key] = get_con_profile_stats(mat)
+
+        bw_data.close()
+
+        in_meas = site_measures_dic[con_type]["in"]
+        ctrl_meas = site_measures_dic[con_type]["ctrl"]
+        assert in_meas, "no valid --in scores found for %s" %(con_type)
+        assert ctrl_meas, "no valid --ctrl-in scores found for %s" %(con_type)
+
+        measures = ["mean", "frac_cons", "max"]
+        if acc_thr is not None:
+            measures.append("frac_acc")
+
+        for measure in measures:
+            if paired:
+                common_ids = [reg_id for reg_id in in_regions_dic if reg_id in in_meas and reg_id in ctrl_meas]
+                assert common_ids, "no site pairs with valid %s scores in both --in and --ctrl-in" %(con_type)
+                x = [in_meas[reg_id][measure] for reg_id in common_ids]
+                y = [ctrl_meas[reg_id][measure] for reg_id in common_ids]
+            else:
+                x = [m[measure] for m in in_meas.values()]
+                y = [m[measure] for m in ctrl_meas.values()]
+            test_res = compare_con_values(x, y, paired=paired,
+                                          alternative=alternative,
+                                          n_boot=args.n_boot,
+                                          random_seed=args.random_seed)
+            test_res["measure"] = measure
+            ct_res["tests"].append(test_res)
+            test_rows.append([con_type, test_res])
+            if measure == main_measure:
+                ct_res["main_test"] = test_res
+                print("%s (%s): %s test p = %s, effect size = %.4f, location shift = %.4g (95%% CI: %.4g, %.4g)" %(con_type, measure, test_res["test"], format_pval_str(test_res["pval"]), test_res["eff_size"], test_res["med_diff"], test_res["ci_low"], test_res["ci_high"]))
+                create_con_sc_violin_plot(x, y, os.path.join(args.out_folder, plot_name),
+                                          pval_str=format_pval_str(test_res["pval"]),
+                                          cl_es=test_res["eff_size"],
+                                          con_type=con_type,
+                                          measure_label=get_con_measure_label(measure, cons_thr, acc_thr, short=True),
+                                          plot_pdf=args.plot_pdf)
+
+        res["con_types"].append(ct_res)
+
+    """
+    Positional profiles plot + table.
+
+    """
+
+    if profile_dic:
+        create_con_profile_plot(profile_dic, args.profile_ext,
+                                os.path.join(args.out_folder, profile_plot_name),
+                                median_lens=(res["in_len_stats"][2], res["ctrl_len_stats"][2]),
+                                plot_pdf=args.plot_pdf)
+        res["profile_plot"] = profile_plot_name
+        with open(os.path.join(args.out_folder, profiles_name), "w") as OUTPROF:
+            OUTPROF.write("score_type\tsite_set\tposition\tmean_score\tci_low\tci_high\tc_sites\n")
+            for con_type in profile_dic:
+                for set_key, set_label in [("in", "input"), ("ctrl", "control")]:
+                    mean, lo, hi, counts = profile_dic[con_type][set_key]
+                    for i, pos in enumerate(range(-args.profile_ext, args.profile_ext + 1)):
+                        OUTPROF.write("%s\t%s\t%i\t%.6g\t%.6g\t%.6g\t%i\n" %(con_type, set_label, pos, mean[i], lo[i], hi[i], counts[i]))
+
+    """
+    Output test statistics.
+
+    """
+
+    with open(os.path.join(args.out_folder, test_stats_name), "w") as OUTST:
+        OUTST.write("score_type\tmeasure\ttest\talternative\tn_in\tn_ctrl\tmean_in\tmean_ctrl\tmedian_in\tmedian_ctrl\tlocation_shift\tci_low\tci_high\teffect_size\tstat\tpval\n")
+        for con_type, t in test_rows:
+            OUTST.write("%s\t%s\t%s\t%s\t%i\t%i\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%s\n" %(con_type, t["measure"], t["test"], alternative,
+                        t["n_in"], t["n_ctrl"], t["mean_in"], t["mean_ctrl"], t["median_in"], t["median_ctrl"],
+                        t["med_diff"], t["ci_low"], t["ci_high"], t["eff_size"], t["stat"], format_pval_str(t["pval"]).replace("< ", "<")))
+
+    """
+    Create report.
+
+    """
+
+    print("Create HTML report ... ")
+    con_generate_html_report(args, res, benchlib_path,
+                             html_report_out=html_report_out)
+
+    """
+    Output site conservation scores.
+
+    """
+
+    print("Output site conservation scores ... ")
+
+    def fmt(meas, key):
+        if meas is None:
+            return "NaN"
+        return "%.6g" %(meas[key])
+
+    for regions_dic, set_key, annot_dic, out_name in [(in_regions_dic, "in", in_annot_dic, in_con_sc_name),
+                                                       (control_regions_dic, "ctrl", ctrl_annot_dic, ctrl_con_sc_name)]:
+        with open(os.path.join(args.out_folder, out_name), "w") as SCOUT:
+            header = "site_id\tchr_id\tsite_s\tsite_e\tsite_length\tavg_phastcons_sc\tc_nan_pos_phastcons\tavg_phylop_sc\tc_nan_pos_phylop\t"
+            header += "strand\tmax_phastcons_sc\tfrac_cons_phastcons\tmax_phylop_sc\tfrac_cons_phylop\tfrac_acc_phylop\tannotation\n"
+            SCOUT.write(header)
+            for reg_id, (chr_id, start, end, strand) in regions_dic.items():
+                reg_len = end - start
+                pc_meas = site_measures_dic.get("phastCons", {}).get(set_key, {}).get(reg_id)
+                pp_meas = site_measures_dic.get("phyloP", {}).get(set_key, {}).get(reg_id)
+                c_nan_pc = str(pc_meas["c_nan"]) if pc_meas else str(reg_len)
+                c_nan_pp = str(pp_meas["c_nan"]) if pp_meas else str(reg_len)
+                annot = annot_dic[reg_id] if annot_dic else "-"
+                SCOUT.write("%s\t%s\t%i\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(reg_id, chr_id, start, end, reg_len,
+                            fmt(pc_meas, "mean"), c_nan_pc, fmt(pp_meas, "mean"), c_nan_pp, strand,
+                            fmt(pc_meas, "max"), fmt(pc_meas, "frac_cons"), fmt(pp_meas, "max"),
+                            fmt(pp_meas, "frac_cons"), fmt(pp_meas, "frac_acc"), annot))
+
+
+################################################################################
+
+def get_con_measure_label(measure, cons_thr, acc_thr=None, short=False):
+    """
+    Get label for per-site conservation measure.
+
+    >>> get_con_measure_label("frac_cons", 0.5)
+    'Fraction of conserved positions (score >= 0.5)'
+    >>> get_con_measure_label("mean", 0.5, short=True)
+    'Mean site'
+
+    """
+    if measure == "mean":
+        return "Mean site" if short else "Mean score"
+    if measure == "max":
+        return "Maximum site" if short else "Maximum score"
+    if measure == "frac_cons":
+        return "Conserved position fraction," if short else "Fraction of conserved positions (score >= %s)" %(str(cons_thr))
+    if measure == "frac_acc":
+        return "Accelerated position fraction," if short else "Fraction of accelerated positions (score <= %s)" %(str(acc_thr))
+    assert False, "invalid measure %s" %(measure)
+
+
+################################################################################
+
+def con_generate_html_report(args, res, benchlib_path,
+                             html_report_out="report.rbpbench_con.html"):
 
     """
     Create rbpbench con report.
 
     """
 
-    # Check if plots are there.
-    pc_plot = False
-    pp_plot = False
-    pc_plot_path_check = os.path.join(args.out_folder, pc_plot_name)
-    pp_plot_path_check = os.path.join(args.out_folder, pp_plot_name)
-    pc_plot_path = pc_plot_name
-    pp_plot_path = pp_plot_name
-    if os.path.exists(pc_plot_path_check):
-        pc_plot = True
-    if os.path.exists(pp_plot_path_check):
-        pp_plot = True
-
-    if pc_plot:
-        assert pc_pval_stats, "no pc_pval_stats given"
-    if pp_plot:
-        assert pp_pval_stats, "no pp_pval_stats given"
-
-    if not pp_plot and not pc_plot:
-        assert False, "Neither %s nor %s plot found in output folder" %(pc_plot_name, pp_plot_name)
-
-    assert "in_regions_stats" in stats_dic, "in_regions_stats not in stats_dic"
-    assert "ctrl_regions_stats" in stats_dic, "ctrl_regions_stats not in stats_dic"
-
     out_folder = args.out_folder
-    # Use absolute paths?
     if args.plot_abs_paths:
         out_folder = os.path.abspath(out_folder)
-        pc_plot_path = os.path.join(out_folder, pc_plot_name)
-        pp_plot_path = os.path.join(out_folder, pp_plot_name)
 
-    # Version string.
+    def plot_path(name):
+        return os.path.join(out_folder, name) if args.plot_abs_paths else name
+
     version_str = "v" + args.version
-
     html_out = os.path.join(out_folder, html_report_out)
-    md_out = os.path.join(out_folder, "report.rbpbench_con.md")
 
-    """
-    Setup sorttable.js to make tables in HTML sortable.
-
-    """
     sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
     assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
     sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
     if args.sort_js_mode == 2:
         shutil.copy(sorttable_js_path, out_folder)
-        sorttable_js_html = '<script src="sorttable.js" type="text/javascript"></script>'  # path in HTML code.
+        sorttable_js_html = '<script src="sorttable.js" type="text/javascript"></script>'
     elif args.sort_js_mode == 3:
         js_code = read_file_content_into_str_var(sorttable_js_path)
         sorttable_js_html = "<script>\n" + js_code + "\n</script>\n"
 
-    # Logo path.
     logo_path_html = os.path.join(out_folder, "logo.png")
     if not os.path.exists(logo_path_html):
         logo_path = os.path.join(benchlib_path, "content", "logo.png")
         assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
         shutil.copy(logo_path, out_folder)
 
-    # HTML head section.
     html_head = """<!DOCTYPE html>
 <html>
 <head>
@@ -3897,14 +4506,18 @@ def con_generate_html_report(args, stats_dic, benchlib_path,
 <!-- toc-panel -->
 """
 
-    # HTML tail section.
     html_tail = """
 %s
 </body>
 </html>
 """ %(sorttable_js_html)
 
-    # Markdown part.
+    table_style = '<table style="max-width: %ipx; width: 100%%; border-collapse: collapse; line-height: 0.8;">' + "\n"
+
+    alt_info_dic = {"greater": "one-sided, testing whether input sites have higher values than control sites",
+                    "less": "one-sided, testing whether input sites have lower values than control sites",
+                    "two-sided": "two-sided, testing whether input and control site values differ"}
+
     mdtext = """
 
 List of available statistics and plots generated
@@ -3912,15 +4525,28 @@ by RBPBench (%s, rbpbench con):
 
 - [Site length statistics](#site-len-stats)
 """ %(version_str)
-
-    if pc_plot:
-        mdtext += "- [PhastCons conservation scores comparison](#pc-comp)\n"
-    if pp_plot:
-        mdtext += "- [PhyloP conservation scores comparison](#pp-comp)\n"
-
-    mdtext += "\n"
+    if res["annot"] is not None:
+        mdtext += "- [Site annotation composition](#site-annot)\n"
+    for ct_res in res["con_types"]:
+        mdtext += "- [%s conservation scores comparison](#%s-comp)\n" %(ct_res["con_type"][0].upper() + ct_res["con_type"][1:], ct_res["con_type"].lower())
+    if res["profile_plot"]:
+        mdtext += "- [Positional conservation profiles](#con-profiles)\n"
     mdtext += "\n&nbsp;\n"
 
+    """
+    Test design info.
+
+    """
+
+    if res["paired"]:
+        design_info = "Input and control sites are **paired** (identical site IDs, # pairs = %i), so input and control values are compared via **Wilcoxon signed-rank test** (Pratt method for zero differences). " %(res["c_pairs"])
+        design_info += "**Effect size** = probability that an input site has a higher value than its paired control site (ties count half; 0.5 &rarr; no effect). "
+        design_info += "**Location shift** = median of paired differences (input - control)."
+    else:
+        design_info = "Input and control sites are **unpaired**, so input and control values are compared via **Wilcoxon rank-sum test**. "
+        design_info += "**Effect size** = common language effect size, i.e., probability that a randomly chosen input site has a higher value than a randomly chosen control site (ties count half; 0.5 &rarr; no effect). "
+        design_info += "**Location shift** = median input value - median control value."
+    design_info += " 95%% confidence interval (CI) of location shift from %i bootstrap resamples. Test is %s (set via --wrs-mode)." %(args.n_boot, alt_info_dic[res["alternative"]])
 
     """
     Site lengths statistics table.
@@ -3933,212 +4559,153 @@ by RBPBench (%s, rbpbench con):
 **Table:** Site length statistics for provided BED region files (input and control sites).
 
 """
+    mdtext += table_style %(750)
+    mdtext += "<thead>\n<tr>\n<th>Dataset ID</th>\n<th># sites</th>\n<th>Mean length</th>\n<th>Median length</th>\n<th>Min length</th>\n<th>Max length</th>\n</tr>\n</thead>\n<tbody>\n"
+    len_stats_list = [("Input sites", res["in_len_stats"]), ("Control sites", res["ctrl_len_stats"])]
+    if res["orig_len_stats"]:
+        len_stats_list = [("Input sites", res["orig_len_stats"][0]), ("Control sites", res["orig_len_stats"][1])]
+    for data_id, st in len_stats_list:
+        mdtext += "<tr>\n<td>%s</td>\n<td>%i</td>\n<td>%.2f</td>\n<td>%.2f</td>\n<td>%i</td>\n<td>%i</td>\n</tr>\n" %(data_id, st[0], st[1], st[2], st[3], st[4])
+    mdtext += "</tbody>\n</table>\n"
+    mdtext += "\n**# sites** &rarr; number of genomic sites in dataset, **Mean / Median / Min / Max length** &rarr; site length statistics (nt).\n"
 
-    mdtext += '<table style="max-width: 750px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
-    mdtext += "<thead>\n"
-    mdtext += "<tr>\n"
-    mdtext += "<th>Dataset ID</th>\n"
-    mdtext += "<th># sites</th>\n"
-    mdtext += "<th>Mean length</th>\n"
-    mdtext += "<th>Median length</th>\n"
-    mdtext += "<th>Min length</th>\n"
-    mdtext += "<th>Max length</th>\n"
-    mdtext += "</tr>\n"
-    mdtext += "</thead>\n"
-    mdtext += "<tbody>\n"
-
-    for dataset_id, dataset_stats in stats_dic.items():
-        if dataset_id == "in_regions_stats" or dataset_id == "ctrl_regions_stats":
-            data_id = "Input sites"
-            if dataset_id == "ctrl_regions_stats":
-                data_id = "Control sites"
-            mdtext += "<tr>\n"
-            mdtext += "<td>%s</td>\n" %(data_id)
-            mdtext += "<td>%i</td>\n" %(dataset_stats[0])
-            mdtext += "<td>%.2f</td>\n" %(dataset_stats[1])
-            mdtext += "<td>%.2f</td>\n" %(dataset_stats[2])
-            mdtext += "<td>%i</td>\n" %(dataset_stats[3])
-            mdtext += "<td>%i</td>\n" %(dataset_stats[4])
-            mdtext += "</tr>\n"
-
-    mdtext += "</tbody>\n"
-    mdtext += "</table>\n"
-
-    # mdtext += "\n&nbsp;\n&nbsp;\n"
-    mdtext += "\nColumn IDs have the following meanings: "
-    mdtext += "**Dataset ID** &rarr; dataset ID (input or control), sites provided via --in (input) and --ctrl-in (control), "
-    mdtext += '**# sites** &rarr; number of genomic sites in dataset, '
-    mdtext += "**Mean length** &rarr; mean site length in dataset, "
-    mdtext += "**Median length** &rarr; median site length in dataset, "
-    mdtext += "**Min length** &rarr; minimum site length in dataset, "
-    mdtext += "**Max length** &rarr; maximum site length in dataset." + "\n"
+    if res["orig_len_stats"]:
+        mdtext += "Note that --center-ext %i is set, i.e., scores are taken from windows of length %i nt centered on the site centers (instead of the original sites listed above).\n" %(args.center_ext, 2 * args.center_ext + 1)
+    else:
+        med_in = res["in_len_stats"][2]
+        med_ctrl = res["ctrl_len_stats"][2]
+        if min(med_in, med_ctrl) > 0 and max(med_in, med_ctrl) / min(med_in, med_ctrl) > 1.5:
+            mdtext += "\n**Warning:** median site lengths of input (%.1f nt) and control (%.1f nt) sites differ by more than 1.5-fold. " %(med_in, med_ctrl)
+            mdtext += "Since per-site measures are computed over all site positions (e.g., averages over longer sites are smoothed, maxima over longer sites tend to be higher), length differences can bias the comparison. "
+            mdtext += "Consider using control sites with matching lengths, or --center-ext to compare fixed-size windows around site centers.\n"
     mdtext += "\n&nbsp;\n"
 
-
-    """"
-    PhastCons conservation scores comparison plot.
+    """
+    Annotation composition.
 
     """
 
-    if pc_plot:
-
-        assert "in_phastcons_stats" in stats_dic, "in_phastcons_stats not in stats_dic"
-        assert "ctrl_phastcons_stats" in stats_dic, "ctrl_phastcons_stats not in stats_dic"
-
+    if res["annot"] is not None:
+        rows, tvd, chi2_pval = res["annot"]
         mdtext += """
-## PhastCons conservation scores comparison ### {#pc-comp}
+## Site annotation composition ### {#site-annot}
 
-Distribution of phastCons conservation scores in input and control sites, taking the average conservation
-score for each site (i.e., averaged over all site positions).
+**Table:** Genomic annotation of input and control sites (from --gtf, using %s).
+Since conservation strongly depends on genomic context (e.g. coding regions are more conserved than introns), input and control sites should ideally have a similar annotation composition.
+Total variation distance (TVD) between the two annotation distributions = **%.3f** (0: identical composition, 1: no shared annotations), chi-squared test p-value = %s.
 
-"""
-        # Stats.
-        in_c_sites = stats_dic["in_phastcons_stats"][0]
-        ctrl_c_sites = stats_dic["ctrl_phastcons_stats"][0]
-        in_mean = stats_dic["in_phastcons_stats"][1]
-        ctrl_mean = stats_dic["ctrl_phastcons_stats"][1]
-        in_median = stats_dic["in_phastcons_stats"][2]
-        ctrl_median = stats_dic["ctrl_phastcons_stats"][2]
-        in_min = stats_dic["in_phastcons_stats"][3]
-        ctrl_min = stats_dic["ctrl_phastcons_stats"][3]
-        in_max = stats_dic["in_phastcons_stats"][4]
-        ctrl_max = stats_dic["ctrl_phastcons_stats"][4]
-        c_in_nan_pos = stats_dic["in_phastcons_nan_stats"][0]
-        c_in_non_nan_pos = stats_dic["in_phastcons_nan_stats"][1]
-        c_in_reg_all_nan = stats_dic["in_phastcons_nan_stats"][2]
-        c_in_total_pos = c_in_nan_pos + c_in_non_nan_pos
-        c_ctrl_nan_pos = stats_dic["ctrl_phastcons_nan_stats"][0]
-        c_ctrl_non_nan_pos = stats_dic["ctrl_phastcons_nan_stats"][1]
-        c_ctrl_reg_all_nan = stats_dic["ctrl_phastcons_nan_stats"][2]
-        c_ctrl_total_pos = c_ctrl_nan_pos + c_ctrl_non_nan_pos
+""" %("--tr-list transcripts" if args.tr_list else "the most prominent transcript of each gene", tvd, format_pval_str(chi2_pval))
+        mdtext += table_style %(750)
+        mdtext += "<thead>\n<tr>\n<th>Annotation</th>\n<th># input sites</th>\n<th>% input sites</th>\n<th># control sites</th>\n<th>% control sites</th>\n</tr>\n</thead>\n<tbody>\n"
+        for annot, c_in, p_in, c_ctrl, p_ctrl in rows:
+            mdtext += "<tr>\n<td>%s</td>\n<td>%i</td>\n<td>%.1f</td>\n<td>%i</td>\n<td>%.1f</td>\n</tr>\n" %(annot, c_in, p_in, c_ctrl, p_ctrl)
+        mdtext += "</tbody>\n</table>\n"
+        if tvd > 0.2:
+            mdtext += "\n**Warning:** annotation composition of input and control sites differs substantially (TVD > 0.2). "
+            mdtext += "Differences in conservation might thus (partly) reflect differences in genomic context rather than site-specific conservation. "
+            mdtext += "Consider selecting control sites with a matching annotation composition (e.g. from the same genomic region types).\n"
+        mdtext += "\n&nbsp;\n"
 
-        # NaA percentages.
-        perc_in_nan_sites = (c_in_reg_all_nan / in_c_sites) * 100 if in_c_sites > 0 else 0
-        perc_ctrl_nan_sites = (c_ctrl_reg_all_nan / ctrl_c_sites) * 100 if ctrl_c_sites > 0 else 0
-        perc_in_nan_pos = (c_in_nan_pos / c_in_total_pos) * 100 if c_in_total_pos > 0 else 0
-        perc_ctrl_nan_pos = (c_ctrl_nan_pos / c_ctrl_total_pos) * 100 if c_ctrl_total_pos > 0 else 0
-
-        pc_pval = pc_pval_stats[0]
-        pc_cl_es = pc_pval_stats[2]
-
-        pval_info = "Small test p-values (< 0.05) indicate that input sites have significantly higher conservation scores than control sites."
-        if args.wrs_mode == 2:
-            pval_info = "Small test p-values (< 0.05) indicate that input sites have significantly lower conservation scores than control sites."
-
-        mdtext += '<img src="' + pc_plot_path + '" alt="phastCons scores comparison plot"' + "\n"
-        mdtext += 'title="phastCons scores comparison plot" width="900" />' + "\n"
-        mdtext += """
-**Figure:** Distribution of phastCons conservation scores in input and control sites.
-For each site, the average phastCons score is used (i.e., average over all genomic site positions).
-Wilcoxon rank-sum test p-value = %s (effect size = %s).
-Wilcoxon rank-sum test is applied to check for significant differences between input and control site scores.
-Effect size = common language effect size, i.e., the probability that a randomly chosen input site has a higher score than a randomly chosen control site (ties count half). 0.5 &rarr; no effect, > 0.5 &rarr; input site scores tend to be higher, < 0.5 &rarr; input site scores tend to be lower.
-%s
-Range & interpretation of phastCons (probability of conservation) scores: from 0 to 1, describing probability that a specific nucleotide belongs to a conserved element.
-Note that NaN scoring genomic positions are excluded from calculating average scores.
- # input sites = %i, # control sites = %i, mean input score = %.2f, mean control score = %.2f,
- # median input score = %.2f, median control score = %.2f,
- # min input score = %.2f, min control score = %.2f,
- # max input score = %.2f, max control score = %.2f,
- # NaN input positions = %i (%.2f%%),
- # NaN control positions = %i (%.2f%%),
- # input sites with all NaN positions = %i (%.2f%%),
- # control sites with all NaN positions = %i (%.2f%%).
-
-&nbsp;
-
-""" %(str(pc_pval), str(pc_cl_es), pval_info, in_c_sites, ctrl_c_sites, in_mean, ctrl_mean, in_median, ctrl_median, in_min, ctrl_min, in_max, ctrl_max, c_in_nan_pos, perc_in_nan_pos, c_ctrl_nan_pos, perc_ctrl_nan_pos, c_in_reg_all_nan, perc_in_nan_sites, c_ctrl_reg_all_nan, perc_ctrl_nan_sites)
-
-
-    """"
-    PhyloP conservation scores comparison plot.
+    """
+    Per score type comparisons.
 
     """
 
-    if pp_plot:
+    for ct_res in res["con_types"]:
+        con_type = ct_res["con_type"]
+        cons_thr = ct_res["cons_thr"]
+        acc_thr = ct_res["acc_thr"]
+        main_test = ct_res["main_test"]
+        mdtext += """
+## %s conservation scores comparison ### {#%s-comp}
 
-        assert "in_phylop_stats" in stats_dic, "in_phylop_stats not in stats_dic"
-        assert "ctrl_phylop_stats" in stats_dic, "ctrl_phylop_stats not in stats_dic"
+""" %(con_type[0].upper() + con_type[1:], con_type.lower())
+
+        mdtext += '<img src="' + plot_path(ct_res["plot_name"]) + '" alt="%s scores comparison plot"' %(con_type) + "\n"
+        mdtext += 'title="%s scores comparison plot" width="700" />' %(con_type) + "\n"
+
+        if con_type == "phastCons":
+            score_info = "Range & interpretation of phastCons (probability of conservation) scores: from 0 to 1, describing the probability that a specific nucleotide belongs to a conserved element."
+        else:
+            score_info = "Range & interpretation of phyloP (phylogenetic p-values) scores: positive scores indicate conservation (slower evolution than expected), negative scores indicate acceleration (faster evolution than expected), zero scores indicate neutral evolution."
+
+        c_in_nan, c_in_pos, c_in_all_nan, c_in_sites = ct_res["nan_stats"]["in"]
+        c_ctrl_nan, c_ctrl_pos, c_ctrl_all_nan, c_ctrl_sites = ct_res["nan_stats"]["ctrl"]
 
         mdtext += """
-## PhyloP conservation scores comparison ### {#pp-comp}
-
-Distribution of phyloP conservation scores in input and control sites, taking the average conservation
-score for each site (i.e., averaged over all site positions).
-
-"""
-        # Stats.
-        in_c_sites = stats_dic["in_phylop_stats"][0]
-        ctrl_c_sites = stats_dic["ctrl_phylop_stats"][0]
-        in_mean = stats_dic["in_phylop_stats"][1]
-        ctrl_mean = stats_dic["ctrl_phylop_stats"][1]
-        in_median = stats_dic["in_phylop_stats"][2]
-        ctrl_median = stats_dic["ctrl_phylop_stats"][2]
-        in_min = stats_dic["in_phylop_stats"][3]
-        ctrl_min = stats_dic["ctrl_phylop_stats"][3]
-        in_max = stats_dic["in_phylop_stats"][4]
-        ctrl_max = stats_dic["ctrl_phylop_stats"][4]
-        c_in_nan_pos = stats_dic["in_phylop_nan_stats"][0]
-        c_in_non_nan_pos = stats_dic["in_phylop_nan_stats"][1]
-        c_in_reg_all_nan = stats_dic["in_phylop_nan_stats"][2]
-        c_in_total_pos = c_in_nan_pos + c_in_non_nan_pos
-        c_ctrl_nan_pos = stats_dic["ctrl_phylop_nan_stats"][0]
-        c_ctrl_non_nan_pos = stats_dic["ctrl_phylop_nan_stats"][1]
-        c_ctrl_reg_all_nan = stats_dic["ctrl_phylop_nan_stats"][2]
-        c_ctrl_total_pos = c_ctrl_nan_pos + c_ctrl_non_nan_pos
-
-        # NaA percentages.
-        perc_in_nan_sites = (c_in_reg_all_nan / in_c_sites) * 100 if in_c_sites > 0 else 0
-        perc_ctrl_nan_sites = (c_ctrl_reg_all_nan / ctrl_c_sites) * 100 if ctrl_c_sites > 0 else 0
-        perc_in_nan_pos = (c_in_nan_pos / c_in_total_pos) * 100 if c_in_total_pos > 0 else 0
-        perc_ctrl_nan_pos = (c_ctrl_nan_pos / c_ctrl_total_pos) * 100 if c_ctrl_total_pos > 0 else 0
-
-        pp_pval = pp_pval_stats[0]
-        pp_cl_es = pp_pval_stats[2]
-
-        pval_info = "Small test p-values (< 0.05) indicate that input sites have significantly higher conservation scores than control sites."
-        if args.wrs_mode == 2:
-            pval_info = "Small test p-values (< 0.05) indicate that input sites have significantly lower conservation scores than control sites."
-
-        mdtext += '<img src="' + pp_plot_path + '" alt="phyloP scores comparison plot"' + "\n"
-        mdtext += 'title="phyloP scores comparison plot" width="900" />' + "\n"
-        mdtext += """
-**Figure:** Distribution of phyloP conservation scores in input and control sites.
-For each site, the average phyloP score is used (i.e., average over all genomic site positions).
-Wilcoxon rank-sum test p-value = %s (effect size = %s).
-Wilcoxon rank-sum test is applied to check for significant differences between input and control site scores.
-Effect size = common language effect size, i.e., the probability that a randomly chosen input site has a higher score than a randomly chosen control site (ties count half). 0.5 &rarr; no effect, > 0.5 &rarr; input site scores tend to be higher, < 0.5 &rarr; input site scores tend to be lower.
+**Figure:** Distribution of %s values (%s) in input and control sites (--con-stat).
+%s test p-value = %s (effect size = %.3f, location shift = %.4g, 95%% CI: %.4g to %.4g).
 %s
-Range & interpretation of phyloP (phylogenetic p-values) scores: positive scores indicate conservation (slower evolution than expected). The higher the positive number, the more conserved and constrained the base is. Negative scores indicate acceleration or fast-evolving regions (faster than expected). Zero scores indicate neutral evolution.
-Note that NaN scoring genomic positions are excluded from calculating average scores.
- # input sites = %i, # control sites = %i, mean input score = %.2f, mean control score = %.2f,
- # median input score = %.2f, median control score = %.2f,
- # min input score = %.2f, min control score = %.2f,
- # max input score = %.2f, max control score = %.2f,
- # NaN input positions = %i (%.2f%%),
- # NaN control positions = %i (%.2f%%),
- # input sites with all NaN positions = %i (%.2f%%),
- # control sites with all NaN positions = %i (%.2f%%).
+%s
+NaN scoring positions are excluded from per-site measures (sites with only NaN positions are excluded from comparisons):
+number of NaN input positions = %i (%.2f%%), number of NaN control positions = %i (%.2f%%),
+number of input sites with all NaN positions = %i, number of control sites with all NaN positions = %i.
 
 &nbsp;
 
-""" %(str(pp_pval), str(pp_cl_es), pval_info, in_c_sites, ctrl_c_sites, in_mean, ctrl_mean, in_median, ctrl_median, in_min, ctrl_min, in_max, ctrl_max, c_in_nan_pos, perc_in_nan_pos, c_ctrl_nan_pos, perc_ctrl_nan_pos, c_in_reg_all_nan, perc_in_nan_sites, c_ctrl_reg_all_nan, perc_ctrl_nan_sites)
+""" %(get_con_measure_label(res["main_measure"], cons_thr, acc_thr).lower(), con_type,
+      "Wilcoxon signed-rank" if res["paired"] else "Wilcoxon rank-sum",
+      format_pval_str(main_test["pval"]), main_test["eff_size"], main_test["med_diff"], main_test["ci_low"], main_test["ci_high"],
+      design_info, score_info,
+      c_in_nan, (c_in_nan / c_in_pos * 100) if c_in_pos else 0.0,
+      c_ctrl_nan, (c_ctrl_nan / c_ctrl_pos * 100) if c_ctrl_pos else 0.0,
+      c_in_all_nan, c_ctrl_all_nan)
 
+        mdtext += """
+**Table:** Comparison of input and control sites for different per-site %s measures (all positions of a site are used, NaN positions excluded).
+**Mean score**: average score over site positions, **Maximum score**: highest score in site, **Fraction of conserved positions**: fraction of site positions with score >= %s (--%s-thr)%s.
+Location shift (with 95%% CI) is median-based (see figure legend), i.e., it can be 0 if most site values are 0 (e.g. many non-conserved positions), even if mean values differ.
+Note that p-values are not corrected for testing several measures.
 
-    # Convert mdtext to html.
+""" %(con_type, str(cons_thr), con_type.lower(),
+      ", **Fraction of accelerated positions**: fraction of site positions with score <= %s (i.e., faster evolution than expected; effect sizes > 0.5 mean input sites have more accelerated positions)" %(str(acc_thr)) if acc_thr is not None else "")
+
+        mdtext += '<table style="max-width: 1500px; width: 100%; border-collapse: collapse; line-height: 1.2;">' + "\n"
+        mdtext += "<thead>\n<tr>\n"
+        for col in ["Measure", "# input", "# control", "Mean input", "Mean control", "Median input", "Median control", "Location shift", "95% CI", "Effect size", "p-value"]:
+            mdtext += "<th>%s</th>\n" %(col)
+        mdtext += "</tr>\n</thead>\n<tbody>\n"
+        for t in ct_res["tests"]:
+            label = get_con_measure_label(t["measure"], cons_thr, acc_thr)
+            if t["measure"] == res["main_measure"]:
+                label = "<b>%s</b>" %(label)
+            mdtext += "<tr>\n"
+            mdtext += "<td>%s</td>\n<td>%i</td>\n<td>%i</td>\n" %(label, t["n_in"], t["n_ctrl"])
+            mdtext += "<td>%.4g</td>\n<td>%.4g</td>\n" %(t["mean_in"], t["mean_ctrl"])
+            mdtext += "<td>%.4g</td>\n<td>%.4g</td>\n<td>%.4g</td>\n" %(t["median_in"], t["median_ctrl"], t["med_diff"])
+            mdtext += '<td style="white-space: nowrap;">%.4g to %.4g</td>\n<td>%.3f</td>\n<td style="white-space: nowrap;">%s</td>\n' %(t["ci_low"], t["ci_high"], t["eff_size"], format_pval_str(t["pval"]))
+            mdtext += "</tr>\n"
+        mdtext += "</tbody>\n</table>\n"
+        mdtext += "\n&nbsp;\n"
+
+    """
+    Positional profiles.
+
+    """
+
+    if res["profile_plot"]:
+        mdtext += """
+## Positional conservation profiles ### {#con-profiles}
+
+"""
+        mdtext += '<img src="' + plot_path(res["profile_plot"]) + '" alt="Positional conservation profiles"' + "\n"
+        mdtext += 'title="Positional conservation profiles" width="800" />' + "\n"
+        mdtext += """
+**Figure:** Mean conservation scores (lines) with 95%% confidence intervals (bands) at each position relative to the site centers (+- %i nt, set via --profile-ext),
+for input (blue) and control (orange) sites. Positions are strand-aware (5' &rarr; 3', i.e., minus strand sites are reversed).
+Gray shaded region: median input site length centered on 0 (if shorter than profile window). NaN scoring positions are excluded.
+Profiles help to locate where conservation differences occur (e.g. a conserved core in the site center, or a change in conservation at a site border).
+Profile values are also output to con_profiles.tsv.
+
+&nbsp;
+
+""" %(args.profile_ext)
+
     md2html = markdown(mdtext, extensions=['attr_list', 'tables'])
-
-    # OUTMD = open(md_out,"w")
-    # OUTMD.write("%s\n" %(mdtext))
-    # OUTMD.close()
-
-    # Add report link style.
     html_head = html_head.replace("<!-- toc-style -->", REPORT_LINK_CSS).replace("<!-- toc-panel -->", "")
-
     html_content = html_head + md2html + html_tail
-    OUTHTML = open(html_out,"w")
-    OUTHTML.write("%s\n" %(html_content))
-    OUTHTML.close()
+    with open(html_out, "w") as OUTHTML:
+        OUTHTML.write("%s\n" %(html_content))
 
 
 ################################################################################
@@ -4248,409 +4815,6 @@ def map_transcript_to_genomic(tr_s, tr_e, tr_pol, exon_coords, tx_start, tx_end,
         tx_pos += exon_len
 
     return genomic_ranges
-
-
-################################################################################
-
-def compare_conservation_scores(args,
-                                in_regions_dic, control_regions_dic, 
-                                benchlib_path,
-                                pc_bw=False,
-                                pp_bw=False,
-                                html_report_out="report.rbpbench_con.html",
-                                in_con_sc_name="in_regions.avg_con_sc.tsv",
-                                ctrl_con_sc_name="control_regions.avg_con_sc.tsv",
-                                pc_plot_name="phastCons_scores.png",
-                                pp_plot_name="phyloP_scores.png"):
-    """
-    Extract and compare phylogenomic conservation scores for given genomic input 
-    and control sites.
-
-    in_regions_dic / control_regions_dic format:
-    {region_id: [chr_id, start, end, strand]} with 0-based start.
-
-    """
-
-    assert in_regions_dic, "in_regions_dic empty"
-    assert control_regions_dic, "control_regions_dic empty"
-    assert pc_bw or pp_bw, "No conservation scores provided. Please provide --phastcons and/or --phylop files"
-    assert os.path.exists(args.out_folder), "given --out folder \"%s\" not found" % (args.out_folder)
-    if pc_bw:
-        assert os.path.exists(pc_bw), "given --phastcons file \"%s\" not found" % (pc_bw)
-    if pp_bw:
-        assert os.path.exists(pp_bw), "given --phylop file \"%s\" not found" % (pp_bw)
-
-    import pyBigWig
-
-    # Get region length stats.
-    in_regions_stats = get_region_dic_stats(in_regions_dic)
-    ctrl_regions_stats = get_region_dic_stats(control_regions_dic)
-
-    stats_dic = {}
-    stats_dic["in_regions_stats"] = in_regions_stats
-    stats_dic["ctrl_regions_stats"] = ctrl_regions_stats
-
-    in_reg_avg_phastcons_dic = {}
-    in_reg_avg_phylop_dic = {}
-    ctrl_reg_avg_phastcons_dic = {}
-    ctrl_reg_avg_phylop_dic = {}
-
-    pc_plot_path = os.path.join(args.out_folder, pc_plot_name)
-    pp_plot_path = os.path.join(args.out_folder, pp_plot_name)
-    html_report_path = os.path.join(args.out_folder, html_report_out)
-
-    # Remove old plots and HTML report.
-    if os.path.exists(pc_plot_path):
-        os.remove(pc_plot_path)
-    if os.path.exists(pp_plot_path):
-        os.remove(pp_plot_path)
-    if os.path.exists(html_report_path):
-        os.remove(html_report_path)
-
-    # Wilcoxon rank-sum test / Mann Whitney U test mode.
-    wrs_alt_hypo = "greater"
-    if args.wrs_mode == 1:
-        wrs_alt_hypo = "greater"
-        print("Check if --in sites have significantly higher conservation scores ... ")
-    elif args.wrs_mode == 2:
-        wrs_alt_hypo = "less"
-        print("Check if --in sites have significantly lower conservation scores ... ")
-    else:
-        assert False, "Invalid Wilcoxon rank-sum (Mann Whitney U) test mode: %i" %(args.wrs_mode)
-
-
-    pc_pval = 1.0
-    pp_pval = 1.0
-
-
-    """
-    PhastCons conservation scores.
-
-    """
-
-    pc_pval, pc_rbc_es, pc_cl_es = None, None, None
-
-    if pc_bw:
-
-        print("Read in phastCons conservation scores ... ")
-
-        pc_bw_data = pyBigWig.open(pc_bw)
-
-        c_in_nan_pos = 0
-        c_in_non_nan_pos = 0
-        c_ctrl_nan_pos = 0
-        c_ctrl_non_nan_pos = 0
-        c_in_reg_all_nan = 0
-        c_ctrl_reg_all_nan = 0
-
-        for reg_id, reg_info in in_regions_dic.items():
-
-            chr_id = reg_info[0]
-            start = reg_info[1]
-            end = reg_info[2]
-
-            try:
-                # Get conservation scores for the region.
-                scores = pc_bw_data.values(chr_id, start, end, numpy=False)
-                scores_no_nan = []
-                for s in scores:
-                    if np.isnan(s):
-                        c_in_nan_pos += 1
-                    else:
-                        c_in_non_nan_pos += 1
-                        scores_no_nan.append(s)
-                if scores_no_nan:
-                    avg_score = statistics.mean(scores_no_nan)
-                    in_reg_avg_phastcons_dic[reg_id] = [avg_score, len(scores_no_nan)]
-                else:
-                    c_in_reg_all_nan += 1
-
-                # # Convert NaN values to 0.0.
-                # scores = [0.0 if np.isnan(s) else s for s in scores]
-                # avg_score = statistics.mean(scores) if scores else 0.0
-                # in_reg_avg_phastcons_dic[reg_id] = avg_score
-
-            except RuntimeError:
-                print(f"Skipping --in site {chr_id}:{start}-{end} (coordinates not in bigWig)")
-
-        for reg_id, reg_info in control_regions_dic.items():
-
-            chr_id = reg_info[0]
-            start = reg_info[1]
-            end = reg_info[2]
-
-            try:
-                # Get conservation scores for the region.
-                scores = pc_bw_data.values(chr_id, start, end, numpy=False)
-                scores_no_nan = []
-                for s in scores:
-                    if np.isnan(s):
-                        c_ctrl_nan_pos += 1
-                    else:
-                        c_ctrl_non_nan_pos += 1
-                        scores_no_nan.append(s)
-                if scores_no_nan:
-                    avg_score = statistics.mean(scores_no_nan)
-                    ctrl_reg_avg_phastcons_dic[reg_id] = [avg_score, len(scores_no_nan)]
-                else:
-                    c_ctrl_reg_all_nan += 1
-
-            except RuntimeError:
-                print(f"Skipping --ctrl-in site {chr_id}:{start}-{end} (coordinates not in bigWig)")
-
-        pc_bw_data.close()
-
-        print("# Non-NaN positions (phastCons) in --in:      %i" %(c_in_non_nan_pos))
-        print("# Non-NaN positions (phastCons) in --ctrl-in: %i" %(c_ctrl_non_nan_pos))
-        print("# NaN positions (phastCons) in --in:          %i" %(c_in_nan_pos))
-        print("# NaN positions (phastCons) in --ctrl-in:     %i" %(c_ctrl_nan_pos))
-        print("# Regions with all NaN in --in:               %i" %(c_in_reg_all_nan))
-        print("# Regions with all NaN in --ctrl-in:          %i" %(c_ctrl_reg_all_nan))
-
-        stats_dic["in_phastcons_nan_stats"] = (c_in_nan_pos, c_in_non_nan_pos, c_in_reg_all_nan, len(in_regions_dic))
-        stats_dic["ctrl_phastcons_nan_stats"] = (c_ctrl_nan_pos, c_ctrl_non_nan_pos, c_ctrl_reg_all_nan, len(control_regions_dic))
-
-        # Make violin plot.
-        print("Create plot ... ")
-
-        in_scores = []
-        for reg_id, reg_info in in_regions_dic.items():
-            if reg_id in in_reg_avg_phastcons_dic:
-                in_scores.append(in_reg_avg_phastcons_dic[reg_id][0])
-        control_scores = []
-        for reg_id, reg_info in control_regions_dic.items():
-            if reg_id in ctrl_reg_avg_phastcons_dic:
-                control_scores.append(ctrl_reg_avg_phastcons_dic[reg_id][0])
-
-        assert in_scores, "no valid --in scores found for phastCons"
-        assert control_scores, "no valid --ctrl-in scores found for phastCons"
-
-        # Compare distributions.
-        stat, pc_pval = mann_whitney_u_test(in_scores, control_scores, alternative=wrs_alt_hypo)
-        # Round p-value to 4 significant digits.
-        pc_pval = round_to_n_significant_digits_v2(pc_pval, 4,
-                                                   min_val=0.0)
-        # Get effect sizes.
-        pc_rbc_es, pc_cl_es = get_eff_sizes(in_scores, control_scores, stat,
-                                            round=True, round_n=4)
-
-        print(f"Wilcoxon rank-sum test: U = {stat:.2f}, p = {pc_pval:.4g}")
-        print(f"Effect size (common language) = {pc_cl_es}")
-
-        create_con_sc_violin_plot(in_scores, control_scores, pc_plot_path, 
-                                  pval=pc_pval,
-                                  cl_es=pc_cl_es,
-                                  con_type="phastCons",
-                                  add_pval=True,
-                                  plot_title=False,
-                                  plot_pdf=args.plot_pdf)
-
-    """
-    PhyloP conservation scores.
-
-    """
-
-    pp_pval, pp_rbc_es, pp_cl_es = None, None, None
-
-    if pp_bw:
-
-        print("Read in phyloP conservation scores ... ")
-
-        pp_bw_data = pyBigWig.open(pp_bw)
-
-        c_in_nan_pos = 0
-        c_in_non_nan_pos = 0
-        c_ctrl_nan_pos = 0
-        c_ctrl_non_nan_pos = 0
-        c_in_reg_all_nan = 0
-        c_ctrl_reg_all_nan = 0
-
-        for reg_id, reg_info in in_regions_dic.items():
-
-            chr_id = reg_info[0]
-            start = reg_info[1]
-            end = reg_info[2]
-
-            try:
-                # Get conservation scores for the region.
-                scores = pp_bw_data.values(chr_id, start, end, numpy=False)
-                scores_no_nan = []
-                for s in scores:
-                    if np.isnan(s):
-                        c_in_nan_pos += 1
-                    else:
-                        c_in_non_nan_pos += 1
-                        scores_no_nan.append(s)
-                if scores_no_nan:
-                    avg_score = statistics.mean(scores_no_nan)
-                    in_reg_avg_phylop_dic[reg_id] = [avg_score, len(scores_no_nan)]
-                else:
-                    c_in_reg_all_nan += 1
-
-            except RuntimeError:
-                print(f"Skipping --in site {chr_id}:{start}-{end} (coordinates not in bigWig)")
-
-        for reg_id, reg_info in control_regions_dic.items():
-
-            chr_id = reg_info[0]
-            start = reg_info[1]
-            end = reg_info[2]
-
-            try:
-                # Get conservation scores for the region.
-                scores = pp_bw_data.values(chr_id, start, end, numpy=False)
-                scores_no_nan = []
-                for s in scores:
-                    if np.isnan(s):
-                        c_ctrl_nan_pos += 1
-                    else:
-                        c_ctrl_non_nan_pos += 1
-                        scores_no_nan.append(s)
-                if scores_no_nan:
-                    avg_score = statistics.mean(scores_no_nan)
-                    ctrl_reg_avg_phylop_dic[reg_id] = [avg_score, len(scores_no_nan)]
-                else:
-                    c_ctrl_reg_all_nan += 1
-                
-            except RuntimeError:
-                print(f"Skipping --ctrl-in site {chr_id}:{start}-{end} (coordinates not in bigWig)")
-
-        pp_bw_data.close()
-
-        print("# Non-NaN positions (phyloP) in --in:      %i" %(c_in_non_nan_pos))
-        print("# Non-NaN positions (phyloP) in --ctrl-in: %i" %(c_ctrl_non_nan_pos))
-        print("# NaN positions (phyloP) in --in:          %i" %(c_in_nan_pos))
-        print("# NaN positions (phyloP) in --ctrl-in:     %i" %(c_ctrl_nan_pos))
-        print("# Regions with all NaN in --in:            %i" %(c_in_reg_all_nan))
-        print("# Regions with all NaN in --ctrl-in:       %i" %(c_ctrl_reg_all_nan))
-
-        stats_dic["in_phylop_nan_stats"] = (c_in_nan_pos, c_in_non_nan_pos, c_in_reg_all_nan, len(in_regions_dic))
-        stats_dic["ctrl_phylop_nan_stats"] = (c_ctrl_nan_pos, c_ctrl_non_nan_pos, c_ctrl_reg_all_nan, len(control_regions_dic))
-
-        # Make violin plot.
-        print("Create plot ... ")
-
-        in_scores = []
-        for reg_id, reg_info in in_regions_dic.items():
-            if reg_id in in_reg_avg_phylop_dic:
-                in_scores.append(in_reg_avg_phylop_dic[reg_id][0])
-        control_scores = []
-        for reg_id, reg_info in control_regions_dic.items():
-            if reg_id in ctrl_reg_avg_phylop_dic:
-                control_scores.append(ctrl_reg_avg_phylop_dic[reg_id][0])
-
-        assert in_scores, "no valid --in scores found for phyloP"
-        assert control_scores, "no valid --ctrl-in scores found for phyloP"
-
-        # Compare distributions.
-        stat, pp_pval = mann_whitney_u_test(in_scores, control_scores, alternative=wrs_alt_hypo)
-        # Round p-value to 4 significant digits.
-        pp_pval = round_to_n_significant_digits_v2(pp_pval, 4,
-                                                   min_val=0.0)
-        
-        # Get effect sizes.
-        pp_rbc_es, pp_cl_es = get_eff_sizes(in_scores, control_scores, stat,
-                                            round=True, round_n=4)
-
-        print(f"Wilcoxon rank-sum test: U = {stat:.2f}, p = {pp_pval:.4g}")
-        print(f"Effect size (common language) = {pp_cl_es}")
-
-        create_con_sc_violin_plot(in_scores, control_scores, pp_plot_path, 
-                                  pval=pp_pval,
-                                  cl_es=pp_cl_es,
-                                  con_type="phyloP",
-                                  add_pval=True,
-                                  plot_title=False,
-                                  plot_pdf=args.plot_pdf)
-
-    pc_pval_stats = False
-    pp_pval_stats = False
-
-    if pc_bw:
-        in_phastcons_stats = get_val_dic_stats(in_reg_avg_phastcons_dic)
-        ctrl_phastcons_stats = get_val_dic_stats(ctrl_reg_avg_phastcons_dic)
-        stats_dic["in_phastcons_stats"] = in_phastcons_stats
-        stats_dic["ctrl_phastcons_stats"] = ctrl_phastcons_stats
-
-        pc_pval_stats = [pc_pval, pc_rbc_es, pc_cl_es]
-
-    if pp_bw:
-        in_phylop_stats = get_val_dic_stats(in_reg_avg_phylop_dic)
-        ctrl_phylop_stats = get_val_dic_stats(ctrl_reg_avg_phylop_dic)
-        stats_dic["in_phylop_stats"] = in_phylop_stats
-        stats_dic["ctrl_phylop_stats"] = ctrl_phylop_stats
-
-        pp_pval_stats = [pp_pval, pp_rbc_es, pp_cl_es] 
-
-    """
-    Create report.
-
-    """
-
-    print("Create HTML report ... ")
-
-    con_generate_html_report(args, stats_dic, benchlib_path,
-                             html_report_out=html_report_out,
-                             pc_plot_name=pc_plot_name,
-                             pp_plot_name=pp_plot_name,
-                             pc_pval_stats=pc_pval_stats,
-                             pp_pval_stats=pp_pval_stats)
-
-    """
-    Output site conservation scores.
-
-    """
-
-    print("Output site conservation scores ... ")
-
-    in_reg_con_sc_out = os.path.join(args.out_folder, in_con_sc_name)
-    ctrl_reg_con_sc_out = os.path.join(args.out_folder, ctrl_con_sc_name)
-
-    SCOUT = open(in_reg_con_sc_out, "w")
-    SCOUT.write("site_id\tchr_id\tsite_s\tsite_e\tsite_length\tavg_phastcons_sc\tc_nan_pos_phastcons\tavg_phylop_sc\tc_nan_pos_phylop\n")
-
-    for reg_id, reg_info in in_regions_dic.items():
-        chr_id = reg_info[0]
-        start = reg_info[1]
-        end = reg_info[2]
-        reg_len = end - start
-        avg_phastcons = "NaN"
-        avg_phylop = "NaN"
-        c_nan_pos_phastcons = str(reg_len)
-        c_nan_pos_phylop = str(reg_len)
-        if reg_id in in_reg_avg_phastcons_dic:
-            avg_phastcons = str(in_reg_avg_phastcons_dic[reg_id][0])
-            c_nan_pos_phastcons = str(reg_len - in_reg_avg_phastcons_dic[reg_id][1])
-        if reg_id in in_reg_avg_phylop_dic:
-            avg_phylop = str(in_reg_avg_phylop_dic[reg_id][0])
-            c_nan_pos_phylop = str(reg_len - in_reg_avg_phylop_dic[reg_id][1])
-        row_str = "%s\t%s\t%i\t%i\t%i\t%s\t%s\t%s\t%s\n" % (reg_id, chr_id, start, end, reg_len, avg_phastcons, c_nan_pos_phastcons, avg_phylop, c_nan_pos_phylop)
-        SCOUT.write("%s" % (row_str))
-
-    SCOUT.close()
-
-    SCOUT = open(ctrl_reg_con_sc_out, "w")
-    SCOUT.write("site_id\tchr_id\tsite_s\tsite_e\tsite_length\tavg_phastcons_sc\tc_nan_pos_phastcons\tavg_phylop_sc\tc_nan_pos_phylop\n")
-
-    for reg_id, reg_info in control_regions_dic.items():
-        chr_id = reg_info[0]
-        start = reg_info[1]
-        end = reg_info[2]
-        reg_len = end - start
-        avg_phastcons = "NaN"
-        avg_phylop = "NaN"
-        c_nan_pos_phastcons = str(reg_len)
-        c_nan_pos_phylop = str(reg_len)
-        if reg_id in ctrl_reg_avg_phastcons_dic:
-            avg_phastcons = str(ctrl_reg_avg_phastcons_dic[reg_id][0])
-            c_nan_pos_phastcons = str(reg_len - ctrl_reg_avg_phastcons_dic[reg_id][1])
-        if reg_id in ctrl_reg_avg_phylop_dic:
-            avg_phylop = str(ctrl_reg_avg_phylop_dic[reg_id][0])
-            c_nan_pos_phylop = str(reg_len - ctrl_reg_avg_phylop_dic[reg_id][1])
-        row_str = "%s\t%s\t%i\t%i\t%i\t%s\t%s\t%s\t%s\n" % (reg_id, chr_id, start, end, reg_len, avg_phastcons, c_nan_pos_phastcons, avg_phylop, c_nan_pos_phylop)
-        SCOUT.write("%s" % (row_str))
-
-    SCOUT.close()
 
 
 ################################################################################
