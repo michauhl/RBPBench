@@ -5147,7 +5147,7 @@ def setup_argument_parser():
 
     """
     p_oe = subparsers.add_parser('optex',
-                                  help='Investigate optimal extension')
+                                  help='Motif positions + optimal extension of sites')
     p_oe.set_defaults(which='optex')
     # Add required arguments group.
     p_oem = p_oe.add_argument_group("required arguments")
@@ -5157,38 +5157,153 @@ def setup_argument_parser():
                    type=str,
                    metavar='str',
                    required=True,
-                   help="Genomic RBP binding sites (peak regions) file in BED format (also positives + negatives)")
-    p_oem.add_argument("--rbp-id",
-                   dest="rbp_id",
-                   type=str,
-                   metavar='str',
-                   required=True,
-                   help = "Provide RBP ID to define RBP motifs used for search")
+                   help="Genomic RBP binding sites (peak regions) file in BED format")
     p_oem.add_argument("--genome",
                    dest="in_genome",
                    type=str,
                    metavar='str',
                    required = True,
                    help = "Genomic sequences file (currently supported formats: FASTA)")
-    # Optional arguments.
+    p_oem.add_argument("--out",
+                   dest="out_folder",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Results output folder")
+    # Motif definition.
+    p_oe.add_argument("--rbp-id",
+                   dest="rbp_id",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help = "Provide RBP ID to use all motifs of this RBP from motif database (--motif-db or --custom-db) for search. If --user-meme or --user-cm is given, --rbp-id is used as name for the user motifs. Motifs need to be specified via --rbp-id, --motif-ids, --regex, --user-meme, or --user-cm")
+    p_oe.add_argument("--motif-ids",
+                   dest="motif_ids",
+                   type=str,
+                   metavar='str',
+                   nargs='+',
+                   default=False,
+                   help="Provide one or more motif IDs from motif database (--motif-db or --custom-db) to use for search, e.g. --motif-ids PUM2_1 PUM2_2 (sequence, structure, or regex motifs)")
+    p_oe.add_argument("--regex",
+                   dest="regex",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Provide regular expression (regex) DNA motif to use for search, e.g. --regex AAACCC, --regex 'C[ACGT]AC[AC]'. IUPAC code is also supported (e.g. AAARN). Alternatively, supply structure pattern, e.g. AA((((ARA))))AA")
     p_oe.add_argument("--user-meme",
                    dest="user_meme",
                    type=str,
                    metavar='str',
                    default = False,
-                   help = "Provide MEME/DREME motif format file (plain text format, not XML) containing sequence motif(s) to be used as search motifs")
+                   help = "Provide MEME/DREME motif format file (plain text format, not XML) containing sequence motif(s) to be used for search")
     p_oe.add_argument("--user-cm",
                    dest="user_cm",
                    type=str,
                    metavar='str',
                    default = False,
-                   help = "Provide covariance model (.cm) file containing covariance model(s) to be used as search motifs")
+                   help = "Provide covariance model (.cm) file containing covariance model(s) to be used for search")
     p_oe.add_argument("--motif-db",
                    dest="motif_db",
                    type=int,
                    default=1,
                    choices=[1, 2, 11, 12, 13],
-                   help="Built-in motif database to use. 1: compact set of curated human RBP motifs with at most 2 sequence + 2 structure motifs per RBP (301 RBPs, 440 motifs, \"human_rbp_motifs_compact\"), 2: all curated human RBP motifs (301 RBPs, 821 motifs, \"human_rbp_motifs_comprehensive\"). Databases of earlier RBPBench versions: 11: previous database 1 (257 RBPs, 599 motifs, \"catrapid_omics_v2.1_human_6plus_ext\"), 12: previous database 2 (11 + ucRBP motifs + Rfam structure motifs, 279 RBPs, 627 motifs, \"catrapid_omics_v2.1_human_6plus_ext_ucrbps\"), 13: previous database 3 (RNAcompete motifs from Ray et al. 2013, 80 RBPs, 102 motifs, \"ray2013_human_rbps_rnacompete\") (default: 1)")
+                   help="Built-in motif database to use for --rbp-id / --motif-ids (see rbpbench search --motif-db for details) (default: 1)")
+    p_oe.add_argument("--custom-db",
+                   dest="custom_db",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Provide custom motif database folder to use for --rbp-id / --motif-ids (see rbpbench search --custom-db for details)")
+    # Profile + extension settings.
+    p_oe.add_argument("--anchor",
+                   dest="anchor",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Set anchor position of input sites for motif hit position plots. 1: site center. 2: site upstream end (5' end). 3: site downstream end (3' end) (default: 1)")
+    p_oe.add_argument("--flank-ext",
+                   dest="flank_ext",
+                   type=int,
+                   metavar='int',
+                   default=100,
+                   help="Extend input sites by --flank-ext nt up- and downstream to investigate motif hit positions (i.e., maximum extension investigated) (default: 100)")
+    p_oe.add_argument("--bin-size",
+                   dest="bin_size",
+                   type=int,
+                   metavar='int',
+                   default=5,
+                   help="Bin size (nt) of motif hit position profiles (default: 5)")
+    p_oe.add_argument("--ext-frac",
+                   dest="ext_frac",
+                   type=float,
+                   metavar='float',
+                   default=0.9,
+                   help="Recommended extension (for each side) is the smallest extension capturing --ext-frac of the maximum excess flank motif hits (observed - expected hits) (default: 0.9)")
+    p_oe.add_argument("--ext-pval",
+                   dest="ext_pval",
+                   type=float,
+                   metavar='float',
+                   default=0.05,
+                   help="Flank motif hit excess p-value threshold. If flank excess p-value > --ext-pval, recommended extension for this side is set to 0 (default: 0.05)")
+    p_oe.add_argument("--ext-bg",
+                   dest="ext_bg",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Set expected (background) flank motif hits for extension recommendation. 1: motif hit rate in distal flank half (extensions > --flank-ext / 2), i.e., local genomic background (accounts for motif-rich genomic contexts like 3'UTRs, candidate extensions <= --flank-ext / 2). 2: motif hits in dinucleotide-shuffled windows (default: 1)")
+    p_oe.add_argument("--no-mask",
+                   dest="no_mask",
+                   default = False,
+                   action = "store_true",
+                   help = "Do not exclude flank positions overlapping other input sites (same strand). By default, these positions are excluded, so motifs of neighboring sites are not counted as flank motifs (default: False)")
+    p_oe.add_argument("--allow-overlaps",
+                   dest="allow_overlaps",
+                   default = False,
+                   action = "store_true",
+                   help = "Count overlapping motif hits separately. By default, overlapping hits of a motif are resolved by score (best hit kept), and overlapping hits of different motifs are merged for combined statistics (default: False)")
+    p_oe.add_argument("--bg-shuff-k",
+                   dest="bg_shuff_k",
+                   type=int,
+                   metavar='int',
+                   default=2,
+                   help="k-nucleotide shuffling of site windows to get expected motif hit counts (k-mer size preserved by shuffling) (default: 2)")
+    p_oe.add_argument("--bg-shuff-n",
+                   dest="bg_shuff_n",
+                   type=int,
+                   metavar='int',
+                   default=5,
+                   help="Number of shuffled copies per site window to get expected motif hit counts (default: 5)")
+    p_oe.add_argument("--n-boot",
+                   dest="n_boot",
+                   type=int,
+                   metavar='int',
+                   default=1000,
+                   help="Number of bootstrap resamples (of input sites) for confidence intervals + extension p-values (default: 1000)")
+    p_oe.add_argument("--random-seed",
+                   dest="random_seed",
+                   type=int,
+                   metavar='int',
+                   default=1,
+                   help="Random seed for shuffling + bootstrapping (default: 1)")
+    # Site scores.
+    p_oe.add_argument("--bed-score-col",
+                   dest="bed_score_col",
+                   type=int,
+                   metavar='int',
+                   default=5,
+                   help="--in BED score column used for site score filtering (--bed-sc-thr) and site score dependence statistics (assuming higher score == better site). BED score can be e.g. log2 fold change or -log10 p-value of the region (default: 5)")
+    p_oe.add_argument("--bed-sc-thr",
+                   dest="bed_sc_thr",
+                   type = float,
+                   metavar='float',
+                   default = None,
+                   help = "Minimum site score (by default: --in BED column 5, or set via --bed-score-col) for filtering (assuming higher score == better site) (default: None)")
+    p_oe.add_argument("--bed-sc-thr-rf",
+                   dest="bed_sc_thr_rev_filter",
+                   default = False,
+                   action = "store_true",
+                   help = "Reverse --bed-sc-thr filtering (i.e. the lower the better, e.g. if score column contains p-values) (default: False)")
+    # Motif search settings.
     p_oe.add_argument("--fimo-ntf-file",
                    dest="fimo_user_ntf_file",
                    type=str,
@@ -5218,41 +5333,7 @@ def setup_argument_parser():
                    type=int,
                    default=1,
                    choices=[1, 2, 3],
-                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (e.g. RBFOX1, RBMS2, RC3H1 in --motif-db 1 and 2), with similar runtime as 1 (default: 1)")
-    p_oe.add_argument("--greatest-hits",
-                   dest="greatest_hits",
-                   default = False,
-                   action = "store_true",
-                   help = "Keep only best FIMO/CMSEARCH motif hits (i.e., hit with lowest p-value / highest bit score for each motif sequence/site combination). By default, report all hits (default: False)")
-    p_oe.add_argument("--bed-score-col",
-                   dest="bed_score_col",
-                   type=int,
-                   metavar='int',
-                   default=5,
-                   help="--in BED score column used for p-value calculations and finding optimal extension. BED score can be e.g. log2 fold change or -log10 p-value of the region (default: 5)")
-    p_oe.add_argument("--bed-sc-thr",
-                   dest="bed_sc_thr",
-                   type = float,
-                   metavar='float',
-                   default = None,
-                   help = "Minimum site score (by default: --in BED column 5, or set via --bed-score-col) for filtering (assuming higher score == better site) (default: None)")
-    p_oe.add_argument("--bed-sc-thr-rf",
-                   dest="bed_sc_thr_rev_filter",
-                   default = False,
-                   action = "store_true",
-                   help = "Reverse --bed-sc-thr filtering (i.e. the lower the better, e.g. if score column contains p-values) (default: False)")
-    p_oe.add_argument("--ext-pval",
-                   dest="ext_pval",
-                   type=float,
-                   metavar='float',
-                   default=0.001,
-                   help="Longest extension p-value (default: 0.05)")
-    p_oe.add_argument("--ext-list",
-                   dest="ext_list",
-                   type=int,
-                   metavar='int',
-                   nargs='+',
-                   help="List of extensions to test (e.g. --ext-list 0 10 20 30 40 50). Internally, all combinations will be tested")
+                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (default: 1)")
     p_oe.add_argument("--meme-no-check",
                    dest="meme_disable_check",
                    default = False,
@@ -5263,6 +5344,23 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Manually set MEME's FIMO --no-pgc option (required for MEME version >= 5.5.4). Make sure that MEME >= 5.5.4 is installed! (default: False)")
+    # Report settings.
+    p_oe.add_argument("--plot-abs-paths",
+                   dest="plot_abs_paths",
+                   default = False,
+                   action = "store_true",
+                   help = "Store plot files with absolute paths in HTML files. Default is relative paths (default: False)")
+    p_oe.add_argument("--plot-pdf",
+                   dest="plot_pdf",
+                   default = False,
+                   action = "store_true",
+                   help = "Also output .png plots as .pdf (default: False)")
+    p_oe.add_argument("--sort-js-mode",
+                   dest="sort_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help = "Define how to provide sorttable.js file. 1: link to packaged .js file. 2: copy .js file to output folder. 3: include .js code in HTML (default: 1)")
 
     """
     Dist mode.
@@ -28247,616 +28345,562 @@ def main_goa(args):
 
 ################################################################################
 
+def optex_get_motifs(args, db_path):
+    """
+    Define search motifs for optex mode (--rbp-id, --motif-ids, --regex,
+    --user-meme, --user-cm).
+    Returns (motif ID -> motif type dic (insertion order), MEME blocks dic,
+    CM blocks dic, regex motifs dic (motif ID -> [regex, regex type]),
+    motif info string).
+
+    """
+    c_set = sum(1 for opt in [args.motif_ids, args.regex, args.user_meme, args.user_cm] if opt)
+    assert c_set <= 1, "please provide only one of --motif-ids, --regex, --user-meme, --user-cm"
+    assert c_set == 1 or args.rbp_id, "please specify search motifs via --rbp-id, --motif-ids, --regex, --user-meme, or --user-cm"
+    assert not (args.rbp_id and (args.motif_ids or args.regex)), "--rbp-id cannot be combined with --motif-ids or --regex"
+
+    motif2type_dic = {}
+    seq_blocks_dic = {}
+    str_blocks_dic = {}
+    regex_motifs_dic = {}
+
+    if args.user_meme:
+        assert os.path.exists(args.user_meme), "--user-meme file \"%s\" not found" %(args.user_meme)
+        seq_blocks_dic = benchlib.read_in_meme_motifs(args.user_meme, empty_check=False)
+        assert seq_blocks_dic, "no motifs read in from --user-meme. Make sure to supply sequence motifs in MEME motif format!"
+        for motif_id in seq_blocks_dic:
+            motif2type_dic[motif_id] = "meme"
+        name = args.rbp_id if args.rbp_id else "user motifs"
+        return motif2type_dic, seq_blocks_dic, str_blocks_dic, regex_motifs_dic, "%s from --user-meme" %(name)
+
+    if args.user_cm:
+        assert os.path.exists(args.user_cm), "--user-cm file \"%s\" not found" %(args.user_cm)
+        str_blocks_dic = benchlib.read_in_cm_blocks(args.user_cm)
+        assert str_blocks_dic, "no covariance models read in from --user-cm"
+        for motif_id in str_blocks_dic:
+            motif2type_dic[motif_id] = "cm"
+        name = args.rbp_id if args.rbp_id else "user motifs"
+        return motif2type_dic, seq_blocks_dic, str_blocks_dic, regex_motifs_dic, "%s from --user-cm" %(name)
+
+    if args.regex:
+        regex = args.regex
+        if benchlib.looks_like_structure(regex):
+            regex = benchlib.check_format_str_pattern(regex)
+            regex_type = "structure"
+        else:
+            assert benchlib.is_valid_regex(regex), "given --regex \"%s\" is not a valid regular expression" %(regex)
+            regex = benchlib.convert_iupac_in_regex(regex)
+            regex_type = "sequence"
+        motif_id = benchlib.remove_special_chars_from_str(args.regex)
+        if not motif_id:
+            motif_id = "regex"
+        regex_motifs_dic[motif_id] = [regex, regex_type]
+        motif2type_dic[motif_id] = "regex"
+        return motif2type_dic, seq_blocks_dic, str_blocks_dic, regex_motifs_dic, "--regex %s" %(args.regex)
+
+    # Database motifs.
+    if args.custom_db:
+        assert os.path.exists(args.custom_db), "--custom-db folder \"%s\" not found" %(args.custom_db)
+        seq_motifs_db_file, str_motifs_db_file, rbp2ids_file = specify_custom_motif_db(args.custom_db)
+        motif_db_str = "custom database %s" %(args.custom_db)
+    else:
+        seq_motifs_db_file, str_motifs_db_file, rbp2ids_file, motif_db_str = specify_motif_db(args.motif_db, db_path=db_path)
+    name2ids_dic, id2type_dic, _, _, _, _ = benchlib.get_rbp_id_mappings(rbp2ids_file)
+    id2name_dic = {}
+    for rbp_id in name2ids_dic:
+        for mid in name2ids_dic[rbp_id]:
+            id2name_dic[mid] = rbp_id
+
+    if args.rbp_id:
+        assert args.rbp_id in name2ids_dic, "--rbp-id \"%s\" not found in motif database (%s). Use rbpbench info to list available RBP IDs, or provide user motifs (--user-meme, --user-cm)" %(args.rbp_id, motif_db_str)
+        motif_ids = list(name2ids_dic[args.rbp_id])
+        motif_info = "motifs of RBP %s, %s" %(args.rbp_id, motif_db_str)
+    else:
+        motif_ids = []
+        for motif_id in args.motif_ids:
+            assert motif_id in id2type_dic, "--motif-ids motif ID \"%s\" not found in motif database (%s). Use rbpbench info to list available motif IDs" %(motif_id, motif_db_str)
+            if motif_id not in motif_ids:
+                motif_ids.append(motif_id)
+        motif_info = "--motif-ids, %s" %(motif_db_str)
+
+    types_dic = {id2type_dic[mid]: 1 for mid in motif_ids}
+    if "meme" in types_dic:
+        all_seq_blocks_dic = benchlib.read_in_meme_motifs(seq_motifs_db_file, empty_check=True)
+    if "cm" in types_dic:
+        all_str_blocks_dic = benchlib.read_in_cm_blocks(str_motifs_db_file, empty_check=True)
+    if "regex" in types_dic:
+        all_regex_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
+
+    for motif_id in motif_ids:
+        motif_type = id2type_dic[motif_id]
+        motif2type_dic[motif_id] = motif_type
+        if motif_type == "meme":
+            assert motif_id in all_seq_blocks_dic, "MEME motif ID \"%s\" not found in database sequence motifs file" %(motif_id)
+            seq_blocks_dic[motif_id] = all_seq_blocks_dic[motif_id]
+        elif motif_type == "cm":
+            assert motif_id in all_str_blocks_dic, "CM motif ID \"%s\" not found in database structure motifs file" %(motif_id)
+            str_blocks_dic[motif_id] = all_str_blocks_dic[motif_id]
+        elif motif_type == "regex":
+            assert motif_id in all_regex_dic, "no regex found for regex motif ID \"%s\"" %(motif_id)
+            regex_motifs_dic[motif_id] = all_regex_dic[motif_id]
+        else:
+            assert False, "unsupported motif type \"%s\" for motif ID \"%s\"" %(motif_type, motif_id)
+
+    return motif2type_dic, seq_blocks_dic, str_blocks_dic, regex_motifs_dic, motif_info
+
+
+################################################################################
+
+def optex_search_motifs(seqs_dic, motif2type_dic, seq_blocks_dic, str_blocks_dic,
+                        regex_motifs_dic, args, tmp_folder,
+                        fimo_params="",
+                        fimo_freqs_file=None):
+    """
+    Search motifs in sequences (FIMO for MEME motifs, CMSEARCH for
+    covariance models, regex search for regex motifs).
+    Returns {motif_id: {seq_id: [(start_0, end_1, score), ...]}}, with
+    overlapping hits of each motif resolved by score (unless
+    --allow-overlaps).
+
+    """
+    idx2id_dic = {}
+    tmp_fa = os.path.join(tmp_folder, "optex_search_seqs.tmp.fa")
+    with open(tmp_fa, "w") as OUTFA:
+        for idx, seq_id in enumerate(seqs_dic):
+            idx2id_dic["s%i" %(idx)] = seq_id
+            OUTFA.write(">s%i\n%s\n" %(idx, seqs_dic[seq_id]))
+
+    raw_dic = {motif_id: {} for motif_id in motif2type_dic}
+
+    if seq_blocks_dic:
+        motif_file = os.path.join(tmp_folder, "optex_motifs.meme")
+        out_str, _ = benchlib.blocks_to_meme_txt_string(seq_blocks_dic, {mid: 1 for mid in seq_blocks_dic})
+        benchlib.output_string_to_file(out_str, motif_file)
+        fimo_out = os.path.join(tmp_folder, "optex_fimo.tmp.tsv")
+        benchlib.run_fast_fimo(tmp_fa, motif_file, fimo_out,
+                               pval_thr=args.fimo_pval,
+                               nt_freqs_file=fimo_freqs_file,
+                               params=fimo_params,
+                               error_check=False)
+        assert os.path.exists(fimo_out), "FIMO output file %s not found. There must have been an error while running FIMO" %(fimo_out)
+        for hit in benchlib.read_in_fimo_results(fimo_out, seq_based=True):
+            raw_dic[hit.motif_id].setdefault(idx2id_dic[hit.seq_name], []).append((hit.start - 1, hit.end, hit.score))
+        os.remove(fimo_out)
+
+    if str_blocks_dic:
+        motif_file = os.path.join(tmp_folder, "optex_motifs.cm")
+        benchlib.output_cm_blocks_to_file(str_blocks_dic, {mid: 1 for mid in str_blocks_dic}, motif_file)
+        cmsh_mode = "--default"
+        if args.cmsearch_mode == 2:
+            cmsh_mode = "--max"
+        elif args.cmsearch_mode == 3:
+            cmsh_mode = "--default --F6 0.001"
+        cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
+        cms_out = os.path.join(tmp_folder, "optex_cmsearch.tmp.txt")
+        benchlib.run_cmsearch(tmp_fa, motif_file, cms_out,
+                              error_check=False,
+                              params=cmsh_params)
+        assert os.path.exists(cms_out), "cmsearch output file %s not found" %(cms_out)
+        hits_list, _ = benchlib.read_in_cmsearch_results(cms_out, seq_based=True, check=True)
+        for hit in hits_list:
+            raw_dic[hit.motif_id].setdefault(idx2id_dic[hit.seq_name], []).append((hit.start - 1, hit.end, hit.score))
+        os.remove(cms_out)
+
+    if regex_motifs_dic:
+        tmp_seqs_dic = {tmp_id: seqs_dic[seq_id] for tmp_id, seq_id in idx2id_dic.items()}
+        for hit in benchlib.get_db_regex_hits(regex_motifs_dic, regex_motifs_dic, tmp_seqs_dic, args, seq_based=True):
+            raw_dic[hit.motif_id].setdefault(idx2id_dic[hit.seq_name], []).append((hit.start - 1, hit.end, hit.score))
+
+    os.remove(tmp_fa)
+
+    hits_dic = {}
+    for motif_id in raw_dic:
+        hits_dic[motif_id] = {}
+        for seq_id, hits in raw_dic[motif_id].items():
+            hits_dic[motif_id][seq_id] = benchlib.resolve_scored_hits(hits, allow_overlaps=args.allow_overlaps)
+    return hits_dic
+
+
+################################################################################
+
 def main_optex(args):
     """
-    Investigate optimal extension.
+    Motif hit positions relative to input sites + optimal extension of
+    input sites for motif search.
 
     """
 
     print("Running for you in OPTEX mode ... ")
 
     assert os.path.exists(args.in_sites), "--in file \"%s\" not found" % (args.in_sites)
+    assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
+    assert args.flank_ext >= 5, "set --flank-ext expected to be >= 5"
+    assert args.bin_size >= 1, "set --bin-size expected to be >= 1"
+    assert benchlib.boundary_check(args.ext_frac, 0.01, 1.0), "set --ext-frac expected to be >= 0.01 and <= 1"
+    assert benchlib.boundary_check(args.ext_pval, 0.0, 1.0), "set --ext-pval expected to be >= 0 and <= 1"
+    assert args.bg_shuff_n >= 1, "set --bg-shuff-n expected to be >= 1"
+    assert args.bg_shuff_k >= 1, "set --bg-shuff-k expected to be >= 1"
+    assert args.n_boot >= 100, "set --n-boot expected to be >= 100"
     # Check --in BED format.
     benchlib.bed_check_format(args.in_sites, param_str="--in")
 
-    # Reformat user_rbp_id. 
-    rbp_id = benchlib.remove_special_chars_from_str(args.rbp_id)
-    assert rbp_id, "empty string after removing special chars from given --rbp-id %s. Please provide alphanumeric string for RBP ID (- or _ are okay as well)" %(args.rbp_id)
+    if not os.path.exists(args.out_folder):
+        os.makedirs(args.out_folder)
 
-    # Is MEME >= v5 installed?
-    if not args.meme_disable_check:
-        assert benchlib.is_tool("meme"), "meme not in PATH"
-        check, meme_version = benchlib.check_tool_version("meme -version", "5.0")
-        assert check, "RBPBench requires meme version >= 5.0 (installed version: %s)" %(meme_version)
-
-    # Check if MEME version is >= 5.5.4 (need to add fimo --no-pgc option to produce same results!).
-    fimo_params = "--norc --verbosity 1 --skip-matched-sequence --text"
-    if not args.meme_disable_check:
-        check, meme_version = benchlib.check_tool_version("meme -version", "5.5.4")
-        args.meme_version = meme_version
-        if check:
-            fimo_params = "--norc --verbosity 1 --skip-matched-sequence --text --no-pgc"
-    if args.meme_no_pgc:
-        fimo_params = "--norc --verbosity 1 --skip-matched-sequence --text --no-pgc"
-
-    """
-    Library path.
-    """
     benchlib_path = os.path.dirname(benchlib.__file__)
     db_path = os.path.join(benchlib_path, "content")
 
     """
-    FIMO nt frequencies.
+    Motifs.
 
     """
-    fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt.txt")
-    if args.fimo_ntf_mode == 2:
-        fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt_with_introns.txt")
-    elif args.fimo_ntf_mode == 3:
-        fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.uniform.txt")
+    motif2type_dic, seq_blocks_dic, str_blocks_dic, regex_motifs_dic, motif_info = optex_get_motifs(args, db_path)
+    motif_ids = list(motif2type_dic.keys())
+    print("Search motifs (%s): %s" %(motif_info, ", ".join(motif_ids)))
 
-    if args.fimo_user_ntf_file:
-        fimo_freqs_file = args.fimo_user_ntf_file
-    assert os.path.exists(fimo_freqs_file), "set FIMO nucleotide frequencies file \"%s\" not found" % (fimo_freqs_file)
-
-    """
-    Motif database.
-    """
-    seq_motifs_db_file, str_motifs_db_file, rbp2ids_file, motif_db_str = specify_motif_db(args.motif_db, 
-                                                                                          db_path=db_path)
-    args.motif_db_str = motif_db_str
-
-    """
-    Temp outputs.
-
-    """
-    tmp_id = base64.urlsafe_b64encode(os.urandom(6)).decode()
-    tmp_out_folder = "optex_tmp_out_" + tmp_id
-
-    if not os.path.exists(tmp_out_folder):
-        os.makedirs(tmp_out_folder)
-
-    filtered_sites_bed = os.path.join(tmp_out_folder, "in_sites.filtered.bed")
-    filtered_sites_fa = os.path.join(tmp_out_folder, "in_sites.filtered.fa")
-    seq_motifs_meme = os.path.join(tmp_out_folder, "seq_motifs.meme")
-    str_motifs_cm = os.path.join(tmp_out_folder, "str_motifs.cm")
-    fimo_res_tsv = os.path.join(tmp_out_folder, "fimo_results.tsv")
-    cmsearch_res_txt = os.path.join(tmp_out_folder, "cmsearch_results.txt")
-
-    out_tmp_bed = os.path.join(tmp_out_folder, "rbp_motif_hit_regions.tmp.bed")
-    cmstat_tmp_out = os.path.join(tmp_out_folder, "cmstat_out.tmp.txt")
-
-    # Delete if existing folder.
-    if os.path.exists(fimo_res_tsv):
-        os.remove(fimo_res_tsv)
-    if os.path.exists(cmsearch_res_txt):
-        os.remove(cmsearch_res_txt)
+    fimo_params = "--norc --verbosity 1 --skip-matched-sequence --text"
+    fimo_freqs_file = None
+    if seq_blocks_dic:
+        assert benchlib.is_tool("fimo"), "fimo not in PATH (MEME suite needed for sequence motif search)"
+        if not args.meme_disable_check:
+            check, meme_version = benchlib.check_tool_version("meme -version", "5.0")
+            assert check, "RBPBench requires meme version >= 5.0 (installed version: %s)" %(meme_version)
+            check, meme_version = benchlib.check_tool_version("meme -version", "5.5.4")
+            if check:
+                fimo_params += " --no-pgc"
+        elif args.meme_no_pgc:
+            fimo_params += " --no-pgc"
+        fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt.txt")
+        if args.fimo_ntf_mode == 2:
+            fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt_with_introns.txt")
+        elif args.fimo_ntf_mode == 3:
+            fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.uniform.txt")
+        if args.fimo_user_ntf_file:
+            fimo_freqs_file = args.fimo_user_ntf_file
+        assert os.path.exists(fimo_freqs_file), "FIMO nucleotide frequencies file \"%s\" not found" % (fimo_freqs_file)
+    if str_blocks_dic:
+        assert benchlib.is_tool("cmsearch"), "cmsearch not in PATH (Infernal needed for structure motif search)"
 
     """
-    Get ID mappings
+    Read in sites.
 
-    name2ids_dic:
-    RBP name -> motif IDs mapping
-    id2type_dic:
-    motif ID -> motif type (cm, meme)
-    id2org_dic (ignore for now):
-    motif ID -> organism ID (so far only "human")
-
-    """
-    name2ids_dic, id2type_dic, name2gid_dic, name2fids_dic, id2pids_dic, id2exp_dic = benchlib.get_rbp_id_mappings(rbp2ids_file)
-
-    # Motif ID -> RBP name (== RBP ID) mapping.
-    id2name_dic = {}
-    for rbpid in name2ids_dic:
-        for motif_id in name2ids_dic[rbpid]:
-            id2name_dic[motif_id] = rbpid
-
-
-    """
-    Define search motifs.
-
-    """
-
-    seq_motif_blocks_dic = {}
-    str_motif_blocks_dic = {}
-    loaded_motif_ids_dic = {}
-    regex_motifs_dic = {}
-
-    if rbp_id in name2ids_dic:
-
-        print("RBP ID %s in database ... " %(rbp_id))
-
-        assert not args.user_meme, "provided RBP ID in motif database, but --user-meme provided. Please provide RBP ID not in motif database to search with --user-meme motif(s)"
-        assert not args.user_cm, "provided RBP ID in motif database, but --user-cm provided. Please provide RBP ID not in motif database to search with --user-cm motif(s)"
-
-        """
-        Get MEME database motif blocks dictionary.
-
-        """
-        seq_motif_blocks_dic = benchlib.read_in_meme_motifs(seq_motifs_db_file)
-        for motif_id in seq_motif_blocks_dic:
-            assert motif_id in id2name_dic, "MEME motif ID \"%s\" not found in prior mapping. Please contact developers!" %(motif_id)
-
-        """
-        Get covariance model database motif blocks dictionary.
-
-        """
-        str_motif_blocks_dic = benchlib.read_in_cm_blocks(str_motifs_db_file)
-        for motif_id in str_motif_blocks_dic:
-            assert motif_id in id2name_dic, "Covariance model accession ID \"%s\" not found in prior mapping. Please contact developers!" %(motif_id)
-
-        # Database regex motifs (motif type "regex").
-        regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
-
-        for motif_id in name2ids_dic[rbp_id]:
-            loaded_motif_ids_dic[motif_id] = 1
-
-    else:
-
-        print("RBP ID %s NOT in database ... " %(rbp_id))
-
-        assert args.user_meme or args.user_cm, "--rbp-id not in database. Please provide user motif(s) (via --user-meme OR --user-cm), set different motif database or supply RBP ID present in set database"
-
-        if args.user_meme:
-            assert not args.user_cm, "either supply --user-meme or --user-cm"
-            assert os.path.exists(args.user_meme), "--user-meme file \"%s\" not found" % (args.user_meme)
-            seq_motif_blocks_dic = benchlib.read_in_meme_motifs(args.user_meme, empty_check=False)
-            assert seq_motif_blocks_dic, "no motifs read in from provided --user-meme. Make sure to supply sequence motifs in MEME motif format!"
-            for acc_id in seq_motif_blocks_dic:
-                name2ids_dic[rbp_id] = [acc_id]
-                id2type_dic[acc_id] = "meme"
-                id2name_dic[acc_id] = rbp_id
-                loaded_motif_ids_dic[acc_id] = 1
-
-        if args.user_cm:
-            assert not args.user_meme, "either supply --user-meme or --user-cm"
-            assert os.path.exists(args.user_cm), "--user-cm file \"%s\" not found" % (args.user_cm)
-            # Check for valid format.
-            acc_ids_dic = benchlib.check_cm_file(args.user_cm, cmstat_tmp_out, empty_check=True)
-            # Read in covariance model blocks.
-            str_motif_blocks_dic = benchlib.read_in_cm_blocks(args.user_cm)
-            for acc_id in acc_ids_dic:
-                assert acc_id in str_motif_blocks_dic, "accession ID %s not in blocks dictionary. Please contact developers!" %(acc_id)
-            for acc_id in str_motif_blocks_dic:
-                name2ids_dic[rbp_id] = [acc_id]
-                id2type_dic[acc_id] = "cm"
-                id2name_dic[acc_id] = rbp_id
-                loaded_motif_ids_dic[acc_id] = 1
-
-
-    """
-    Make RBP object.
-
-    """
-    motif_id2idx_dic = {}
-    seq_rbps_dic = {}
-    str_rbps_dic = {}
-    search_rbps_dic = {}
-
-    rbp = benchlib.RBP(rbp_id, "optex")
-
-    for motif_id in loaded_motif_ids_dic:
-
-        if id2type_dic[motif_id] in ["meme", "regex"]:
-            rbp.seq_motif_ids.append(motif_id)
-            motif_id2idx_dic[motif_id] = len(rbp.seq_motif_ids) - 1
-            rbp.seq_motif_hits.append(0)
-            seq_rbps_dic[rbp_id] = 1
-        else:
-            rbp.str_motif_ids.append(motif_id)
-            motif_id2idx_dic[motif_id] = len(rbp.str_motif_ids) - 1
-            rbp.str_motif_hits.append(0)
-            str_rbps_dic[rbp_id] = 1
-
-        search_rbps_dic[rbp_id] = rbp
-
-
-    print("RBP ID:        ", rbp_id)
-    print("# of motif IDs:", len(loaded_motif_ids_dic))
-    print("Motif IDs:     ", loaded_motif_ids_dic)
-
-    """
-    Get chromosome IDs from --genome.
     """
     print("Get --genome FASTA headers ... ")
     chr_ids_dic = benchlib.get_fasta_headers(args.in_genome)
 
+    print("Read in --in sites ... ")
+    regions_dic = {}
+    site_info_dic = {}  # internal ID -> [BED ID, score]
+    seen_dic = {}
+    c_in = 0
+    c_chr_filter = 0
+    c_sc_filter = 0
+    c_dupl = 0
+    with open(args.in_sites) as f:
+        for line in f:
+            if not line.strip() or line.startswith("#") or line.startswith("track") or line.startswith("browser"):
+                continue
+            cols = line.rstrip("\n").split("\t")
+            c_in += 1
+            assert len(cols) >= 6, "--in BED needs >= 6 columns (strand information in column 6)"
+            assert len(cols) >= args.bed_score_col, "--bed-score-col %i out of range (# columns in --in BED = %i)" %(args.bed_score_col, len(cols))
+            chr_id, start, end, strand = cols[0], int(cols[1]), int(cols[2]), cols[5]
+            assert strand in ["+", "-"], "invalid strand \"%s\" in --in BED column 6 (expecting + or -)" %(strand)
+            score = float(cols[args.bed_score_col - 1])
+            if chr_id not in chr_ids_dic:
+                c_chr_filter += 1
+                continue
+            if args.bed_sc_thr is not None:
+                if (args.bed_sc_thr_rev_filter and score > args.bed_sc_thr) or (not args.bed_sc_thr_rev_filter and score < args.bed_sc_thr):
+                    c_sc_filter += 1
+                    continue
+            coords = (chr_id, start, end, strand)
+            if coords in seen_dic:
+                c_dupl += 1
+                continue
+            seen_dic[coords] = 1
+            site_id = "site%i" %(len(regions_dic) + 1)
+            regions_dic[site_id] = [chr_id, start, end, strand]
+            site_info_dic[site_id] = [cols[3], score]
+
+    print("# --in sites:                    ", c_in)
+    print("# sites with chr ID not in genome:", c_chr_filter)
+    if args.bed_sc_thr is not None:
+        print("# sites removed by --bed-sc-thr: ", c_sc_filter)
+    print("# duplicated sites removed:       ", c_dupl)
+    print("# sites used:                     ", len(regions_dic))
+    assert len(regions_dic) >= 10, "less than 10 --in sites remain after filtering. Please provide more sites"
 
     """
-    Run motif search for each up- downstream extension combination.
+    Windows + sequences.
 
     """
-    from itertools import product
-    ext_list = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60]
+    flank = args.flank_ext
+    win_dic = benchlib.optex_get_windows(regions_dic, flank)
+    masks_dic = {}
+    if not args.no_mask:
+        masks_dic = benchlib.optex_get_neighbor_masks(regions_dic, win_dic)
+        print("# sites with neighboring sites in flanks (masked):", len(masks_dic))
 
-    # If user extension list given.
-    if args.ext_list:
-        ext_dic = {}
-        for ext in args.ext_list:
-            ext_dic[ext] = 1
-        ext_list = []
-        for ext in ext_dic:
-            ext_list.append(ext)
+    tmp_folder = os.path.join(args.out_folder, "optex_tmp_" + base64.urlsafe_b64encode(os.urandom(6)).decode())
+    os.makedirs(tmp_folder)
+    win_bed = os.path.join(tmp_folder, "windows.bed")
+    win_fa = os.path.join(tmp_folder, "windows.fa")
+    with open(win_bed, "w") as OUTBED:
+        for site_id, (chr_id, win_s, win_e, strand, _, _, _) in win_dic.items():
+            OUTBED.write("%s\t%i\t%i\t%s\t0\t%s\n" %(chr_id, win_s, win_e, site_id, strand))
+    print("Extract window sequences from --genome ... ")
+    benchlib.bed_extract_sequences_from_fasta(win_bed, args.in_genome, win_fa,
+                                              add_param="-nameOnly",
+                                              print_warnings=True)
+    raw_seqs_dic = benchlib.read_fasta_into_dic_fast(win_fa, convert_seq_mode=2, id_check=False)
+    seqs_dic = {}
+    for seq_id, seq in raw_seqs_dic.items():
+        site_id = re.sub(r"\([+-]\)$", "", seq_id)
+        if site_id in win_dic and len(seq) == win_dic[site_id][2] - win_dic[site_id][1]:
+            seqs_dic[site_id] = seq.upper()
+    c_missing = len(win_dic) - len(seqs_dic)
+    if c_missing:
+        print("WARNING: %i windows without (complete) sequence (e.g. beyond chromosome ends) are excluded ... " %(c_missing))
+    site_ids = [sid for sid in win_dic if sid in seqs_dic]
+    assert len(site_ids) >= 10, "less than 10 site windows with sequences remain. Please provide compatible --in and --genome files"
 
-    combined_list = list(product(ext_list, ext_list))
-    ext2pval_dic = {}
-    ext2stats_dic = {}
-    sum_ext = 0
-    longest_ext = "-"
-    
-    for ext in combined_list:
+    """
+    Shuffled windows.
 
+    """
+    print("Shuffle windows (k = %i, %i copies per window) ... " %(args.bg_shuff_k, args.bg_shuff_n))
+    seq_fa = os.path.join(tmp_folder, "windows.seqs.fa")
+    shuf_fa = os.path.join(tmp_folder, "windows.shuffled.fa")
+    with open(seq_fa, "w") as OUTFA:
+        for site_id in site_ids:
+            OUTFA.write(">%s\n%s\n" %(site_id, seqs_dic[site_id]))
+    benchlib.run_k_nt_shuffling(seq_fa, shuf_fa,
+                                kmer_size=args.bg_shuff_k,
+                                params="-dna -copies %i" %(args.bg_shuff_n),
+                                tag="_shuf",
+                                error_check=True,
+                                seed=args.random_seed)
+    shuf_seqs_dic = benchlib.read_fasta_into_dic_fast(shuf_fa, convert_seq_mode=2, id_check=True)
+    shuf_seqs_dic = {seq_id: seq.upper() for seq_id, seq in shuf_seqs_dic.items()}
+
+    """
+    Motif search.
+
+    """
+    print("Search motifs in %i windows ... " %(len(site_ids)))
+    hits_dic = optex_search_motifs({sid: seqs_dic[sid] for sid in site_ids}, motif2type_dic, seq_blocks_dic, str_blocks_dic,
+                                   regex_motifs_dic, args, tmp_folder,
+                                   fimo_params=fimo_params, fimo_freqs_file=fimo_freqs_file)
+    print("Search motifs in %i shuffled windows ... " %(len(shuf_seqs_dic)))
+    shuf_hits_dic = optex_search_motifs(shuf_seqs_dic, motif2type_dic, seq_blocks_dic, str_blocks_dic,
+                                        regex_motifs_dic, args, tmp_folder,
+                                        fimo_params=fimo_params, fimo_freqs_file=fimo_freqs_file)
+    shutil.rmtree(tmp_folder)
+
+    # Per-site hit lists (+ shuffled, pooled over copies), per motif + combined.
+    def get_site_hits(m_hits_dic, shuffled=False):
+        site_hits = {sid: [] for sid in site_ids}
+        for seq_id, hits in m_hits_dic.items():
+            sid = seq_id.split("_shuf")[0] if shuffled else seq_id
+            site_hits[sid] += [(h[0], h[1]) for h in hits]
+        return [site_hits[sid] for sid in site_ids]
+
+    def get_combined_hits(shuffled=False):
+        src = shuf_hits_dic if shuffled else hits_dic
+        comb = {}
+        for motif_id in src:
+            for seq_id, hits in src[motif_id].items():
+                comb.setdefault(seq_id, []).extend([(h[0], h[1], 0.0) for h in hits])
+        for seq_id in comb:
+            if len(motif_ids) > 1:
+                comb[seq_id] = benchlib.resolve_scored_hits(comb[seq_id], allow_overlaps=args.allow_overlaps)
+        return get_site_hits(comb, shuffled=shuffled)
+
+    win_list = [(win_dic[sid][4], win_dic[sid][5], win_dic[sid][2] - win_dic[sid][1]) for sid in site_ids]
+    masks_list = [masks_dic.get(sid) for sid in site_ids]
+    rng = np.random.default_rng(args.random_seed)
+    W = benchlib.optex_get_boot_weights(len(site_ids), n_boot=args.n_boot, rng=rng)
+
+    if len(motif_ids) == 1:
+        sets = [(motif_ids[0], motif2type_dic[motif_ids[0]], get_combined_hits(), get_combined_hits(shuffled=True))]
+    else:
+        sets = [("all_motifs", "-", get_combined_hits(), get_combined_hits(shuffled=True))]
+    if len(motif_ids) > 1:
+        for motif_id in motif_ids:
+            sets.append((motif_id, motif2type_dic[motif_id], get_site_hits(hits_dic[motif_id]), get_site_hits(shuf_hits_dic[motif_id], shuffled=True)))
+
+    """
+    Statistics.
+
+    """
+    print("Calculate motif hit position profiles + extension statistics ... ")
+    Cu, Cd = benchlib.optex_get_flank_coverage(win_list, flank, masks_list=masks_list)
+    far_start = flank // 2
+    set_res = []
+    for set_id, set_type, s_hits, s_shuf_hits in sets:
+        x_starts, C, H, S = benchlib.optex_get_profile_matrices(win_list, s_hits, s_shuf_hits,
+                                                                masks_list=masks_list,
+                                                                anchor=args.anchor,
+                                                                bin_size=args.bin_size,
+                                                                shuff_n=args.bg_shuff_n)
+        pst = benchlib.optex_get_profile_stats(C, H, S, W)
+        U, D, n_in = benchlib.optex_get_need_matrices(win_list, s_hits, flank, masks_list=masks_list)
+        Ue, De, ne_in = benchlib.optex_get_need_matrices(win_list, s_shuf_hits, flank, masks_list=masks_list,
+                                                         weight=1.0 / args.bg_shuff_n)
+        if args.ext_bg == 1:
+            rec_up = benchlib.optex_recommend_ext(U, W, frac=args.ext_frac, Cov=Cu, far_start=far_start)
+            rec_down = benchlib.optex_recommend_ext(D, W, frac=args.ext_frac, Cov=Cd, far_start=far_start)
+        else:
+            rec_up = benchlib.optex_recommend_ext(U, W, frac=args.ext_frac, Ue=Ue)
+            rec_down = benchlib.optex_recommend_ext(D, W, frac=args.ext_frac, Ue=De)
+        ext_up = rec_up["d_rec"] if rec_up["pval"] <= args.ext_pval else 0
+        ext_down = rec_down["d_rec"] if rec_down["pval"] <= args.ext_pval else 0
+        c_all = float(H.sum())
+        e_all = float(S.sum())
+        ms = {"motif_id": set_id, "motif_type": set_type,
+              "c_hits": int(H.sum()),
+              "perc_sites": float((n_in > 0).mean() * 100),
+              "oe_site": (n_in.sum() + 0.5) / (ne_in.sum() + 0.5),
+              "oe_flank": (c_all - n_in.sum() + 0.5) / (e_all - ne_in.sum() + 0.5),
+              "ext_up": ext_up, "ext_down": ext_down,
+              "pval_up": rec_up["pval"], "pval_down": rec_down["pval"]}
+        set_res.append({"id": set_id, "x_starts": x_starts, "pst": pst, "rec_up": rec_up, "rec_down": rec_down,
+                        "ms": ms, "hits": s_hits, "c_hits": int(H.sum())})
+
+    main_res = set_res[0]
+    ext_up = main_res["ms"]["ext_up"]
+    ext_down = main_res["ms"]["ext_down"]
+    median_len = statistics.median([regions_dic[sid][2] - regions_dic[sid][1] for sid in site_ids])
+
+    oe_site = main_res["ms"]["oe_site"]
+    if oe_site < 1.5:
         print("")
-        print("Extension (upstream, downstream):", ext)
-        ext_up = ext[0]
-        ext_down = ext[1]
-        ext_str = "%i-%i" %(ext_up, ext_down)
-
-        # Filter / extend --in BED.
-        reg2sc_dic = {}
-        reg_stats_dic = benchlib.bed_filter_extend_bed(args.in_sites, filtered_sites_bed,
-                                            ext_up=ext_up,
-                                            ext_down=ext_down,
-                                            remove_dupl=True,
-                                            reg2sc_dic=reg2sc_dic,
-                                            score_col=args.bed_score_col,
-                                            score_thr=args.bed_sc_thr,
-                                            score_rev_filter=args.bed_sc_thr_rev_filter,
-                                            chr_ids_dic=chr_ids_dic)
-        
-        assert reg_stats_dic["c_out"], "no --in BED sites remain after chromosome ID (or optionally score) filtering"
-
-        # Check if all scores same (e.g. 0).
-        reg_scores_dic = {}
-        for reg_id in reg2sc_dic:
-            reg_scores_dic[reg2sc_dic[reg_id]] = 1
-        assert len(reg_scores_dic) != 1, "all site scores identical. Please use meaningful scores (--in BED column set by --bed-score-col)"
-
-        """
-        Calculate effective size of genomic regions.
-        
-        """
-        print("Calculate effective genomic region size ... ")
-        eff_reg_size = benchlib.get_uniq_gen_size(filtered_sites_bed)
-
-        # print("# --in regions pre-filtering:  ", reg_stats_dic["c_in"])
-        # print("# --in regions post-filtering: ", reg_stats_dic["c_out"])
-        # print("# regions with invalid chr_id: ", reg_stats_dic["c_chr_filter"])
-        # print("# duplicated regions removed:  ", reg_stats_dic["c_dupl_filter"])
-        # print("Called region length sum:      ", reg_stats_dic["reg_len_sum"])
-        # print("Effective region length sum:   ", eff_reg_size)
-
-        """
-        Get genomic region sequences from --genome.
-
-        Output FASTA header format:
-        >chr8:9772198-9772297(+)
-
-        No need to convert sequences to uppercase, as FIMO works on both 
-        lower- and uppercase (as long as DNA / RNA is set correct).
-
-        """
-        # print("Extract sequences from --genome ... ")
-        benchlib.bed_extract_sequences_from_fasta(filtered_sites_bed, 
-                                                  args.in_genome, filtered_sites_fa,
-                                                  print_warnings=True)
-
-        """
-        Get FASTA sequences and sequence lengths.
-        """
-
-        # out_seqs_dic = benchlib.read_fasta_into_dic(filtered_sites_fa,
-        #                                 dna=True,
-        #                                 all_uc=True,
-        #                                 id_check=True,
-        #                                 empty_check=False,
-        #                                 skip_n_seqs=False)
-
-        out_seqs_dic = benchlib.read_fasta_into_dic_fast(filtered_sites_fa,
-                                        convert_seq_mode=2,  # convert to DNA.
-                                        id_check=True)
-
-
-        assert out_seqs_dic, "no sequences extracted from FASTA file for --in BED sites. Make sure to use compatible FASTA/BED files!"
-
-        # Effective number of regions used for motif search.
-        c_regions = len(out_seqs_dic)
-        args.c_regions = c_regions
-
-        # Called region size.
-        called_reg_size = 0
-        for seq_id in out_seqs_dic:
-            called_reg_size += len(out_seqs_dic[seq_id])
-
-
-        """
-        ====================================
-        RUN SEQUENCE MOTIF SEARCH WITH FIMO.
-        ====================================
-        
-        """
-        fimo_hits_list = []
-        call_dic = {}
-
-        if seq_rbps_dic:
-
-            """
-            Print motifs to file.
-
-            """
-
-            # print("Output motifs to MEME TXT ... ")
-            out_str, c_added_motifs = benchlib.blocks_to_meme_txt_string(seq_motif_blocks_dic, loaded_motif_ids_dic)
-
-            benchlib.output_string_to_file(out_str, seq_motifs_meme)
-
-
-            """
-            Run FIMO on sequences + motifs.
-
-            """
-
-            # print("Run FIMO ... ")
-            benchlib.run_fast_fimo(filtered_sites_fa, seq_motifs_meme, fimo_res_tsv,
-                        pval_thr=args.fimo_pval,
-                        nt_freqs_file=fimo_freqs_file,
-                        call_dic=call_dic,
-                        params=fimo_params,
-                        error_check=False)
-
-            """
-            Read in FIMO hits.
-
-            """
-
-            assert os.path.exists(fimo_res_tsv), "FIMO output file fimo.tsv %s does not exist! There must have been an error while running FIMO (invalid motif file provided?)" %(fimo_res_tsv)
-
-            # print("Read in FIMO results ... ")
-            fimo_hits_list = benchlib.read_in_fimo_results(fimo_res_tsv,
-                                                           only_best_hits=args.greatest_hits)
-
-            # Database regex motifs (motif type "regex").
-            if regex_motifs_dic:
-                fimo_hits_list += benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, out_seqs_dic, args)
-
-            # c_fimo_hits = len(fimo_hits_list)
-            # print("# of FIMO motif hits:", c_fimo_hits)
-
-        """
-        =========================================
-        RUN STRUCTURE MOTIF SEARCH WITH CMSEARCH.
-        =========================================
-
-        """
-        cmsearch_hits_list = []
-
-        if str_rbps_dic:
-            
-            # print("Output covariance models to .cm ... ")
-            benchlib.output_cm_blocks_to_file(str_motif_blocks_dic, loaded_motif_ids_dic, str_motifs_cm)
-
-            cmsh_mode = ""
-            if args.cmsearch_mode == 1:
-                cmsh_mode = "--default"
-            elif args.cmsearch_mode == 2:
-                cmsh_mode = "--max"
-            elif args.cmsearch_mode == 3:
-                cmsh_mode = "--default --F6 0.001"
-            else:
-                assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
-            cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
-
-            benchlib.run_cmsearch(filtered_sites_fa, str_motifs_cm, cmsearch_res_txt,
-                            error_check=False,
-                            call_dic=call_dic,
-                            params=cmsh_params)
-            # Read in hits.
-            # print("Read in cmsearch results ... ")
-            cmsearch_hits_list, c_cms_hits = benchlib.read_in_cmsearch_results(cmsearch_res_txt,
-                                                                               only_best_hits=args.greatest_hits)
-
-            # print("# of cmsearch motif hits:", c_cms_hits)
-
-        """
-        Store regions with motif hits (and hit counts).
-        This tells us, how many input regions have motif hits (+ how many hits).
-
-        Also store the unique motif hit regions (and hit counts).
-
-        regions_with_motifs_dic:
-            region -> motif_c_region
-
-        unique_motifs_dic:
-            motif_region -> c_motif_region
-
-        """
-
-        regions_with_motifs_dic = {}
-        unique_motifs_dic = {}
-
-        # Store regions with sequence motifs.
-        for fh in fimo_hits_list:
-
-            if fh.seq_name in regions_with_motifs_dic:
-                regions_with_motifs_dic[fh.seq_name] += 1
-            else:
-               regions_with_motifs_dic[fh.seq_name] = 1 
-
-            fh_str = repr(fh) # genomic motif region string.
-
-            if fh_str in unique_motifs_dic:
-                unique_motifs_dic[fh_str] += 1
-            else:
-                unique_motifs_dic[fh_str] = 1
-
-        # Store regions with structure motifs.
-        for cmsh in cmsearch_hits_list:
-
-            if cmsh.seq_name in regions_with_motifs_dic:
-                regions_with_motifs_dic[cmsh.seq_name] += 1
-            else:
-                regions_with_motifs_dic[cmsh.seq_name] = 1 
-
-            cmsh_str = repr(cmsh) # genomic motif region string.
-
-            if cmsh_str in unique_motifs_dic:
-                unique_motifs_dic[cmsh_str] += 1
-            else:
-                unique_motifs_dic[cmsh_str] = 1
-
-        """
-        Store infos in RBP object.
-
-        """
-        # number of --in regions with RBP motif hits.
-        c_hit_reg = len(regions_with_motifs_dic)
-        # number of motif hits on --in regions in total.
-        c_motif_hits = 0
-        for reg_id in regions_with_motifs_dic:
-            c_motif_hits += regions_with_motifs_dic[reg_id]
-        
-        rbp.c_hit_reg = c_hit_reg
-        rbp.c_motif_hits = c_motif_hits
-        # % hit regions over all regions (i.e. how many input regions contain >= 1 RBP motif).
-        rbp.perc_hit_reg = (rbp.c_hit_reg / c_regions) * 100
-
-        """
-        Get unique motif hits.
-
-        """
-        rbp.c_uniq_motif_hits = len(unique_motifs_dic)
-        # Store individual motif unique hits.
-        for motif_str_repr in unique_motifs_dic:
-            motif_id = benchlib.get_motif_id_from_str_repr(motif_str_repr)
-            idx = motif_id2idx_dic[motif_id]
-            if id2type_dic[motif_id] in ["meme", "regex"]:
-                rbp.seq_motif_hits[idx] += 1
-            else:
-                rbp.str_motif_hits[idx] += 1
-
-        """
-        Number of motif nucleotides over called + effective region size.
-
-        """
-
-        # print("Calculate effective motif region sizes ... ")
-
-        # Output unique motif hit regions (sequence or structure) to BED.
-        eff_motif_reg_size = 0
-        if unique_motifs_dic:
-            benchlib.batch_output_motif_hits_to_bed(unique_motifs_dic, out_tmp_bed,
-                                                    one_based_start=True)
-            # Calculate effective motif region size.
-            eff_motif_reg_size = benchlib.get_uniq_gen_size(out_tmp_bed)
-
-        # Number of unique motif nucleotides.
-        rbp.c_uniq_motif_nts = eff_motif_reg_size
-        # % unique motif nts over effective region length.
-        rbp.perc_uniq_motif_nts_eff_reg = (eff_motif_reg_size / eff_reg_size) * 100
-        # % unique motif nts over called region length.
-        rbp.perc_uniq_motif_nts_cal_reg = (eff_motif_reg_size / called_reg_size) * 100
-        # Number of unique motif hits per effective 1000 nt.
-        rbp.uniq_motif_hits_eff_1000nt  = rbp.c_uniq_motif_hits / (eff_reg_size / 1000)
-        # Number of unique motif hits per called 1000 nt.
-        rbp.uniq_motif_hits_cal_1000nt  = rbp.c_uniq_motif_hits / (called_reg_size / 1000)
-
-        print("# --in regions for motif search:", c_regions)
-        print("Called genomic region size:     ", called_reg_size)
-        print("Effective genomic region size:  ", eff_reg_size)
-
-        """
-        Motif enrichment test:
-        Are motifs enriched in higher scoring sites?
-
-        """
-
-        # print("Calculate Wilcoxon rank-sum test statistics ... ")
-
-        # Check if all scores same (e.g. 0).
-        reg_scores_dic = {}
-        for reg_id in reg2sc_dic:
-            reg_scores_dic[reg2sc_dic[reg_id]] = 1
-        if len(reg_scores_dic) == 1:
-            print("WARNING: all site scores identical. Reported p-values meaningless! (i.e., equal 1.0)")
-
-        hit_reg_scores = []
-        non_hit_reg_scores = []
-
-        for reg_id in reg2sc_dic:
-            reg_sc = reg2sc_dic[reg_id] # float value.
-            if reg_id in regions_with_motifs_dic:
-                hit_reg_scores.append(reg_sc)
-            else:
-                non_hit_reg_scores.append(reg_sc)
-
-        wc_pval = 1.0
-        # In case no regions without motif hits.
-        if not non_hit_reg_scores:
-            print("WARNING: all input regions contain motifs. Adding dummy scores (median) ... ")
-            dummy_val = statistics.median(hit_reg_scores)
-            hit_reg_scores.append(dummy_val)
-            non_hit_reg_scores.append(dummy_val)
-
-        print("# regions with motifs:         ", len(hit_reg_scores))
-        print("# regions without motifs:      ", len(non_hit_reg_scores))
-
-        hit_reg_median_sc = "-"
-        non_hit_reg_median_sc = "-"
-        if hit_reg_scores:
-            hit_reg_median_sc = statistics.median(hit_reg_scores)
-        if non_hit_reg_scores:
-            non_hit_reg_median_sc = statistics.median(non_hit_reg_scores)
-
-
-        print("Median score motif regions:    ", hit_reg_median_sc)
-        print("Median score non-motif regions:", non_hit_reg_median_sc)
-
-        if unique_motifs_dic:
-            wc_stat, wc_pval = benchlib.mann_whitney_u_test(hit_reg_scores, non_hit_reg_scores, alternative="greater")
-            wc_pval = benchlib.round_to_n_significant_digits_v2(wc_pval, 4)
-            rbp.wc_pval = wc_pval
-
-        print("Compact hit stats (RBP ID, # unique hits, Wilcoxon p-value):")
-        print("%s\t%i\t%s" %(rbp_id, rbp.c_uniq_motif_hits, str(wc_pval)))
-
-        ext2pval_dic[ext_str] = wc_pval
-        ext2stats_dic[ext_str] = [len(hit_reg_scores), len(non_hit_reg_scores), rbp.c_uniq_motif_hits]
-        if wc_pval <= args.ext_pval:
-            new_sum = ext_up + ext_down
-            if new_sum > sum_ext:
-                sum_ext = new_sum
-                longest_ext = ext_str
+        print("WARNING: search motifs are not (or only weakly) enriched in input sites (observed / expected hits = %.2f), so the extension recommendation is likely not meaningful for this dataset. Check motif selection (e.g. motifs of the profiled RBP)!" %(oe_site))
+    print("")
+    print("Recommended extension (upstream, downstream): --ext %i,%i" %(ext_up, ext_down))
+    print("Upstream:   candidate %i nt (95%% CI %i-%i), p-value: %s" %(main_res["rec_up"]["d_rec"], main_res["rec_up"]["ci_lo"], main_res["rec_up"]["ci_hi"], benchlib.optex_format_boot_pval(main_res["rec_up"]["pval"], args.n_boot)))
+    print("Downstream: candidate %i nt (95%% CI %i-%i), p-value: %s" %(main_res["rec_down"]["d_rec"], main_res["rec_down"]["ci_lo"], main_res["rec_down"]["ci_hi"], benchlib.optex_format_boot_pval(main_res["rec_down"]["pval"], args.n_boot)))
+    print("")
 
     """
-    Take out the trash.
+    Site score dependence.
 
     """
-    print("Delete tmp folder ... ")
-    if os.path.exists(tmp_out_folder):
-        shutil.rmtree(tmp_out_folder)
+    scores = np.array([site_info_dic[sid][1] for sid in site_ids])
+    score_dep = None
+    if len(set(scores.tolist())) > 1:
+        counts_dic = {"0-0": benchlib.optex_get_captured_counts(win_list, main_res["hits"], 0, 0, masks_list=masks_list)}
+        if ext_up or ext_down:
+            counts_dic["%i-%i" %(ext_up, ext_down)] = benchlib.optex_get_captured_counts(win_list, main_res["hits"], ext_up, ext_down, masks_list=masks_list)
+        score_dep = benchlib.optex_get_score_dependence(scores, counts_dic)
+    else:
+        print("All site scores identical, skip site score dependence statistics ... ")
 
     """
-    Report.
+    Output tables.
 
     """
-    best_pval = 1.0
-    best_ext = "-"
-    for ext in ext2pval_dic:
-        if ext2pval_dic[ext] < best_pval:
-            best_pval = ext2pval_dic[ext]
-            best_ext = ext
+    print("Output result tables ... ")
+    prof_tsv = os.path.join(args.out_folder, "optex_profiles.tsv")
+    with open(prof_tsv, "w") as OUT:
+        OUT.write("motif_id\tanchor\tbin_start\tbin_end\tcoverage\tc_hits\tc_exp_hits\thits_per_1000nt\thits_per_1000nt_ci_low\thits_per_1000nt_ci_high\texp_hits_per_1000nt\texp_hits_per_1000nt_ci_low\texp_hits_per_1000nt_ci_high\tlog2_oe\tlog2_oe_ci_low\tlog2_oe_ci_high\tshown_in_plot\n")
+        anchor_str = {1: "center", 2: "upstream_end", 3: "downstream_end"}[args.anchor]
+        for sr in set_res:
+            pst = sr["pst"]
+            for b, x in enumerate(sr["x_starts"]):
+                OUT.write("%s\t%s\t%i\t%i\t%i\t%i\t%.4g\t%.4g\t%.4g\t%.4g\t%.4g\t%.4g\t%.4g\t%.4g\t%.4g\t%.4g\t%s\n" %(
+                    sr["id"], anchor_str, x, x + args.bin_size - 1, pst["coverage"][b], pst["c_hits"][b], pst["c_exp"][b],
+                    pst["obs"][b], pst["obs_lo"][b], pst["obs_hi"][b], pst["exp"][b], pst["exp_lo"][b], pst["exp_hi"][b],
+                    pst["log2_oe"][b], pst["oe_lo"][b], pst["oe_hi"][b], "yes" if pst["valid"][b] else "no"))
+
+    curves_tsv = os.path.join(args.out_folder, "optex_extension_curves.tsv")
+    with open(curves_tsv, "w") as OUT:
+        OUT.write("motif_id\tside\textension\tobs_hits_cum\texp_hits_cum\texcess_hits_cum\texcess_ci_low\texcess_ci_high\n")
+        for sr in set_res:
+            for side, rec in [("upstream", sr["rec_up"]), ("downstream", sr["rec_down"])]:
+                for d in range(flank):
+                    OUT.write("%s\t%s\t%i\t%i\t%.4g\t%.4g\t%.4g\t%.4g\n" %(sr["id"], side, d + 1, rec["obs_cum"][d], rec["exp_cum"][d],
+                                                                       rec["exc"][d], rec["exc_lo"][d], rec["exc_hi"][d]))
+
+    rec_tsv = os.path.join(args.out_folder, "optex_recommendation.tsv")
+    with open(rec_tsv, "w") as OUT:
+        OUT.write("motif_id\tmotif_type\tc_hits\tperc_sites_with_hit\toe_site\toe_flanks\text_up\text_up_candidate\text_up_ci_low\text_up_ci_high\text_up_pval\text_down\text_down_candidate\text_down_ci_low\text_down_ci_high\text_down_pval\n")
+        for sr in set_res:
+            ms = sr["ms"]
+            ru, rd = sr["rec_up"], sr["rec_down"]
+            OUT.write("%s\t%s\t%i\t%.2f\t%.4g\t%.4g\t%i\t%i\t%i\t%i\t%.4g\t%i\t%i\t%i\t%i\t%.4g\n" %(
+                ms["motif_id"], ms["motif_type"], ms["c_hits"], ms["perc_sites"], ms["oe_site"], ms["oe_flank"],
+                ms["ext_up"], ru["d_rec"], ru["ci_lo"], ru["ci_hi"], ru["pval"],
+                ms["ext_down"], rd["d_rec"], rd["ci_lo"], rd["ci_hi"], rd["pval"]))
+
+    hits_tsv = os.path.join(args.out_folder, "optex_motif_hits.tsv")
+    with open(hits_tsv, "w") as OUT:
+        OUT.write("site_id\tchr_id\tsite_start\tsite_end\tstrand\tsite_score\tmotif_id\thit_start\thit_end\thit_center_rel_site_center\text_up_needed\text_down_needed\tin_masked_flank\n")
+        for i, sid in enumerate(site_ids):
+            chr_id, win_s, win_e, strand, up_len, reg_len, _ = win_dic[sid]
+            off = benchlib.optex_get_anchor_offset(up_len, reg_len, 1)
+            mask = masks_list[i]
+            for motif_id in motif_ids:
+                for h_s, h_e, _ in hits_dic[motif_id].get(sid, []):
+                    if strand == "+":
+                        g_s, g_e = win_s + h_s, win_s + h_e
+                    else:
+                        g_s, g_e = win_e - h_e, win_e - h_s
+                    cen = (h_s + h_e - 1) // 2
+                    need_up, need_down = benchlib.optex_get_hit_needs((h_s, h_e), up_len, reg_len)
+                    masked = "yes" if mask is not None and mask[cen] else "no"
+                    OUT.write("%s\t%s\t%i\t%i\t%s\t%s\t%s\t%i\t%i\t%i\t%i\t%i\t%s\n" %(
+                        site_info_dic[sid][0], chr_id, regions_dic[sid][1], regions_dic[sid][2], strand,
+                        str(site_info_dic[sid][1]), motif_id, g_s, g_e, cen - off, need_up, need_down, masked))
+
+    """
+    Plots + report.
+
+    """
+    print("Create plots + HTML report ... ")
+    profile_plot = "optex_profile.png"
+    benchlib.create_optex_profile_plot(main_res["x_starts"], args.bin_size, main_res["pst"],
+                                       os.path.join(args.out_folder, profile_plot),
+                                       anchor=args.anchor, median_len=median_len, plot_pdf=args.plot_pdf)
+    ext_plot = "optex_extension_curves.png"
+    benchlib.create_optex_ext_plot(main_res["rec_up"], main_res["rec_down"], ext_up, ext_down,
+                                   os.path.join(args.out_folder, ext_plot),
+                                   frac=args.ext_frac, n_boot=args.n_boot, plot_pdf=args.plot_pdf)
+    motif_plot = False
+    if len(set_res) > 2:
+        motif_plot = "optex_motif_profiles.png"
+        motif_psts = sorted([(sr["id"], sr["pst"], sr["c_hits"]) for sr in set_res[1:]], key=lambda m: -m[2])
+        benchlib.create_optex_motif_plot(main_res["x_starts"], args.bin_size, motif_psts,
+                                         os.path.join(args.out_folder, motif_plot),
+                                         anchor=args.anchor, median_len=median_len, plot_pdf=args.plot_pdf)
+    score_plot = False
+    if score_dep is not None:
+        score_plot = "optex_score_dependence.png"
+        benchlib.create_optex_score_plot(score_dep[0], score_dep[1],
+                                         os.path.join(args.out_folder, score_plot),
+                                         plot_pdf=args.plot_pdf)
+
+    res = {"rec": {"up": main_res["rec_up"], "down": main_res["rec_down"]},
+           "ext_up": ext_up, "ext_down": ext_down,
+           "motif_info": motif_info, "motif_ids": motif_ids,
+           "c_sites": len(site_ids), "median_len": median_len,
+           "c_masked_sites": sum(1 for m in masks_list if m is not None),
+           "profile_plot": profile_plot, "ext_plot": ext_plot,
+           "motif_plot": motif_plot, "score_plot": score_plot,
+           "score_dep": score_dep,
+           "motif_stats": [sr["ms"] for sr in set_res]}
+    html_report_out = "report.rbpbench_optex.html"
+    benchlib.optex_generate_html_report(args, res, benchlib_path, html_report_out=html_report_out)
 
     print("")
-    print("REPORT")
-    print("======")
-    print("")
-    print("Longest extension p-value:   ", args.ext_pval)
-    print("Longest extension:           ", longest_ext)
-    print("Best p-value extension:      ", best_ext)
-    print("Best p-value:                ", best_pval)
-    print("# hit regions (best ext):    ", ext2stats_dic[best_ext][0])
-    print("# non-hit regions (best ext):", ext2stats_dic[best_ext][1])
-    print("# unique hits (best ext):    ", ext2stats_dic[best_ext][2])
+    print("OUTPUT FILES")
+    print("============")
+    print("Recommendation table:\n%s" %(rec_tsv))
+    print("Motif hit position profiles:\n%s" %(prof_tsv))
+    print("Extension curves:\n%s" %(curves_tsv))
+    print("Motif hits:\n%s" %(hits_tsv))
+    print("HTML report:\n%s" %(os.path.join(args.out_folder, html_report_out)))
     print("")
 
 

@@ -879,6 +879,39 @@ Inspecting the conservation score distribution plots in `mrna_region_end_pos_con
 **Fig. 18:** Comparison of phastCons and phyloP conservation score distributions between input sites (mRNA region end positions) and control sites (mRNA region end positions shifted downstream by 50 nt). `p`: Wilcoxon rank-sum test p-value, `effect size`: common language effect size, i.e., probability that a randomly chosen input site has a higher score than a randomly chosen control site (explained [here](#input-region-score-motif-enrichment-statistics)).
 
 
+#### Motif positions and optimal site extension
+
+Motif search in genomic sites (e.g. CLIP-seq peak regions) is often done on slightly extended sites (`--ext` in `rbpbench search` / `batch`), 
+since peak boundaries do not always contain the complete binding motifs. `rbpbench optex` helps to choose this extension 
+for a given dataset: it shows where the motifs of an RBP tend to lie relative to the input sites, and recommends an up- and 
+downstream extension. Input sites are extended by `--flank-ext` nt (default: 100) on both sides, and motifs are searched only once in these windows. 
+Motifs can be specified via `--rbp-id` (all motifs of the RBP in the motif database), `--motif-ids`, `--regex`, `--user-meme`, or `--user-cm`. 
+For example, to check the motif positions of PUM2 motifs in the PUM2 K562 eCLIP sites:
+
+```
+rbpbench optex --in eclip_clipper_idr/PUM2_K562_IDR_peaks.bed --genome hg38.fa --rbp-id PUM2 --out pum2_optex_out
+```
+
+The HTML report (`pum2_optex_out/report.rbpbench_optex.html`) contains:
+
+- Motif hit position profiles relative to the site centers (or the site upstream / downstream ends, via `--anchor`): observed motif hit density vs. 
+  expected density in dinucleotide-shuffled windows, plus log2 O/E, with 95% bootstrap confidence intervals (resampling sites). If several motifs are searched, 
+  per-motif profiles are shown as well, since motifs of the same RBP can have different positional preferences.
+- Extension curves: cumulative excess motif hits (observed - expected) gained by extending the sites upstream or downstream. 
+  By default (`--ext-bg 1`), the expected hits come from the motif hit rate in the distal half of the flanks, i.e., the local genomic background 
+  (this accounts for motif-rich contexts like 3'UTRs; `--ext-bg 2` uses shuffled windows instead). The recommended extension is the smallest extension 
+  capturing 90% (`--ext-frac`) of the maximum flank excess, reported with a bootstrap 95% confidence interval and a bootstrap p-value (set to 0 if p > `--ext-pval`).
+- Motif statistics (observed / expected hits inside sites and in flanks, recommended extensions per motif), and the dependence of motif hits 
+  on the site scores (`--bed-score-col`), without and with the recommended extension.
+
+Flank positions overlapping other input sites (same strand) are excluded by default (disable via `--no-mask`), so that motifs of neighboring sites 
+are not counted as flank motifs. Note that the recommendation is only meaningful if the selected motifs are enriched in the input sites 
+(i.e., motifs of the RBP profiled in the dataset); otherwise the report warns about it. 
+For the above PUM2 dataset (5,384 sites), PUM2 motifs are enriched around the site centers, with a shift towards the site upstream ends, 
+and the recommended setting is `--ext 28,31` (95% CIs: 24-33 nt upstream, 19-38 nt downstream).
+All statistics are also output as tables (`optex_recommendation.tsv`, `optex_profiles.tsv`, `optex_extension_curves.tsv`, `optex_motif_hits.tsv`).
+
+
 #### Searching for sponge transcripts
 
 To search for sponge transcripts (i.e., transcripts that serve as sponges for RBPs or miRNAs by harboring larger numbers of potential binding sites), we can use `rbpbench sponge`. Transcript sequences can be provided either as FASTA file, or else we can use the representative transcripts from all annotated genes (GTF + genome FASTA file needed). For example, to look for annotated transcripts with high match counts of the PUM2 consensus motif (Pumilio Response Element (PRE) of PUM2: UGUANAUA), we can run:
@@ -1015,7 +1048,7 @@ positional arguments:
     streme              Discover motifs in input sites using STREME
     tomtom              Compare motif(s) with database using TOMTOM
     goa                 Run GO enrichment analysis on gene list
-    optex               Investigate optimal extension
+    optex               Motif positions + optimal extension of sites
     dist                Plot nt distribution at genomic positions
     info                Inform about motif database content
 
@@ -1133,7 +1166,7 @@ translation regulation, and RNA stability & decay).
 we can compare different sets of motif hit regions, or sets from different peak callers.
 ```rbpbench sponge``` allows to search for sponge transcripts, i.e., transcripts that serve as sponges for RBPs or microRNAs.
 ```rbpbench isocomp``` can be used to check whether there are differences in motif hits between transcript isoforms of a gene.
-```rbpbench optex``` allows us to investigate the optimal extension of input regions for motif search, i.e., to find the best up- and downstream extension for motif search in genomic regions.
+```rbpbench optex``` shows where the motifs of an RBP tend to lie relative to the input sites, and recommends an up- and downstream extension of the sites for motif search (see [example](#motif-positions-and-optimal-site-extension)).
 ```rbpbench streme``` allows to discover new motifs using STREME from MEME suite. 
 ```rbpbench goa``` enables us to run GO term enrichment analysis (GOA) on a set of genes, e.g. obtained 
 from the output tables of other modes (like genes covered by input regions from ```rbpbench search```

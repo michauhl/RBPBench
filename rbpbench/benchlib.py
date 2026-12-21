@@ -4710,6 +4710,949 @@ Profile values are also output to con_profiles.tsv.
 
 ################################################################################
 
+OPTEX_ANCHOR_LABELS = {1: "site center", 2: "site upstream end (5' end)", 3: "site downstream end (3' end)"}
+
+
+################################################################################
+
+def optex_get_windows(regions_dic, flank):
+    """
+    Get search windows (sites extended by flank nt up- and downstream,
+    strand-aware, clipped at chromosome start).
+    regions_dic format: {region_id: [chr_id, start, end, strand]} (0-based start).
+    Returns {region_id: [chr_id, win_s, win_e, strand, up_len, reg_len, down_len]},
+    with up_len / down_len the actual upstream / downstream flank lengths
+    (5' / 3' of the site, in window direction 5' -> 3').
+
+    >>> optex_get_windows({"r1": ["chr1", 100, 110, "+"], "r2": ["chr1", 3, 13, "-"], "r3": ["chr1", 3, 13, "+"]}, 5)
+    {'r1': ['chr1', 95, 115, '+', 5, 10, 5], 'r2': ['chr1', 0, 18, '-', 5, 10, 3], 'r3': ['chr1', 0, 18, '+', 3, 10, 5]}
+
+    """
+    win_dic = {}
+    for reg_id, (chr_id, start, end, strand) in regions_dic.items():
+        win_s = max(0, start - flank)
+        win_e = end + flank
+        left = start - win_s
+        right = win_e - end
+        if strand == "-":
+            win_dic[reg_id] = [chr_id, win_s, win_e, strand, right, end - start, left]
+        else:
+            win_dic[reg_id] = [chr_id, win_s, win_e, strand, left, end - start, right]
+    return win_dic
+
+
+################################################################################
+
+def optex_get_neighbor_masks(regions_dic, win_dic):
+    """
+    Mask window positions overlapping other input sites (same chromosome +
+    strand), so that motif hits of neighboring sites are not counted as
+    flank hits. Positions of the site itself are never masked.
+    Returns {region_id: boolean numpy array (True == masked), window
+    direction 5' -> 3'} for windows with masked positions.
+
+    >>> regions_dic = {"r1": ["chr1", 10, 20, "+"], "r2": ["chr1", 22, 30, "+"], "r3": ["chr1", 22, 30, "-"]}
+    >>> win_dic = optex_get_windows(regions_dic, 5)
+    >>> masks = optex_get_neighbor_masks(regions_dic, win_dic)
+    >>> sorted(masks.keys())
+    ['r1', 'r2']
+    >>> np.where(masks["r1"])[0].tolist()
+    [17, 18, 19]
+    >>> np.where(masks["r2"])[0].tolist()
+    [0, 1, 2]
+
+    """
+    by_cs = {}
+    for reg_id, (chr_id, start, end, strand) in regions_dic.items():
+        by_cs.setdefault((chr_id, strand), []).append((start, end, reg_id))
+    masks = {}
+    for (chr_id, strand), regs in by_cs.items():
+        regs.sort()
+        starts = [r[0] for r in regs]
+        max_len = max(r[1] - r[0] for r in regs)
+        for start, end, reg_id in regs:
+            _, win_s, win_e, _, _, _, _ = win_dic[reg_id]
+            idx = bisect_left(starts, win_s - max_len)
+            mask = None
+            while idx < len(regs) and regs[idx][0] < win_e:
+                o_s, o_e, o_id = regs[idx]
+                idx += 1
+                if o_id == reg_id or o_e <= win_s:
+                    continue
+                if mask is None:
+                    mask = np.zeros(win_e - win_s, dtype=bool)
+                mask[max(o_s, win_s) - win_s:min(o_e, win_e) - win_s] = True
+            if mask is not None:
+                # Never mask site positions.
+                mask[start - win_s:end - win_s] = False
+                if strand == "-":
+                    mask = mask[::-1]
+                if mask.any():
+                    masks[reg_id] = mask
+    return masks
+
+
+################################################################################
+
+def optex_get_anchor_offset(up_len, reg_len, anchor=1):
+    """
+    Get window position (0-based, 5' -> 3') of anchor: 1: site center
+    (for even site lengths the upstream one of the two center positions),
+    2: site upstream end (first site nt), 3: site downstream end (last site nt).
+
+    >>> optex_get_anchor_offset(5, 10, 1), optex_get_anchor_offset(5, 10, 2), optex_get_anchor_offset(5, 10, 3)
+    (9, 5, 14)
+
+    """
+    if anchor == 1:
+        return up_len + (reg_len - 1) // 2
+    elif anchor == 2:
+        return up_len
+    elif anchor == 3:
+        return up_len + reg_len - 1
+    assert False, "invalid anchor %s" %(str(anchor))
+
+
+################################################################################
+
+def optex_get_profile_matrices(win_list, hits_list, shuf_hits_list,
+                               masks_list=None,
+                               anchor=1,
+                               bin_size=5,
+                               shuff_n=1):
+    """
+    Get per-site binned motif hit counts along positions relative to anchor
+    (see optex_get_anchor_offset()), using hit centers.
+    win_list: list of (up_len, reg_len, win_len) per site.
+    hits_list: list of hit lists [(start_0, end_1), ...] per site (window
+    coordinates, 5' -> 3').
+    shuf_hits_list: same for hits in shuffled windows (pooled over shuff_n
+    shuffled copies).
+    masks_list: list of masks (boolean array or None) per site, masked
+    positions are excluded (coverage + hits).
+
+    Returns (x_starts, C, H, S): x_starts: first relative position of each
+    bin, C: # covered (unmasked) positions per site + bin, H: # hits per
+    site + bin, S: # shuffled hits per site + bin / shuff_n.
+
+    >>> x, C, H, S = optex_get_profile_matrices([(2, 4, 8), (2, 2, 6)], [[(2, 5)], [(0, 2)]], [[(6, 8)], []], anchor=2, bin_size=2)
+    >>> x.tolist()
+    [-2, 0, 2, 4]
+    >>> C.tolist()
+    [[2.0, 2.0, 2.0, 2.0], [2.0, 2.0, 2.0, 0.0]]
+    >>> H.tolist()
+    [[0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]]
+    >>> S.tolist()
+    [[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 0.0]]
+
+    """
+    n = len(win_list)
+    offs = [optex_get_anchor_offset(up, rl, anchor) for up, rl, _ in win_list]
+    x_min = min(-o for o in offs)
+    x_max = max(wl - 1 - o for (_, _, wl), o in zip(win_list, offs))
+    n_bins = (x_max - x_min) // bin_size + 1
+    C = np.zeros((n, n_bins))
+    H = np.zeros((n, n_bins))
+    S = np.zeros((n, n_bins))
+    for i in range(n):
+        wl = win_list[i][2]
+        shift = offs[i] + x_min  # window pos -> bin: (pos - off - x_min) // bin_size
+        mask = masks_list[i] if masks_list is not None else None
+        pos = np.arange(wl)
+        if mask is not None:
+            pos = pos[~mask]
+        C[i] = np.bincount((pos - shift) // bin_size, minlength=n_bins)
+        for hits, mat, w in [(hits_list[i], H, 1.0), (shuf_hits_list[i], S, 1.0 / shuff_n)]:
+            if not hits:
+                continue
+            cen = np.array([(h[0] + h[1] - 1) // 2 for h in hits])
+            if mask is not None:
+                cen = cen[~mask[cen]]
+            if cen.size:
+                mat[i] += w * np.bincount((cen - shift) // bin_size, minlength=n_bins)
+    x_starts = x_min + np.arange(n_bins) * bin_size
+    return x_starts, C, H, S
+
+
+################################################################################
+
+def optex_get_boot_weights(n, n_boot=1000, rng=None):
+    """
+    Get bootstrap weights matrix (n_boot x n), each row containing how often
+    each of the n sites is drawn in a bootstrap resample.
+
+    >>> W = optex_get_boot_weights(5, n_boot=3, rng=np.random.default_rng(1))
+    >>> W.shape, W.sum(axis=1).tolist()
+    ((3, 5), [5.0, 5.0, 5.0])
+
+    """
+    if rng is None:
+        rng = np.random.default_rng()
+    return rng.multinomial(n, np.full(n, 1.0 / n), size=n_boot).astype(float)
+
+
+################################################################################
+
+def optex_get_profile_stats(C, H, S, W, min_cov_frac=0.5, pseudo=0.5):
+    """
+    Get motif hit density profile statistics from matrices of
+    optex_get_profile_matrices(), with 95% bootstrap CIs (resampling sites,
+    W: bootstrap weights, see optex_get_boot_weights()).
+    Densities are hits per 1,000 nt, log2 O/E = log2((obs + pseudo) / (exp + pseudo))
+    on hit counts. Bins with coverage < min_cov_frac (fraction of sites x
+    bin size, approximated by the maximum bin coverage) are flagged invalid.
+
+    >>> C = np.array([[5.0, 5.0], [5.0, 5.0]]); H = np.array([[2.0, 0.0], [2.0, 1.0]]); S = np.array([[1.0, 0.5], [1.0, 0.5]])
+    >>> st = optex_get_profile_stats(C, H, S, np.ones((2, 2)))
+    >>> st["obs"].tolist(), st["exp"].tolist(), [round(float(v), 3) for v in st["log2_oe"]]
+    ([400.0, 100.0], [200.0, 100.0], [0.848, 0.0])
+
+    """
+    c_sum = C.sum(axis=0)
+    h_sum = H.sum(axis=0)
+    s_sum = S.sum(axis=0)
+    cov = np.maximum(c_sum, 1e-12)
+    obs = h_sum / cov * 1000
+    exp = s_sum / cov * 1000
+    log2_oe = np.log2((h_sum + pseudo) / (s_sum + pseudo))
+    c_b = np.maximum(W @ C, 1e-12)
+    h_b = W @ H
+    s_b = W @ S
+    obs_b = h_b / c_b * 1000
+    exp_b = s_b / c_b * 1000
+    oe_b = np.log2((h_b + pseudo) / (s_b + pseudo))
+    valid = c_sum >= min_cov_frac * c_sum.max()
+    return {"obs": obs, "obs_lo": np.percentile(obs_b, 2.5, axis=0), "obs_hi": np.percentile(obs_b, 97.5, axis=0),
+            "exp": exp, "exp_lo": np.percentile(exp_b, 2.5, axis=0), "exp_hi": np.percentile(exp_b, 97.5, axis=0),
+            "log2_oe": log2_oe, "oe_lo": np.percentile(oe_b, 2.5, axis=0), "oe_hi": np.percentile(oe_b, 97.5, axis=0),
+            "c_hits": h_sum, "c_exp": s_sum, "coverage": c_sum, "valid": valid}
+
+
+################################################################################
+
+def optex_get_hit_needs(hit, up_len, reg_len):
+    """
+    Get extension needed up- and downstream of a site to fully include a
+    motif hit (window coordinates, 5' -> 3', 0-based start, end exclusive).
+
+    >>> optex_get_hit_needs((2, 6), 5, 10), optex_get_hit_needs((6, 10), 5, 10), optex_get_hit_needs((12, 18), 5, 10)
+    ((3, 0), (0, 0), (0, 3))
+
+    """
+    need_up = up_len - hit[0] if hit[0] < up_len else 0
+    need_down = hit[1] - (up_len + reg_len) if hit[1] > up_len + reg_len else 0
+    return need_up, need_down
+
+
+################################################################################
+
+def optex_get_need_matrices(win_list, hits_list, flank,
+                            masks_list=None,
+                            weight=1.0):
+    """
+    Count motif hits per site by extension needed to include them, for
+    upstream (U) and downstream (D) side: U[i, d-1] = # hits of site i
+    needing upstream extension d (1 <= d <= flank) to be fully included.
+    Hits with masked centers are excluded.
+    Also returns # hits fully inside each site (n_in).
+
+    >>> U, D, n_in = optex_get_need_matrices([(5, 10, 20)], [[(2, 6), (6, 10), (12, 18)]], 5)
+    >>> U.tolist(), D.tolist(), n_in.tolist()
+    ([[0.0, 0.0, 1.0, 0.0, 0.0]], [[0.0, 0.0, 1.0, 0.0, 0.0]], [1.0])
+
+    """
+    n = len(win_list)
+    U = np.zeros((n, flank))
+    D = np.zeros((n, flank))
+    n_in = np.zeros(n)
+    for i in range(n):
+        up_len, reg_len, _ = win_list[i]
+        mask = masks_list[i] if masks_list is not None else None
+        for hit in hits_list[i]:
+            if mask is not None and mask[(hit[0] + hit[1] - 1) // 2]:
+                continue
+            need_up, need_down = optex_get_hit_needs(hit, up_len, reg_len)
+            if need_up == 0 and need_down == 0:
+                n_in[i] += weight
+            if 0 < need_up <= flank:
+                U[i, need_up - 1] += weight
+            if 0 < need_down <= flank:
+                D[i, need_down - 1] += weight
+    return U, D, n_in
+
+
+################################################################################
+
+def optex_format_boot_pval(pval, n_boot):
+    """
+    Format bootstrap p-value (smallest possible value 1 / (n_boot + 1)).
+
+    >>> optex_format_boot_pval(1 / 1001, 1000), optex_format_boot_pval(0.0123456, 1000)
+    ('<= 0.001', '0.01235')
+
+    """
+    if pval <= 1.0 / (n_boot + 1) + 1e-12:
+        return "<= %.1g" %(1.0 / (n_boot + 1))
+    return format_pval_str(pval)
+
+
+################################################################################
+
+def optex_get_rec_dist(exc, frac=0.9):
+    """
+    Get recommended extension from cumulative excess hits curve exc (exc[d-1]
+    = excess hits within extension d): smallest d reaching frac * maximum
+    excess. 0 if maximum excess <= 0. Works on 1D arrays or row-wise on 2D
+    arrays.
+
+    >>> optex_get_rec_dist(np.array([1.0, 4.0, 9.0, 10.0, 9.0]))
+    3
+    >>> optex_get_rec_dist(np.array([-1.0, -2.0]))
+    0
+    >>> optex_get_rec_dist(np.array([[1.0, 2.0], [-1.0, -1.0]])).tolist()
+    [2, 0]
+
+    """
+    exc2 = np.atleast_2d(exc)
+    m = exc2.max(axis=1)
+    reached = exc2 >= (frac * m)[:, None]
+    d = reached.argmax(axis=1) + 1
+    d[m <= 0] = 0
+    if exc.ndim == 1:
+        return int(d[0])
+    return d
+
+
+################################################################################
+
+def optex_get_flank_coverage(win_list, flank, masks_list=None):
+    """
+    Get flank coverage matrices: Cu[i, d-1] = 1 if site i has an unmasked
+    upstream flank position at distance d (1 <= d <= flank) from the site,
+    Cd same for downstream flank.
+
+    >>> Cu, Cd = optex_get_flank_coverage([(2, 3, 8)], 3, masks_list=[np.array([1, 0, 0, 0, 0, 0, 0, 0], dtype=bool)])
+    >>> Cu.tolist(), Cd.tolist()
+    ([[1.0, 0.0, 0.0]], [[1.0, 1.0, 1.0]])
+
+    """
+    n = len(win_list)
+    Cu = np.zeros((n, flank))
+    Cd = np.zeros((n, flank))
+    for i in range(n):
+        up_len, reg_len, win_len = win_list[i]
+        down_len = win_len - up_len - reg_len
+        mask = masks_list[i] if masks_list is not None else None
+        for d in range(1, min(up_len, flank) + 1):
+            if mask is None or not mask[up_len - d]:
+                Cu[i, d - 1] = 1.0
+        for d in range(1, min(down_len, flank) + 1):
+            if mask is None or not mask[up_len + reg_len - 1 + d]:
+                Cd[i, d - 1] = 1.0
+    return Cu, Cd
+
+
+################################################################################
+
+def optex_recommend_ext(U, W, frac=0.9, Ue=None, Cov=None, far_start=None):
+    """
+    Recommend extension for one side from per-site hit counts U by needed
+    extension (see optex_get_need_matrices()).
+
+    Expected hit counts either from shuffled windows (Ue, same format as U),
+    or (if Ue is None) from the motif hit rate in the distal flank part
+    (extensions > far_start, i.e. U[:, far_start:]), scaled by flank
+    coverage Cov (see optex_get_flank_coverage()). In the latter case,
+    candidate extensions are restricted to <= far_start.
+
+    Cumulative excess hits exc(d) = sum over extensions <= d of (observed -
+    expected) hits. Recommended extension = smallest d with exc(d) >=
+    frac * max(exc), with 95% bootstrap percentile CI (W: bootstrap weights).
+    p-value tests whether maximum excess is larger than expected by chance
+    (bootstrap of centered excess curves, i.e., null distribution of
+    max(exc_boot - exc)).
+
+    >>> U = np.zeros((40, 10)); U[:, :3] = 1.0; Ue = np.full((40, 10), 0.1)
+    >>> W = optex_get_boot_weights(40, n_boot=200, rng=np.random.default_rng(1))
+    >>> rec = optex_recommend_ext(U, W, Ue=Ue)
+    >>> rec["d_rec"], round(rec["max_exc"], 1), rec["pval"] < 0.01
+    (3, 108.0, True)
+    >>> U[:, 5:] = 0.2
+    >>> rec = optex_recommend_ext(U, W, Cov=np.ones((40, 10)), far_start=5)
+    >>> rec["d_rec"], round(rec["max_exc"], 1), round(float(rec["exp_cum"][0]), 1)
+    (3, 96.0, 8.0)
+
+    """
+    n, flank = U.shape
+    if Ue is not None:
+        E = Ue.sum(axis=0)
+        E_b = W @ Ue
+        max_d = flank
+    else:
+        assert Cov is not None and far_start is not None and 0 < far_start < flank, "Cov + far_start needed for distal flank baseline"
+        cov_far = Cov[:, far_start:].sum()
+        rate = U[:, far_start:].sum() / cov_far if cov_far > 0 else 0.0
+        E = rate * Cov.sum(axis=0)
+        cov_far_b = np.maximum(W @ Cov[:, far_start:].sum(axis=1), 1e-12)
+        rate_b = (W @ U[:, far_start:].sum(axis=1)) / cov_far_b
+        E_b = rate_b[:, None] * (W @ Cov)
+        max_d = far_start
+    exc = np.cumsum(U.sum(axis=0) - E)
+    exc_b = np.cumsum(W @ U - E_b, axis=1)
+    max_exc = float(exc[:max_d].max())
+    d_rec = optex_get_rec_dist(exc[:max_d], frac=frac)
+    d_rec_b = optex_get_rec_dist(exc_b[:, :max_d], frac=frac)
+    if max_exc > 0:
+        null_max = (exc_b[:, :max_d] - exc[None, :max_d]).max(axis=1)
+        pval = (1 + int((null_max >= max_exc).sum())) / (W.shape[0] + 1)
+    else:
+        pval = 1.0
+    return {"d_rec": d_rec, "pval": pval, "max_d": max_d,
+            "ci_lo": int(np.percentile(d_rec_b, 2.5)), "ci_hi": int(np.ceil(np.percentile(d_rec_b, 97.5))),
+            "exc": exc, "exc_lo": np.percentile(exc_b, 2.5, axis=0), "exc_hi": np.percentile(exc_b, 97.5, axis=0),
+            "obs_cum": np.cumsum(U.sum(axis=0)), "exp_cum": np.cumsum(E),
+            "max_exc": max_exc}
+
+
+################################################################################
+
+def optex_get_captured_counts(win_list, hits_list, ext_up, ext_down,
+                              masks_list=None):
+    """
+    Get # motif hits per site fully included in site extended by ext_up /
+    ext_down nt (hits with masked centers excluded).
+
+    >>> optex_get_captured_counts([(5, 10, 20)], [[(2, 6), (6, 10), (12, 18)]], 3, 0).tolist()
+    [2]
+
+    """
+    counts = np.zeros(len(win_list), dtype=int)
+    for i in range(len(win_list)):
+        up_len, reg_len, _ = win_list[i]
+        mask = masks_list[i] if masks_list is not None else None
+        for hit in hits_list[i]:
+            if mask is not None and mask[(hit[0] + hit[1] - 1) // 2]:
+                continue
+            need_up, need_down = optex_get_hit_needs(hit, up_len, reg_len)
+            if need_up <= ext_up and need_down <= ext_down:
+                counts[i] += 1
+    return counts
+
+
+################################################################################
+
+def optex_get_score_dependence(scores, counts_dic, n_groups=4):
+    """
+    Check dependence of motif hits on site scores: Spearman correlation
+    between site scores and captured hit counts, and % sites with >= 1
+    hit in n_groups site score groups (equal-sized, ranked by score, ties
+    broken by input order), for each extension setting in counts_dic
+    (setting label -> hit counts array).
+
+    Returns (group labels, {label: {"rho", "pval", "perc_hit": [...]}}).
+
+    >>> sc = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
+    >>> labels, res = optex_get_score_dependence(sc, {"0-0": np.array([0, 0, 0, 1, 1, 1, 2, 2])}, n_groups=2)
+    >>> labels, res["0-0"]["perc_hit"], round(res["0-0"]["rho"], 3)
+    (['1 (lowest)', '2 (highest)'], [25.0, 100.0], 0.945)
+
+    """
+    from scipy.stats import spearmanr
+    n = len(scores)
+    order = np.argsort(scores, kind="stable")
+    groups = np.zeros(n, dtype=int)
+    for g, idx in enumerate(np.array_split(order, n_groups)):
+        groups[idx] = g
+    labels = []
+    for g in range(n_groups):
+        lab = str(g + 1)
+        if g == 0:
+            lab += " (lowest)"
+        elif g == n_groups - 1:
+            lab += " (highest)"
+        labels.append(lab)
+    res = {}
+    for label, counts in counts_dic.items():
+        rho, pval = spearmanr(scores, counts)
+        perc = []
+        for g in range(n_groups):
+            sel = counts[groups == g]
+            perc.append(float((sel > 0).mean() * 100) if sel.size else 0.0)
+        res[label] = {"rho": float(rho) if not np.isnan(rho) else 0.0,
+                      "pval": float(pval) if not np.isnan(pval) else 1.0,
+                      "perc_hit": perc,
+                      "perc_all": float((counts > 0).mean() * 100)}
+    return labels, res
+
+
+################################################################################
+
+def optex_style_axis(ax):
+    """
+    Common axis styling for optex plots.
+
+    """
+    ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
+    ax.set_axisbelow(True)
+    for side in ["top", "right"]:
+        ax.spines[side].set_visible(False)
+    ax.tick_params(colors=CON_TEXT2_COLOR)
+
+
+################################################################################
+
+def create_optex_profile_plot(x_starts, bin_size, pst, plot_out,
+                              anchor=1,
+                              median_len=None,
+                              plot_pdf=False):
+    """
+    Plot motif hit density (observed vs. expected from shuffled windows,
+    95% CI bands) and log2 O/E along positions relative to anchor.
+
+    """
+    xc = x_starts + (bin_size - 1) / 2.0
+    v = pst["valid"]
+    fig, axes = plt.subplots(2, 1, figsize=(7.5, 5.6), sharex=True,
+                             gridspec_kw={"height_ratios": [1.3, 1]})
+    ax = axes[0]
+    for key, label, color in [("exp", "Expected (shuffled windows)", CON_CTRL_COLOR),
+                              ("obs", "Observed (genomic windows)", CON_IN_COLOR)]:
+        lo_key, hi_key = key + "_lo", key + "_hi"
+        ax.fill_between(xc[v], pst[lo_key][v], pst[hi_key][v], color=color, alpha=0.2, linewidth=0)
+        ax.plot(xc[v], pst[key][v], color=color, linewidth=2, label=label)
+    ax.set_ylabel("Motif hits per 1,000 nt", color=CON_TEXT_COLOR)
+    ax.set_ylim(bottom=0)
+    ax2 = axes[1]
+    ax2.fill_between(xc[v], pst["oe_lo"][v], pst["oe_hi"][v], color=CON_IN_COLOR, alpha=0.2, linewidth=0)
+    ax2.plot(xc[v], pst["log2_oe"][v], color=CON_IN_COLOR, linewidth=2)
+    ax2.axhline(0, color=CON_TEXT2_COLOR, linewidth=0.8)
+    ax2.set_ylabel("log2 O/E", color=CON_TEXT_COLOR)
+    for a in axes:
+        if median_len:
+            if anchor == 1:
+                span = (-(median_len - 1) // 2, median_len // 2)
+            elif anchor == 2:
+                span = (0, median_len - 1)
+            else:
+                span = (-(median_len - 1), 0)
+            a.axvspan(span[0], span[1], color="#e6e6e6", zorder=0, linewidth=0)
+        a.axvline(0, color=CON_TEXT2_COLOR, linewidth=0.8, linestyle="--", zorder=1)
+        optex_style_axis(a)
+    axes[1].set_xlim(xc[v].min() if v.any() else xc.min(), xc[v].max() if v.any() else xc.max())
+    axes[1].set_xlabel("Motif hit center position relative to %s (nt, 5' \u2192 3')" %(OPTEX_ANCHOR_LABELS[anchor]), color=CON_TEXT_COLOR)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles[::-1], labels[::-1], loc="upper center", ncol=2, frameon=False, fontsize=9)
+    plt.tight_layout(rect=(0, 0, 1, 0.95))
+    plt.savefig(plot_out, dpi=200)
+    if plot_pdf and plot_out.endswith(".png"):
+        plt.savefig(plot_out[:-4] + ".pdf")
+    plt.close()
+
+
+################################################################################
+
+def create_optex_ext_plot(rec_up, rec_down, ext_up, ext_down, plot_out,
+                          frac=0.9,
+                          n_boot=1000,
+                          plot_pdf=False):
+    """
+    Plot cumulative excess motif hits (observed - expected) by extension
+    for upstream and downstream side (95% bootstrap CI bands), with
+    recommended extensions marked.
+
+    """
+    fig, axes = plt.subplots(1, 2, figsize=(8.5, 3.6), sharey=True)
+    for ax, rec, ext, side in [(axes[0], rec_up, ext_up, "up"), (axes[1], rec_down, ext_down, "down")]:
+        flank = len(rec["exc"])
+        d = np.arange(1, flank + 1)
+        x = -d if side == "up" else d
+        if rec["max_d"] < flank:
+            far = (-flank, -rec["max_d"] - 0.5) if side == "up" else (rec["max_d"] + 0.5, flank)
+            ax.axvspan(far[0], far[1], color="#e6e6e6", zorder=0, linewidth=0)
+        ax.fill_between(x, rec["exc_lo"], rec["exc_hi"], color=CON_IN_COLOR, alpha=0.2, linewidth=0)
+        ax.plot(x, rec["exc"], color=CON_IN_COLOR, linewidth=2)
+        ax.axhline(0, color=CON_TEXT2_COLOR, linewidth=0.8)
+        if rec["max_exc"] > 0:
+            ax.axhline(frac * rec["max_exc"], color=CON_TEXT2_COLOR, linewidth=0.8, linestyle=":")
+        if ext > 0:
+            xe = -ext if side == "up" else ext
+            ax.axvline(xe, color=CON_TEXT_COLOR, linewidth=1, linestyle="--")
+            ax.annotate("%i nt" %(ext), xy=(xe, 1.0), xycoords=("data", "axes fraction"),
+                        xytext=(-4 if side == "up" else 4, -2), textcoords="offset points",
+                        ha="right" if side == "up" else "left", va="top", fontsize=9, color=CON_TEXT_COLOR)
+        ax.set_xlim(min(x.min(), x.max()), max(x.min(), x.max()))
+        if side == "up":
+            ax.set_xlabel("Upstream extension (nt, relative to site 5' end)", color=CON_TEXT_COLOR)
+            ax.set_ylabel("Cumulative excess motif hits\n(observed - expected)", color=CON_TEXT_COLOR)
+        else:
+            ax.set_xlabel("Downstream extension (nt, relative to site 3' end)", color=CON_TEXT_COLOR)
+        pval_str = optex_format_boot_pval(rec["pval"], n_boot)
+        ax.set_title("p %s" %(pval_str) if pval_str.startswith("<") else "p = %s" %(pval_str), fontsize=9, color=CON_TEXT2_COLOR)
+        optex_style_axis(ax)
+    plt.tight_layout()
+    plt.savefig(plot_out, dpi=200)
+    if plot_pdf and plot_out.endswith(".png"):
+        plt.savefig(plot_out[:-4] + ".pdf")
+    plt.close()
+
+
+################################################################################
+
+OPTEX_MOTIF_COLORS = ["#257de0", "#f47230", "#1baf7a", "#ab5bd6", "#e04b77", "#8c6e00", "#00a3c4", "#6f6f6f"]
+
+
+def create_optex_motif_plot(x_starts, bin_size, motif_psts, plot_out,
+                            anchor=1,
+                            median_len=None,
+                            plot_pdf=False):
+    """
+    Plot log2 O/E motif hit profiles for individual motifs (max. 8).
+    motif_psts: list of (motif_id, profile stats dic, # hits).
+
+    """
+    xc = x_starts + (bin_size - 1) / 2.0
+    fig, ax = plt.subplots(1, 1, figsize=(7.5, 3.8))
+    v_all = np.zeros(len(xc), dtype=bool)
+    for idx, (motif_id, pst, c_hits) in enumerate(motif_psts[:len(OPTEX_MOTIF_COLORS)]):
+        v = pst["valid"]
+        v_all |= v
+        ax.plot(xc[v], pst["log2_oe"][v], color=OPTEX_MOTIF_COLORS[idx], linewidth=2,
+                label="%s (%i hits)" %(motif_id, c_hits))
+    if median_len:
+        if anchor == 1:
+            span = (-(median_len - 1) // 2, median_len // 2)
+        elif anchor == 2:
+            span = (0, median_len - 1)
+        else:
+            span = (-(median_len - 1), 0)
+        ax.axvspan(span[0], span[1], color="#e6e6e6", zorder=0, linewidth=0)
+    ax.axvline(0, color=CON_TEXT2_COLOR, linewidth=0.8, linestyle="--", zorder=1)
+    ax.axhline(0, color=CON_TEXT2_COLOR, linewidth=0.8)
+    if v_all.any():
+        ax.set_xlim(xc[v_all].min(), xc[v_all].max())
+    ax.set_ylabel("log2 O/E", color=CON_TEXT_COLOR)
+    ax.set_xlabel("Motif hit center position relative to %s (nt, 5' \u2192 3')" %(OPTEX_ANCHOR_LABELS[anchor]), color=CON_TEXT_COLOR)
+    optex_style_axis(ax)
+    n_leg = min(len(motif_psts), len(OPTEX_MOTIF_COLORS))
+    fig.legend(loc="upper center", ncol=min(n_leg, 4), frameon=False, fontsize=9)
+    n_rows = (n_leg + 3) // 4
+    plt.tight_layout(rect=(0, 0, 1, 1 - 0.07 * n_rows))
+    plt.savefig(plot_out, dpi=200)
+    if plot_pdf and plot_out.endswith(".png"):
+        plt.savefig(plot_out[:-4] + ".pdf")
+    plt.close()
+
+
+################################################################################
+
+def create_optex_score_plot(group_labels, sd_res, plot_out,
+                            plot_pdf=False):
+    """
+    Plot % sites with >= 1 motif hit per site score group, for different
+    extension settings (grouped bars, max. 2 settings).
+
+    """
+    settings = list(sd_res.keys())
+    n_g = len(group_labels)
+    width = 0.8 / len(settings)
+    fig, ax = plt.subplots(1, 1, figsize=(6.5, 3.6))
+    x = np.arange(n_g)
+    colors = [CON_IN_COLOR, CON_CTRL_COLOR]
+    for idx, setting in enumerate(settings):
+        xs = x - 0.4 + width * (idx + 0.5)
+        ax.bar(xs, sd_res[setting]["perc_hit"], width=width * 0.92, color=colors[idx % 2],
+               label="--ext %s" %(setting.replace("-", ",")), linewidth=0)
+    ax.set_xticks(x)
+    ax.set_xticklabels(group_labels)
+    ax.set_xlabel("Site score quartile", color=CON_TEXT_COLOR)
+    ax.set_ylabel("% sites with motif hit", color=CON_TEXT_COLOR)
+    ax.set_ylim(0, 100)
+    optex_style_axis(ax)
+    fig.legend(loc="upper center", ncol=len(settings), frameon=False, fontsize=9)
+    plt.tight_layout(rect=(0, 0, 1, 0.92))
+    plt.savefig(plot_out, dpi=200)
+    if plot_pdf and plot_out.endswith(".png"):
+        plt.savefig(plot_out[:-4] + ".pdf")
+    plt.close()
+
+
+################################################################################
+
+def optex_generate_html_report(args, res, benchlib_path,
+                               html_report_out="report.rbpbench_optex.html"):
+    """
+    Create rbpbench optex report.
+
+    """
+    out_folder = args.out_folder
+    if args.plot_abs_paths:
+        out_folder = os.path.abspath(out_folder)
+
+    def plot_path(name):
+        return os.path.join(out_folder, name) if args.plot_abs_paths else name
+
+    version_str = "v" + args.version
+    html_out = os.path.join(out_folder, html_report_out)
+
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
+    assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
+    sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
+    if args.sort_js_mode == 2:
+        shutil.copy(sorttable_js_path, out_folder)
+        sorttable_js_html = '<script src="sorttable.js" type="text/javascript"></script>'
+    elif args.sort_js_mode == 3:
+        js_code = read_file_content_into_str_var(sorttable_js_path)
+        sorttable_js_html = "<script>\n" + js_code + "\n</script>\n"
+
+    logo_path_html = os.path.join(out_folder, "logo.png")
+    if not os.path.exists(logo_path_html):
+        logo_path = os.path.join(benchlib_path, "content", "logo.png")
+        assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
+        shutil.copy(logo_path, out_folder)
+
+    html_head = """<!DOCTYPE html>
+<html>
+<head>
+<title>RBPBench - Motif Positions and Optimal Extension Report</title>
+
+<style>
+    body {
+        font-family: sans-serif;
+    }
+    th, td {
+        border: 1px solid black;
+        padding: 8px;
+        text-align: center;
+    }
+    th {
+        background-color: #f2f2f2;
+    }
+    .page {
+        page-break-after: always;
+    }
+    .title-container {
+        display: flex;
+        align-items: center;
+    }
+    .title-container img {
+        margin-right: 10px;
+    }
+<!-- toc-style -->
+</style>
+
+</head>
+
+<div class="title-container">
+    <img src="logo.png" alt="Logo" width="175">
+    <h1>Motif Positions and Optimal Extension Report</h1>
+</div>
+
+<body>
+<!-- toc-panel -->
+"""
+
+    html_tail = """
+%s
+</body>
+</html>
+""" %(sorttable_js_html)
+
+    table_style = '<table style="max-width: %ipx; width: 100%%; border-collapse: collapse; line-height: 1.2;">' + "\n"
+    rec = res["rec"]
+    flank = args.flank_ext
+    if args.ext_bg == 1:
+        exp_info = "the motif hit rate in the distal half of the flanks (extensions %i to %i nt, --ext-bg 1), i.e., the local genomic background of the sites, scaled by the number of (unmasked) flank positions. Candidate extensions are thus <= %i nt" %(flank // 2 + 1, flank, flank // 2)
+    else:
+        exp_info = "motif hits in dinucleotide-shuffled versions of the same windows (--ext-bg 2, --bg-shuff-k, %i shuffled copies per window, --bg-shuff-n)" %(args.bg_shuff_n)
+
+    mdtext = """
+
+List of available statistics and plots generated
+by RBPBench (%s, rbpbench optex):
+
+- [Recommended extension](#rec-ext)
+- [Motif hit positions](#hit-pos)
+- [Extension curves](#ext-curves)
+""" %(version_str)
+    if res["motif_plot"]:
+        mdtext += "- [Motif hit positions per motif](#motif-pos)\n"
+    mdtext += "- [Motif statistics](#motif-stats)\n"
+    if res["score_dep"] is not None:
+        mdtext += "- [Site score dependence](#score-dep)\n"
+    mdtext += "\n&nbsp;\n"
+
+    """
+    Recommendation.
+
+    """
+    mdtext += """
+## Recommended extension ### {#rec-ext}
+
+**Table:** Recommended up- and downstream extension of input sites for motif search (%s), derived from motif hits in the %i nt flanks of the sites
+(# input sites = %i, median site length = %.1f nt, # motifs = %i: %s).
+**Extension** &rarr; smallest extension capturing %i%% (--ext-frac) of the maximum excess flank motif hits (observed - expected, see extension curves),
+set to 0 if the flank excess is not significant (p-value > %s, --ext-pval). **95%% CI** &rarr; bootstrap percentile interval of the extension (%i resamples of input sites).
+**p-value** &rarr; bootstrap test of maximum flank excess. **Obs. / Exp. hits** &rarr; observed / expected motif hits in flank up to the candidate extension.
+Expected hits are derived from %s.
+
+""" %(res["motif_info"], flank, res["c_sites"], res["median_len"], len(res["motif_ids"]), ", ".join(res["motif_ids"][:20]) + (" ..." if len(res["motif_ids"]) > 20 else ""),
+      int(round(args.ext_frac * 100)), str(args.ext_pval), args.n_boot, exp_info)
+    mdtext += table_style %(1000)
+    mdtext += "<thead>\n<tr>\n<th>Side</th>\n<th>Recommended extension</th>\n<th>Candidate extension</th>\n<th>95% CI</th>\n<th>p-value</th>\n<th>Obs. hits</th>\n<th>Exp. hits</th>\n<th>Excess hits</th>\n</tr>\n</thead>\n<tbody>\n"
+    for side, r, ext in [("upstream", rec["up"], res["ext_up"]), ("downstream", rec["down"], res["ext_down"])]:
+        d = r["d_rec"]
+        obs_c = r["obs_cum"][d - 1] if d > 0 else 0.0
+        exp_c = r["exp_cum"][d - 1] if d > 0 else 0.0
+        mdtext += "<tr>\n<td>%s</td>\n<td><b>%i</b></td>\n<td>%i</td>\n<td>%i to %i</td>\n<td>%s</td>\n<td>%i</td>\n<td>%.1f</td>\n<td>%.1f</td>\n</tr>\n" %(
+            side, ext, d, r["ci_lo"], r["ci_hi"], optex_format_boot_pval(r["pval"], args.n_boot), int(round(obs_c)), exp_c, obs_c - exp_c)
+    mdtext += "</tbody>\n</table>\n"
+    mdtext += "\n**Suggested setting** for motif search (e.g. rbpbench search / batch): **--ext %i,%i** (upstream, downstream).\n" %(res["ext_up"], res["ext_down"])
+    oe_site = res["motif_stats"][0]["oe_site"]
+    if oe_site < 1.5:
+        mdtext += "\n**Warning:** the search motifs are not (or only weakly) enriched in the input sites (observed / expected motif hits inside sites = %.2f, see motif statistics), " %(oe_site)
+        mdtext += "so the extension recommendation is likely not meaningful for this dataset. Make sure to select motifs of the RBP profiled in the dataset (e.g. via --rbp-id), "
+        mdtext += "and check whether the motifs are informative for the dataset (e.g. with rbpbench search).\n"
+    for side, r in [("upstream", rec["up"]), ("downstream", rec["down"])]:
+        if r["d_rec"] > 0 and r["d_rec"] >= r["max_d"] - max(args.bin_size, 5):
+            mdtext += "\n**Note:** %s candidate extension (%i nt) is close to the maximum candidate extension (%i nt), i.e., motif hit excess might extend further. Consider increasing --flank-ext.\n" %(side, r["d_rec"], r["max_d"])
+    if res["c_masked_sites"]:
+        mdtext += "\nFlank positions overlapping other input sites (same strand) are excluded (%i sites have neighboring input sites within %i nt), so motifs of neighboring sites are not counted as flank motifs.\n" %(res["c_masked_sites"], flank)
+    mdtext += """
+Note that the recommendation is derived from motif hit positions only: a motif excess in the flanks close to the sites indicates that
+the input sites tend to miss motifs located just outside of them (e.g. due to peak caller site boundaries or crosslink positions), but can also reflect
+motif clusters around binding sites. If the motifs of the selected RBP are not enriched in the sites at all (see motif statistics, O/E site),
+the recommendation is not meaningful for the dataset.
+Results are output to optex_recommendation.tsv.
+
+&nbsp;
+
+"""
+
+    """
+    Hit position profile.
+
+    """
+    mdtext += """
+## Motif hit positions ### {#hit-pos}
+
+"""
+    mdtext += '<img src="' + plot_path(res["profile_plot"]) + '" alt="Motif hit positions"' + "\n"
+    mdtext += 'title="Motif hit positions" width="800" />' + "\n"
+    mdtext += """
+**Figure:** Motif hit positions (hit centers, all motifs combined, overlapping hits of different motifs merged) relative to %s (--anchor), in windows of input sites extended by %i nt (--flank-ext) on both sides.
+Top: observed motif hit density (blue, hits per 1,000 nt) and expected density in dinucleotide-shuffled windows (orange), with 95%% bootstrap CI bands (resampling input sites).
+Bottom: log2 ratio of observed over expected hits (log2 O/E, values > 0 &rarr; more motif hits than expected).
+Gray shaded region: median input site length placed at the anchor. Bin size = %i nt (--bin-size), positions are strand-aware (5' &rarr; 3'),
+positions covered by less than 50%% of the windows are not shown (sites differ in length).
+Profile values are output to optex_profiles.tsv.
+
+&nbsp;
+
+""" %(OPTEX_ANCHOR_LABELS[args.anchor], flank, args.bin_size)
+
+    """
+    Extension curves.
+
+    """
+    mdtext += """
+## Extension curves ### {#ext-curves}
+
+"""
+    mdtext += '<img src="' + plot_path(res["ext_plot"]) + '" alt="Extension curves"' + "\n"
+    mdtext += 'title="Extension curves" width="800" />' + "\n"
+    mdtext += """
+**Figure:** Cumulative excess motif hits (observed - expected) gained by extending input sites upstream (left) or downstream (right), with 95%% bootstrap CI bands.
+A motif hit counts for an extension if the extension is needed to fully include the hit. Curves rising &rarr; more motif hits gained than expected by chance,
+flat &rarr; additional hits as expected from the background (%s). Dotted line: %i%% of maximum excess (--ext-frac), dashed line: recommended extension%s.
+p-value (bootstrap test of maximum excess) shown above each panel. Curve values are output to optex_extension_curves.tsv.
+
+&nbsp;
+
+""" %("distal flank motif hit rate" if args.ext_bg == 1 else "shuffled windows", int(round(args.ext_frac * 100)),
+      ", gray shaded region: distal flank part used as background" if args.ext_bg == 1 else "")
+
+    """
+    Per-motif profiles.
+
+    """
+    if res["motif_plot"]:
+        mdtext += """
+## Motif hit positions per motif ### {#motif-pos}
+
+"""
+        mdtext += '<img src="' + plot_path(res["motif_plot"]) + '" alt="Motif hit positions per motif"' + "\n"
+        mdtext += 'title="Motif hit positions per motif" width="800" />' + "\n"
+        mdtext += """
+**Figure:** log2 O/E motif hit profiles (see above) for individual motifs (motifs with most hits, max. %i), relative to %s.
+Motifs of the same RBP can have different positional preferences (or no positional preference at all, e.g. low-complexity motifs),
+which is also reflected in the per-motif extensions in the motif statistics table below.
+
+&nbsp;
+
+""" %(len(OPTEX_MOTIF_COLORS), OPTEX_ANCHOR_LABELS[args.anchor])
+
+    """
+    Motif statistics.
+
+    """
+    mdtext += """
+## Motif statistics ### {#motif-stats}
+
+**Table:** Motif hit statistics for each motif (and all motifs combined). **# hits** &rarr; motif hits in extended windows (hits in masked flank positions excluded),
+**% sites with hit** &rarr; percentage of input sites with >= 1 motif hit fully inside the site,
+**O/E site** &rarr; observed over expected (shuffled) hits fully inside the sites, **O/E flanks** &rarr; same for hits in flanks (not fully inside the sites),
+**Ext. up / down** &rarr; recommended extensions for each motif (p-values in brackets).
+Results are output to optex_recommendation.tsv.
+
+"""
+    mdtext += '<table class="sortable" style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 1.2;">' + "\n"
+    mdtext += "<thead>\n<tr>\n<th>Motif ID</th>\n<th>Motif type</th>\n<th># hits</th>\n<th>% sites with hit</th>\n<th>O/E site</th>\n<th>O/E flanks</th>\n<th>Ext. up</th>\n<th>Ext. down</th>\n</tr>\n</thead>\n<tbody>\n"
+    for ms in res["motif_stats"]:
+        label = "<b>all motifs</b>" if ms["motif_id"] == "all_motifs" else ms["motif_id"]
+        mdtext += "<tr>\n<td>%s</td>\n<td>%s</td>\n<td>%i</td>\n<td>%.1f</td>\n<td>%.2f</td>\n<td>%.2f</td>\n" %(
+            label, ms["motif_type"], ms["c_hits"], ms["perc_sites"], ms["oe_site"], ms["oe_flank"])
+        mdtext += '<td style="white-space: nowrap;">%i (%s)</td>\n<td style="white-space: nowrap;">%i (%s)</td>\n</tr>\n' %(
+            ms["ext_up"], optex_format_boot_pval(ms["pval_up"], args.n_boot), ms["ext_down"], optex_format_boot_pval(ms["pval_down"], args.n_boot))
+    mdtext += "</tbody>\n</table>\n"
+    mdtext += "\n&nbsp;\n"
+
+    """
+    Score dependence.
+
+    """
+    if res["score_dep"] is not None:
+        group_labels, sd_res = res["score_dep"]
+        mdtext += """
+## Site score dependence ### {#score-dep}
+
+"""
+        mdtext += '<img src="' + plot_path(res["score_plot"]) + '" alt="Site score dependence"' + "\n"
+        mdtext += 'title="Site score dependence" width="650" />' + "\n"
+        mdtext += """
+**Figure:** Percentage of input sites with >= 1 motif hit (all motifs) by site score quartile (BED column %i, --bed-score-col), without extension and with the recommended extension.
+If the motif search is informative for the dataset, higher scoring sites typically contain motifs more often.
+
+**Table:** Spearman correlation between site scores and motif hit counts (hits fully inside the extended sites).
+Note that site scores can also correlate with site lengths (longer sites &rarr; more motif hits).
+
+""" %(args.bed_score_col)
+        mdtext += table_style %(700)
+        mdtext += "<thead>\n<tr>\n<th>Extension (up, down)</th>\n<th>Spearman rho</th>\n<th>p-value</th>\n<th>% sites with hit</th>\n</tr>\n</thead>\n<tbody>\n"
+        for setting in sd_res:
+            mdtext += "<tr>\n<td>%s</td>\n<td>%.3f</td>\n<td>%s</td>\n<td>%.1f</td>\n</tr>\n" %(
+                setting.replace("-", ", "), sd_res[setting]["rho"], format_pval_str(sd_res[setting]["pval"]), sd_res[setting]["perc_all"])
+        mdtext += "</tbody>\n</table>\n"
+        mdtext += "\n&nbsp;\n"
+
+    md2html = markdown(mdtext, extensions=['attr_list', 'tables'])
+    html_head = html_head.replace("<!-- toc-style -->", REPORT_LINK_CSS).replace("<!-- toc-panel -->", "")
+    html_content = html_head + md2html + html_tail
+    with open(html_out, "w") as OUTHTML:
+        OUTHTML.write("%s\n" %(html_content))
+
+
+################################################################################
+
 def map_transcript_to_genomic(tr_s, tr_e, tr_pol, exon_coords, tx_start, tx_end,
                               correct_min_ex_order=True):
     """

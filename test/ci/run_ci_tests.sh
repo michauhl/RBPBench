@@ -304,5 +304,23 @@ rbpbench con --in con_in.bed --ctrl-in con_ctrl.bed --phylop con_phylop.bw \
 grep -q "rank-sum" con_unpaired_out/con_test_stats.tsv || { echo "ERROR: unpaired test not used"; exit 1; }
 
 
+run_step "rbpbench optex"
+rbpbench optex --in "${PUM2_BED}" --genome "${GENOME}" --rbp-id PUM2 --out optex_out
+check_file optex_out/report.rbpbench_optex.html
+check_file optex_out/optex_recommendation.tsv
+check_file optex_out/optex_profiles.tsv
+check_file optex_out/optex_extension_curves.tsv
+check_file optex_out/optex_motif_hits.tsv
+check_file optex_out/optex_profile.png
+check_file optex_out/optex_extension_curves.png
+grep -q "^all_motifs" optex_out/optex_recommendation.tsv || { echo "ERROR: combined motif statistics missing"; exit 1; }
+rbpbench optex --in "${PUM2_BED}" --genome "${GENOME}" --regex TGTAHATA --anchor 3 \
+    --ext-bg 2 --flank-ext 50 --n-boot 200 --no-mask --out optex_regex_out
+check_file optex_regex_out/report.rbpbench_optex.html
+rbpbench optex --in "${PUM2_BED}" --genome "${GENOME}" --motif-ids RF00032 PUM2_1 \
+    --anchor 2 --flank-ext 40 --n-boot 200 --out optex_motif_ids_out
+check_file optex_motif_ids_out/optex_motif_profiles.png
+
+
 echo ""
 echo "ALL CI TESTS PASSED"
