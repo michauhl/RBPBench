@@ -67,8 +67,8 @@ def setup_argument_parser():
                    dest="motif_db",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3],
-                   help="Built-in motif database to use (currently there are 3 human databases: 1,2,3. See details in rbpbench (default: 1)")
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database to use. 1: compact, 2: comprehensive, 11, 12, 13: databases 1, 2, 3 of earlier RBPBench versions. See rbpbench batch -h for details (default: 1)")
     p.add_argument("--fimo-ntf-file",
                    dest="fimo_user_ntf_file",
                    type=str,
@@ -97,8 +97,8 @@ def setup_argument_parser():
                    dest="cmsearch_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2],
-                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits) (default: 1)")
+                   choices=[1, 2, 3],
+                   help="Set CMSEARCH mode to control strictness of filtering. 1: default setting (CMSEARCH option: --default). 2: max setting (CMSEARCH option: --max), i.e., turn all heuristic filters off, slower and more sensitive / more hits). 3: default setting with relaxed final filter (CMSEARCH options: --default --F6 0.001), i.e., more sensitive for short stem-loop models (e.g. RBFOX1, RBMS2, RC3H1 in --motif-db 1 and 2), with similar runtime as 1 (default: 1)")
     p.add_argument("--greatest-hits",
                    dest="greatest_hits",
                    default = False,
@@ -236,6 +236,17 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Do not produce gene region occupancy heatmap plot in HTML report (default: False)")
+    p.add_argument("--no-prox-heatmap",
+                   dest="no_prox_heatmap",
+                   default = False,
+                   action = "store_true",
+                   help = "Do not calculate genomic proximities of input datasets (default: False)")
+    p.add_argument("--prox-dist",
+                   dest="prox_dist",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help = "Maximum distance between the center positions of two regions (on same strand) to count them as close to each other in the genomic proximity statistics (0 to 1000) (default: 50)")
     p.add_argument("--disable-heatmap-cluster-olo",
                    dest="disable_heatmap_cluster_olo",
                    default = False,
@@ -568,6 +579,9 @@ if __name__ == '__main__':
         batch_call += " --report-header"
     if args.no_occ_heatmap:
         batch_call += " --no-occ-heatmap"
+    if args.no_prox_heatmap:
+        batch_call += " --no-prox-heatmap"
+    batch_call += " --prox-dist %i" % (args.prox_dist)
     if args.disable_heatmap_cluster_olo:
         batch_call += " --disable-heatmap-cluster-olo"
 

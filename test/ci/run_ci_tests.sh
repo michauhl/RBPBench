@@ -50,6 +50,7 @@ run_step "Tool versions"
 python --version
 rbpbench --version
 bedtools --version
+samtools --version | head -1
 fimo --version
 cmsearch -h | head -2
 
@@ -63,6 +64,10 @@ echo "OK: doctests passed"
 run_step "rbpbench info"
 rbpbench info > info.txt
 check_file info.txt
+for db in 1 2 11 12 13; do
+    rbpbench info --motif-db ${db} > info.${db}.txt
+    check_file info.${db}.txt
+done
 
 
 run_step "rbpbench search"
@@ -75,6 +80,17 @@ check_file search_out/rbp_hit_stats.tsv
 check_file search_out/motif_hits.rbpbench_search.bed
 
 
+run_step "rbpbench search + enmo (motif database 2)"
+rbpbench search --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps ALL --motif-db 2 --ext 10 --plot-motifs --out search_db2_out
+check_file search_db2_out/report.rbpbench_search.html
+check_file search_db2_out/motif_plots.rbpbench_search.html
+check_file search_db2_out/html_motif_plots/RBFOX1.RBFOX1_SLM1.png
+rbpbench enmo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps PUM1 PUM2 RBFOX2 TIA1 --motif-db 2 --ext 10 --random-seed 1 --out enmo_db2_out
+check_file enmo_db2_out/report.rbpbench_enmo.html
+
+
 run_step "rbpbench batch"
 printf "PUM1\tclipper_idr\tk562_eclip\t%s\n" "${PUM1_BED}" > batch_in.txt
 printf "PUM2\tclipper_idr\tk562_eclip\t%s\n" "${PUM2_BED}" >> batch_in.txt
@@ -84,6 +100,18 @@ rbpbench batch --bed batch_in.txt --genome "${GENOME}" --gtf "${GTF}" \
     --ext 10 --regex AATAAA --out batch_out
 check_file batch_out/report.rbpbench_batch.html
 check_file batch_out/rbp_hit_stats.tsv
+check_file batch_out/dataset_proximity_stats.tsv
+check_file batch_out/html_report_plots/dataset_proximity_heatmap.plotly.html
+# RBP ID not in motif database (motif-independent statistics only).
+printf "PUM1\tclipper_idr\tk562_eclip\t%s\n" "${PUM1_BED}" > batch_in2.txt
+printf "NEWRBP\tclipper_idr\tk562_eclip\t%s\n" "${PUM2_BED}" >> batch_in2.txt
+rbpbench batch --bed batch_in2.txt --genome "${GENOME}" --gtf "${GTF}" \
+    --ext 10 --regex AATAAA --out batch_no_motif_out
+check_file batch_no_motif_out/report.rbpbench_batch.html
+check_file batch_no_motif_out/all_region_annotation_stats.tsv
+if cut -f 5 batch_no_motif_out/rbp_hit_stats.tsv | grep -q "NEWRBP"; then
+    echo "ERROR: RBP ID without motifs found in rbp_hit_stats.tsv"; exit 1
+fi
 
 
 run_step "rbpbench compare"
@@ -101,6 +129,22 @@ run_step "rbpbench nemo"
 rbpbench nemo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
     --rbps PUM1 PUM2 RBFOX2 --ext 30 --random-seed 1 --out nemo_out
 check_file nemo_out/report.rbpbench_nemo.html
+
+
+run_step "rbpbench splice"
+rbpbench splice --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" --out splice_out
+check_file splice_out/report.rbpbench_splice.html
+check_file splice_out/splice_region_distribution.tsv
+printf "RBFOX2_K562\t%s\nRBFOX2_HepG2\t%s\nPUM2_K562\t%s\n" "${RBFOX2_K562_BED}" "${RBFOX2_HEPG2_BED}" "${PUM2_BED}" > splice_in.txt
+# Introns of mini annotation as input events.
+gunzip -c "${GTF}" | awk -F'\t' '$3=="exon" && $7=="+" {split($9,a,"transcript_id \""); split(a[2],b,"\""); if (b[1]==t && $4-1>e) print $1"\t"e"\t"$4-1"\tintron\t0\t+"; t=b[1]; e=$5}' | sort -u > introns.bed
+awk 'NR%2' introns.bed > introns.target.bed
+awk 'NR%2==0' introns.bed > introns.ctrl.bed
+rbpbench splice --in-table splice_in.txt --genome "${GENOME}" --gtf "${GTF}" \
+    --events introns.target.bed --events-ctrl introns.ctrl.bed --event-type RI --out splice_events_out
+check_file splice_events_out/report.rbpbench_splice.html
+check_file splice_events_out/splice_event_stats.tsv
+check_file splice_events_out/splice_cobinding_stats.tsv
 
 
 run_step "rbpbench searchrna"
