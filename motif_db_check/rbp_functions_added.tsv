@@ -1,0 +1,137 @@
+rbp	gene_id	function_ids	evidence	references	new_in_db_4	in_supplement_32728246	note
+ACIN1	ENSG00000100813	SR;EJC	literature	UniProt:Q9UKV3	no	no	Peripheral EJC / ASAP complex component, regulates splicing
+AGGF1	ENSG00000164252	SR	literature	UniProt:Q8N302;40035560	no	yes	Regulates alternative splicing (e.g. SRSF6 exon 3)
+ANKHD1	ENSG00000131503	-	-	UniProt:Q8IWZ3	no	no	No clear RNA-related function from categories
+ARGLU1	ENSG00000134884	SR	literature	UniProt:Q9NWB6;30698747	yes	no	-
+BCCIP	ENSG00000107949	RRP	literature	UniProt:Q9P287;33245766	no	yes	12S pre-rRNA production, 60S biogenesis
+CAPRIN1	ENSG00000135387	RL;TR;PSG	literature	UniProt:Q14444;17210633;35977029	no	no	-
+CARHSP1	ENSG00000153048	RSD	literature	UniProt:Q9Y2V2	yes	no	-
+CBX7	ENSG00000100307	-	-	UniProt:O95931	no	no	No clear RNA-related function from categories
+CELF2	ENSG00000048740	SR;RSD;TR	literature	UniProt:O95319;11158314;11931771	no	no	-
+CELF3	ENSG00000159409	SR	literature	UniProt:Q5SZQ8	yes	no	-
+CELF4	ENSG00000101489	SR	literature	UniProt:Q9BZC1	no	no	-
+CELF5	ENSG00000161082	SR	literature	UniProt:Q8N6W0	no	no	-
+CELF6	ENSG00000140488	SR	literature	UniProt:Q96J87	no	no	-
+CNBP	ENSG00000169714	TR	literature	UniProt:P62633;28329689	no	no	-
+CNOT4	ENSG00000080802	-	-	UniProt:O95628	no	yes	No clear RNA-related function from categories
+CPEB2	ENSG00000137449	TR	literature	UniProt:Q7Z5Q1	no	no	-
+DAZ1	ENSG00000188120	TR	literature	UniProt:Q9NQZ3	yes	no	-
+DAZ3	ENSG00000187191	TR	similarity	UniProt:Q9NR90	no	yes	DAZ family
+DAZ4	ENSG00000205916	TR	similarity	UniProt:Q86SG3	yes	no	DAZ family
+DAZL	ENSG00000092345	TR	literature	UniProt:Q92904	yes	no	-
+DDX53	ENSG00000184735	-	-	UniProt:Q86TM3	yes	no	No clear RNA-related function from categories
+DDX54	ENSG00000123064	SR;RRP	literature	UniProt:Q8TDD1;38632236;28596291	no	no	-
+DDX55	ENSG00000111364	RRP	literature	UniProt:Q8NHQ9;33048000	no	yes	-
+DDX59	ENSG00000118197	-	-	UniProt:Q5T1V6	no	yes	No clear RNA-related function from categories
+ENOX1	ENSG00000120658	-	-	UniProt:Q8TC92	no	no	No clear RNA-related function from categories
+ERI1	ENSG00000104626	RRP;RSD	literature	UniProt:Q8IV48;14536070;16912046	no	no	Histone mRNA decay, 5.8S rRNA maturation
+ESRP2	ENSG00000103067	SR	literature	UniProt:Q9H6T0	no	no	-
+FAM120A	ENSG00000048828	SR;RSD	literature	UniProt:Q9NZB2;37595559	no	yes	-
+FBL	ENSG00000105202	RM;RRP;SNT	literature	UniProt:P22087;30540930;32017898	no	no	Box C/D snoRNP
+FUBP3	ENSG00000107164	-	-	UniProt:Q96I24	no	yes	No clear RNA-related function from categories
+GAR1	ENSG00000109534	RM;RRP;SNT	literature	UniProt:Q9NY12	no	no	H/ACA snoRNP, telomerase
+GRWD1	ENSG00000105447	-	-	UniProt:Q9BQ67	no	yes	No clear RNA-related function from categories
+GTF2F1	ENSG00000125651	-	-	UniProt:P35269	no	yes	No clear RNA-related function from categories
+HARS2	ENSG00000112855	TRR;MTR	literature	UniProt:P49590	no	no	Mitochondrial tRNA synthetase
+HEXIM1	ENSG00000186834	-	-	UniProt:O94992	yes	no	No clear RNA-related function from categories
+HEXIM2	ENSG00000168517	-	-	UniProt:Q96MH2	yes	no	No clear RNA-related function from categories
+HLTF	ENSG00000071794	-	-	UniProt:Q14527	no	yes	No clear RNA-related function from categories
+HNRNPA1L2	ENSG00000139675	-	-	UniProt:Q32P51	no	no	No clear RNA-related function from categories
+HNRNPA3	ENSG00000170144	RL	literature	UniProt:P51991	no	no	Binds A2RE; role in splicing uncertain
+HNRNPAB	ENSG00000197451	-	-	UniProt:Q99729	no	yes	No clear RNA-related function from categories
+HNRNPCL1	ENSG00000179172	-	-	UniProt:O60812	no	yes	No clear RNA-related function from categories
+IFIT2	ENSG00000119922	VRR	literature	UniProt:P09913	no	no	-
+LARP4B	ENSG00000107929	RSD;TR;PSG	literature	UniProt:Q92615	no	no	-
+LARP6	ENSG00000166173	RSD;TR	literature	UniProt:Q9BRS8	yes	no	-
+LARP7	ENSG00000174720	RM;SNT	literature	UniProt:Q4G0J3;32017898	yes	yes	7SK snRNP, guides U6 snRNA modification
+LIN28A	ENSG00000131914	RSD;MRP;TR;PSG	literature	UniProt:Q9H9Z2;21247876	no	no	-
+LSM6	ENSG00000164167	SS;RSD	literature	UniProt:P62312;28781166;10523320	no	no	LSM2-8 (U6 snRNP), LSM1-7 (mRNA decay)
+MBNL2	ENSG00000139793	SR;RL	literature	UniProt:Q5VZF2	yes	no	-
+MCM3AP	ENSG00000160294	RE	literature	UniProt:O60318;20005110;20384790	yes	no	TREX-2 complex
+METAP2	ENSG00000111142	-	-	UniProt:P50579	no	yes	No clear RNA-related function from categories
+MEX3B	ENSG00000183496	PSG	literature	UniProt:Q6ZN04;17267406	yes	no	-
+MEX3C	ENSG00000176624	RSD;TR	literature	UniProt:Q5U5Q3	yes	no	HLA-A mRNA
+MEX3D	ENSG00000181588	RSD	literature	UniProt:Q86XN8	yes	no	-
+MKRN1	ENSG00000133606	TR	literature	UniProt:Q9UHC7;31640799	yes	no	Ribosome-associated quality control at poly(A)
+NCL	ENSG00000115053	RRP;TR	literature	UniProt:P19338	yes	no	-
+NHP2L1	ENSG00000100138	SS;RM;RRP;SNT	literature	UniProt:P55769;28781166;10545122	no	no	U4 snRNP + box C/D snoRNP
+NKRF	ENSG00000186416	RRP	literature	UniProt:O15226;28115624	no	yes	-
+NOP56	ENSG00000101361	RM;RRP;SNT	literature	UniProt:O00567;12777385;15574333	no	no	Box C/D snoRNP
+NOP58	ENSG00000055044	RM;RRP;SNT	literature	UniProt:Q9Y2X3;15574333;17636026	no	no	Box C/D snoRNP
+NUDT16L1	ENSG00000168101	-	-	UniProt:Q9BRJ7	no	no	No clear RNA-related function from categories
+NUDT21	ENSG00000167005	TEP	literature	UniProt:O43809;14690600;15937220	no	no	CFIm complex
+NUMA1	ENSG00000137497	-	-	UniProt:Q14980	no	no	No clear RNA-related function from categories
+NUP42	ENSG00000136243	RE	literature	UniProt:O15504	no	yes	-
+OBI1	ENSG00000152193	-	-	UniProt:Q5W0B1	no	no	No clear RNA-related function from categories
+PABPC3	ENSG00000151846	-	-	UniProt:Q9H361	no	yes	No clear RNA-related function from categories
+PABPC5	ENSG00000174740	-	-	UniProt:Q96DU9	no	no	No clear RNA-related function from categories
+PABPN1L	ENSG00000205022	-	-	UniProt:A6NDY0	no	yes	No clear RNA-related function from categories
+PARP1	ENSG00000143799	-	-	UniProt:P09874	no	no	No clear RNA-related function from categories
+PEG10	ENSG00000242265	-	-	UniProt:Q86TG7	no	no	No clear RNA-related function from categories
+PPIE	ENSG00000084072	SS	literature	UniProt:Q9UNP9;11991638;28076346	no	no	-
+PPIL4	ENSG00000131013	SS	literature	UniProt:Q8WUA2	no	yes	-
+PPRC1	ENSG00000148840	-	-	UniProt:Q5VV67	no	no	No clear RNA-related function from categories
+PRPF31	ENSG00000105618	SS	literature	UniProt:Q8WWY3;11867543;20118938	no	no	-
+PRR3	ENSG00000204576	-	-	UniProt:P79522	no	yes	No clear RNA-related function from categories
+PTBP2	ENSG00000117569	SR	literature	UniProt:Q9UKA9	no	no	-
+PURA	ENSG00000185129	PSG	literature	UniProt:Q00577;36651277	no	no	-
+RANGAP1	ENSG00000100401	-	-	UniProt:P46060	no	no	No clear RNA-related function from categories
+RBM10	ENSG00000182872	SR	literature	UniProt:P0DW28;24000153;24332178;28379442	no	no	-
+RBM28	ENSG00000106344	RRP	literature	UniProt:Q9NW13;33941690;18439547	no	no	60S assembly factor
+RBM3	ENSG00000102317	TR	literature	UniProt:P98179	no	no	-
+RBM34	ENSG00000188739	-	-	UniProt:P42696	yes	yes	No clear RNA-related function from categories
+RBM38	ENSG00000132819	SR;RSD	literature	UniProt:Q9H0Z9	yes	no	-
+RBM41	ENSG00000089682	SS	literature	UniProt:Q96IZ5;38499487	no	yes	Minor spliceosome
+RBM42	ENSG00000126254	SS	literature	UniProt:Q9BTD8	no	no	-
+RBM46	ENSG00000151962	TR	similarity	UniProt:Q8TBY0	no	no	Based on mouse
+RBM4B	ENSG00000173914	TR	similarity	UniProt:Q9BQ04	no	yes	Based on mouse (PER1)
+RBM8A	ENSG00000265241	EJC	literature	UniProt:Q9Y5S9;28502770;29301961	no	no	EJC core
+RBMS1	ENSG00000153250	RSD	literature	UniProt:P29558;32513775	no	no	-
+RBMS2	ENSG00000076067	RSD	literature	UniProt:Q15434;30514345	no	yes	-
+RBMX	ENSG00000147274	SR	literature	UniProt:P38159	no	no	-
+RBMY1A1	ENSG00000234414	SR	literature	UniProt:P0DJD3	no	no	-
+RBMY1E	ENSG00000242389	SR	similarity	UniProt:A6NEQ0	yes	no	RBMY family (RBMY1A1)
+RBMY1F	ENSG00000169800	SR	similarity	UniProt:Q15415	yes	no	RBMY family (RBMY1A1)
+RBMY1J	ENSG00000226941	SR	similarity		yes	no	RBMY family (RBMY1A1)
+RBPMS	ENSG00000157110	SR;PSG	literature	UniProt:Q93062;24860013;26347403	yes	no	-
+RBPMS2	ENSG00000166831	SR;PSG	literature	UniProt:Q6ZRY4;25064856	yes	no	Splicing based on similarity, stress granules direct
+RC3H2	ENSG00000056586	RSD	literature	UniProt:Q9HBD1	yes	no	-
+RNPC3	ENSG00000185946	SS	literature	UniProt:Q96LT9	yes	no	Minor spliceosome
+RPL11	ENSG00000142676	RBT	literature	UniProt:P62913;32669547	no	no	-
+RPL22	ENSG00000116251	RBT	literature	UniProt:P35268;32669547	no	no	-
+RPL30	ENSG00000156482	RBT	literature	UniProt:P62888;32669547	no	no	-
+RPL5	ENSG00000122406	RBT	literature	UniProt:P46777;32669547	no	no	-
+RPP25	ENSG00000178718	RRP;TRR	literature	UniProt:Q9BUL9;12003489;28115465	no	no	RNase P / MRP
+RPS12	ENSG00000112306	RBT	literature	UniProt:P25398	no	no	-
+RPS15A	ENSG00000134419	RBT	literature	UniProt:P62244;23636399	no	no	-
+SAFB2	ENSG00000130254	-	-	UniProt:Q14151	no	yes	No clear RNA-related function from categories
+SAMD4A	ENSG00000020577	TR	literature	UniProt:Q9UPU9	no	no	-
+SLTM	ENSG00000137776	-	-	UniProt:Q9NWH9	no	yes	No clear RNA-related function from categories
+SNRPB2	ENSG00000125870	SS	literature	UniProt:P08579;11991638;28076346	no	no	-
+SRP14	ENSG00000140319	-	-	UniProt:P37108	no	no	No clear RNA-related function from categories
+SRRM4	ENSG00000139767	SR	literature	UniProt:A7MD48	no	no	-
+SRSF6	ENSG00000124193	SR	literature	UniProt:Q13247	no	no	-
+SSBP1	ENSG00000106028	-	-	UniProt:Q04837	no	no	No clear RNA-related function from categories
+SUB1	ENSG00000113387	-	-	UniProt:P53999	no	yes	No clear RNA-related function from categories
+TARBP2	ENSG00000139546	RSD;MRP;VRR	literature	UniProt:Q15633;15973356;25043050	no	no	-
+THUMPD1	ENSG00000066654	RM;TRR	literature	UniProt:Q9NXG2;25653167;35196516	yes	no	-
+TRA2B	ENSG00000136527	SR	literature	UniProt:P62995	no	no	-
+TRIM71	ENSG00000206557	RSD;MRP;TR;PSG	literature	UniProt:Q2Q1W2;23125361	yes	no	-
+TUT1	ENSG00000149016	TEP;SNT	literature	UniProt:Q9H6E5;18288197;21102410	no	no	Star-PAP, U6 snRNA
+UCHL5	ENSG00000116750	-	-	UniProt:Q9Y5K5	no	yes	No clear RNA-related function from categories
+WDR33	ENSG00000136709	TEP	literature	UniProt:Q9C0J8;25301781;25301780	no	no	CPSF subunit, recognizes poly(A) signal AAUAAA
+XRCC6	ENSG00000196419	-	-	UniProt:P12956	no	yes	No clear RNA-related function from categories
+YBX1	ENSG00000065978	SR;RSD;TR;PSG	literature	UniProt:P67809;10817758;11698476;31358969	no	no	-
+YBX2	ENSG00000006047	RSD;TR	literature	UniProt:Q9Y2T7	no	no	-
+YTHDC1	ENSG00000083896	SR;RM;RE	literature	UniProt:Q96MU7;25242552;26318451;26876937	no	no	m6A reader
+YWHAG	ENSG00000170027	-	-	UniProt:P61981	no	yes	No clear RNA-related function from categories
+ZC3H10	ENSG00000135482	MRP	literature	UniProt:Q96K80	no	no	-
+ZC3H12A	ENSG00000163874	RSD;MRP;VRR;PSG	literature	UniProt:Q5D1E8;19909337;22055188;26320658	yes	no	-
+ZC3H12B	ENSG00000102053	RSD	literature	UniProt:Q5HYM0;30988100	yes	no	-
+ZC3H12C	ENSG00000149289	RSD	similarity	UniProt:Q9C0D7	yes	no	ZC3H12 family
+ZC3H14	ENSG00000100722	TEP;RSD	literature	UniProt:Q6PJT7;24671764;27563065	yes	no	Poly(A) tail length, pre-mRNA processing
+ZC3H8	ENSG00000144161	SNT	literature	UniProt:Q8N5P1;23932780	yes	yes	snRNA transcription (little elongation complex)
+ZFP36L2	ENSG00000152518	RSD	literature	UniProt:P47974;14981510;25106868	no	no	-
+ZFR	ENSG00000056097	SR	literature	UniProt:Q96KR1;29559679	yes	no	-
+ZNF184	ENSG00000096654	-	-	UniProt:Q99676	no	no	No clear RNA-related function from categories
+ZNF638	ENSG00000075292	SR	literature	UniProt:Q14966;25024404	no	no	-

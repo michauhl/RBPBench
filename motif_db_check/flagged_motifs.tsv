@@ -1,0 +1,47 @@
+motif_id	rbp	consensus	reference	experiment	category	reason	eclip_own_peaks	eclip_best_datasets	sim_ornament_v2	sim_cisbp_rna	sim_mcross
+ELAVL1_1	ELAVL1	CCCCCCC	12011088	SpliceAid-F	1_wrong	Cited paper describes HuR and PCBP1/2 binding next to each other in a UC-rich region; C-rich part is the PCBP motif	ELAVL1_K562 AUC 0.35 rank 149/172	HNRNPK_HepG2:0.88; HNRNPK_K562:0.85; PCBP2_HepG2:0.84	-0.34	-0.32	-
+HNRNPAB_2	HNRNPAB	ACAAAGACAAA	12419250	SELEX	1_wrong	Cited paper is about SRp38 (SRSF10), not HNRNPAB; same motif as SRSF10_3. _2 and _3 are identical	-	-	-	-	-
+HNRNPAB_3	HNRNPAB	ACAAAGACAAA	12419250	SELEX	1_wrong	Cited paper is about SRp38 (SRSF10), not HNRNPAB; same motif as SRSF10_3. _2 and _3 are identical	-	-	-	-	-
+HNRNPC_1	HNRNPC	GGGGGGG	12509468;27055826	CLIP	1_wrong	Cited paper reports binding to seven U, not G	HNRNPC_HepG2 AUC 0.46 rank 108/172; HNRNPC_K562 AUC 0.43 rank 118/172	FAM120A_HepG2:0.81; NKRF_HepG2:0.81; XRN2_HepG2:0.80	-0.32	0.42	0.13
+PCBP1_6	PCBP1	UUUUUUU	12011088	SpliceAid-F	1_wrong	Cited paper describes HuR and PCBP1/2 binding next to each other in a UC-rich region; U-rich part probably is the HuR motif	PCBP1_HepG2 AUC 0.39 rank 136/172; PCBP1_K562 AUC 0.43 rank 110/172	HNRNPC_HepG2:0.92; ELAVL1_K562:0.91; HNRNPC_K562:0.91	0.02	0.01	-
+PCBP2_6	PCBP2	UUUUUUU	12011088	SpliceAid-F	1_wrong	Cited paper describes HuR and PCBP1/2 binding next to each other in a UC-rich region; U-rich part probably is the HuR motif	PCBP2_HepG2 AUC 0.54 rank 49/172	HNRNPC_HepG2:0.92; ELAVL1_K562:0.91; HNRNPC_K562:0.91	0.03	0.03	0.20
+PCBP2_8	PCBP2	GGGGGGGGG	22955616	eCLIP	1_wrong	Reverse complement of the PCBP2 motif (poly-C), probably wrong strand. Cited paper (ENCODE 2012) is older than eCLIP	PCBP2_HepG2 AUC 0.25 rank 162/172	FAM120A_HepG2:0.82; NKRF_HepG2:0.81; GTF2F1_K562:0.80	0.36	0.09	-0.25
+RBM39_1	RBM39	AGUCCGACGAU	27354116	HITS-CLIP	1_wrong	Illumina small RNA 5' adapter sequence (GUUCAGAGUUCUACAGUCCGACGAUC)	-	-	-	0.46	-
+RPS5_1	RPS5	UGCAUG	31226278	eCLIP_ENCODE	1_wrong	RBFOX motif (UGCAUG) from RPS5 eCLIP, probably contamination / co-purified RNA. _1 and _2 have same consensus	-	-	-	-	0.95
+RPS5_2	RPS5	UGCAUG	31226278	eCLIP_ENCODE	1_wrong	RBFOX motif (UGCAUG) from RPS5 eCLIP, probably contamination / co-purified RNA. _1 and _2 have same consensus	-	-	-	-	0.93
+SNRPA_2	SNRPA	GGGWWUSCUGCUA	10094314	cisBP-RNA	1_wrong	SELEX of cited paper was done with SR proteins (9G8, SC35), U1A not mentioned in abstract; motifs resemble its SC35 (SRSF2) motifs	-	-	0.22	0.75	-
+SNRPA_3	SNRPA	GNGCAGKAG	10094314	cisBP-RNA	1_wrong	SELEX of cited paper was done with SR proteins (9G8, SC35), U1A not mentioned in abstract; motifs resemble its SC35 (SRSF2) motifs	-	-	0.54	0.94	-
+CSTF2T_1	CSTF2T	AAURWVUB	22813749	PAR-CLIP	2_doubtful	Variant of poly(A) signal, not GU-rich CSTF2T motif	CSTF2T_HepG2 AUC 0.30 rank 163/172; CSTF2T_K562 AUC 0.42 rank 129/172	KHDRBS1_K562:0.86; FUBP3_HepG2:0.80; KHSRP_K562:0.80	-	0.06	0.05
+CSTF2_1	CSTF2	AAUAAA	22813749	PAR-CLIP	2_doubtful	Poly(A) signal, bound by CPSF (WDR33/CPSF4); enriched close to CSTF2 sites, but not the CSTF2 motif	CSTF2_HepG2 AUC 0.77 rank 4/172	KHDRBS1_K562:0.92; QKI_K562:0.77; SAFB2_K562:0.77	-	-0.02	0.05
+FUS_2	FUS	UUUUUUU	11098054	SpliceAid-F	2_doubtful	Cited paper reports GGUG as FUS motif	FUS_HepG2 AUC 0.43 rank 111/172; FUS_K562 AUC 0.43 rank 113/172	HNRNPC_HepG2:0.92; ELAVL1_K562:0.91; HNRNPC_K562:0.91	-0.09	-0.15	-
+HNRNPC_2	HNRNPC	GGAUAC	19910374;27055826	Mut_WB_siRNA_KD	2_doubtful	From single exon (CFTR exon 12), no U-tract	HNRNPC_HepG2 AUC 0.49 rank 116/172; HNRNPC_K562 AUC 0.50 rank 106/172	GNL3_K562:0.64; SSB_K562:0.60; SAFB2_K562:0.59	0.03	0.25	0.36
+KHDRBS2_1	KHDRBS2	UUUUUUU	17764653	SpliceAid-F	2_doubtful	Poly(U) binding assay of RG repeats; in vitro motif (RBNS, RNAcompete, HTR-SELEX) is AUAAA/UUAAA	-	-	0.19	0.15	-
+KHDRBS3_2	KHDRBS3	GCGCGCG	31724725	RBNS_ENCODE	2_doubtful	GC-only RBNS side motif, differs from main motifs of the protein	-	-	1.00	-0.10	-
+MSI2_1	MSI2	WGAAGMWGA	24395885	HITS-CLIP	2_doubtful	Not similar to UAG motif of Musashi proteins (HTR-SELEX MSI2: GUAGU)	-	-	-	0.32	-
+NOVA2_3	NOVA2	UUUUUUU	9789075	SpliceAid-F	2_doubtful	Homopolymer, NOVA proteins bind YCAY	-	-	-	0.20	-
+NOVA2_4	NOVA2	GGGGGGG	9789075	SpliceAid-F	2_doubtful	Homopolymer, NOVA proteins bind YCAY	-	-	-	0.34	-
+PCBP1_5	PCBP1	UUAGGR	8321232	SpliceAid-F	2_doubtful	hnRNP A1/D type motif. Cited paper: hnRNP 'E0', probably not PCBP1/2 (= hnRNP E1/E2)	PCBP1_HepG2 AUC 0.35 rank 162/172; PCBP1_K562 AUC 0.34 rank 162/172	HNRNPA1_K562:0.73; HNRNPA1_HepG2:0.68; TAF15_HepG2:0.67	0.02	-0.04	-
+PCBP2_5	PCBP2	UUAGGR	8321232	SpliceAid-F	2_doubtful	hnRNP A1/D type motif. Cited paper: hnRNP 'E0', probably not PCBP1/2 (= hnRNP E1/E2)	PCBP2_HepG2 AUC 0.28 rank 171/172	HNRNPA1_K562:0.73; HNRNPA1_HepG2:0.68; TAF15_HepG2:0.67	0.08	-0.10	0.14
+PTBP1_1	PTBP1	GGCUCCCCC	9826658	AEDB	2_doubtful	C-rich core of BPV-1 silencer; according to abstract bound by SR proteins, PTB binds the U-rich part	PTBP1_HepG2 AUC 0.55 rank 58/172; PTBP1_K562 AUC 0.53 rank 71/172	HNRNPK_HepG2:0.82; PCBP1_HepG2:0.80; PCBP1_K562:0.79	0.09	0.09	0.42
+PTBP1_2	PTBP1	UAGCUGUG	16431980	SpliceAid-F	2_doubtful	Not pyrimidine-rich	PTBP1_HepG2 AUC 0.40 rank 153/172; PTBP1_K562 AUC 0.40 rank 154/172	TARDBP_HepG2:0.68; SRSF7_HepG2:0.66; TARDBP_K562:0.66	0.26	0.26	0.34
+PUM1_1	PUM1	GGGNGGG	31724725	RBNS_ENCODE	2_doubtful	In oRNAment v1 + v2 (motif 278, RBNS), but G-rich RBNS side signal; no PUM motif	PUM1_K562 AUC 0.43 rank 112/172	FAM120A_HepG2:0.82; NKRF_HepG2:0.80; XRN2_HepG2:0.80	1.00	0.09	-
+PUM1_2	PUM1	UKUAAURUU	18328718	PDB	2_doubtful	Crystal structure with noncognate RNA	PUM1_K562 AUC 0.46 rank 106/172	FUBP3_HepG2:0.87; KHSRP_K562:0.86; KHSRP_HepG2:0.83	0.53	0.82	-
+SFPQ_4	SFPQ	GCCCGGGGCC	31724725	RBNS_ENCODE	2_doubtful	GC-only RBNS side motif, differs from main motifs of the protein	SFPQ_HepG2 AUC 0.48 rank 102/172	XRN2_HepG2:0.80; DDX3X_HepG2:0.79; XRN2_K562:0.76	0.87	0.16	0.27
+TAF15_2	TAF15	GCSCSC	31724725	RBNS_ENCODE	2_doubtful	GC-only RBNS side motif, differs from main motifs of the protein	TAF15_HepG2 AUC 0.29 rank 162/172; TAF15_K562 AUC 0.37 rank 146/172	DDX3X_HepG2:0.79; HNRNPK_HepG2:0.78; PCBP1_HepG2:0.77	0.83	-0.02	0.25
+TRA2B_1	TRA2B	AAGUGUU	19296853	RBPMap	2_doubtful	Identical to RBMX_1 (AAGUGUU), differs from GAA motif of TRA2B	-	-	-	-	-
+U2AF2_3	U2AF2	YURYRGUGAGC	29650551	iCLIP	2_doubtful	Contains 5' splice site (GUGAGC), no polypyrimidine tract	U2AF2_HepG2 AUC 0.39 rank 154/172; U2AF2_K562 AUC 0.43 rank 146/172	HNRNPM_K562:0.62; XRCC6_HepG2:0.61; BCCIP_HepG2:0.61	0.21	0.21	0.32
+DDX19B_1	DDX19B	UUUUUUU	19219046;19244245	PDB	3_structure_rna	RNA used for crystal structure; protein binds RNA backbone / dsRNA largely independent of sequence	-	-	-	-	-
+DDX58_1	DDX58	GCGCGC	22000018	PDB	3_structure_rna	RNA used for crystal structure; protein binds RNA backbone / dsRNA largely independent of sequence	-	-	-	-	-
+EIF4A3_1	EIF4A3	UUUUUU	16923391	PDB	3_structure_rna	RNA used for crystal structure; protein binds RNA backbone / dsRNA largely independent of sequence	-	-	-	-	-
+IFIH1_1	IFIH1	GGGCCSYGGAU	23273991	PDB	3_structure_rna	RNA used for crystal structure; protein binds RNA backbone / dsRNA largely independent of sequence	-	-	-	-	-
+IGHMBP2_1	IGHMBP2	AAAAAAAA	22965130	PDB	3_structure_rna	RNA used for crystal structure; protein binds RNA backbone / dsRNA largely independent of sequence	-	-	-	-	-
+AGGF1_1	AGGF1	YRCACACACNY	31226278	eCLIP_ENCODE	4_eclip_background	CA repeats, strongest in HNRNPL eCLIP	AGGF1_HepG2 AUC 0.76 rank 3/172; AGGF1_K562 AUC 0.78 rank 3/172	HNRNPL_HepG2:0.91; HNRNPL_K562:0.84; AGGF1_K562:0.78	-	-	0.88
+AGGF1_2	AGGF1	ARGAAGA	31226278	eCLIP_ENCODE	4_eclip_background	GAA repeats, strongest in TRA2A eCLIP, depleted in AGGF1 peaks	AGGF1_HepG2 AUC 0.34 rank 160/172; AGGF1_K562 AUC 0.33 rank 160/172	TRA2A_HepG2:0.91; TRA2A_K562:0.87; KHDRBS1_K562:0.76	-	-	0.87
+BUD13_1	BUD13	UGAUGGA	31226278	eCLIP_ENCODE	4_eclip_background	Same motif (UGAUGGA) for four unrelated proteins	BUD13_HepG2 AUC 0.55 rank 61/172; BUD13_K562 AUC 0.56 rank 55/172	TAF15_HepG2:0.69; SRSF9_HepG2:0.66; SRSF1_K562:0.65	-	-	0.97
+DKC1_2	DKC1	GUGUGUGUGUG	31226278	eCLIP_ENCODE	4_eclip_background	UG repeats, strongest in TARDBP eCLIP	DKC1_HepG2 AUC 0.63 rank 13/172	TARDBP_HepG2:0.95; TARDBP_K562:0.93; EIF4G2_K562:0.81	-	-	0.91
+EIF4G2_4	EIF4G2	UGUGUGUGUGK	31226278	eCLIP_ENCODE	4_eclip_background	UG repeats, strongest in TARDBP eCLIP	EIF4G2_K562 AUC 0.80 rank 4/172	TARDBP_HepG2:0.95; TARDBP_K562:0.92; SRSF7_HepG2:0.80	0.35	0.22	0.86
+PPIG_2	PPIG	UGAUGGAN	31226278	eCLIP_ENCODE	4_eclip_background	Same motif (UGAUGGA) for four unrelated proteins	PPIG_HepG2 AUC 0.61 rank 18/172	TAF15_HepG2:0.68; SRSF9_HepG2:0.67; SRSF1_K562:0.66	-	-	0.95
+SRSF7_7	SRSF7	GUGUGUGUGUG	31226278	eCLIP_ENCODE	4_eclip_background	UG repeats, strongest in TARDBP eCLIP	SRSF7_HepG2 AUC 0.81 rank 4/172; SRSF7_K562 AUC 0.55 rank 56/172	TARDBP_HepG2:0.95; TARDBP_K562:0.93; EIF4G2_K562:0.82	-	0.12	0.91
+TNRC6A_2	TNRC6A	YNCACACACNY	31226278	eCLIP_ENCODE	4_eclip_background	CA repeats, strongest in HNRNPL eCLIP	-	-	-	-	0.77
+UCHL5_3	UCHL5	UGAUGGA	31226278	eCLIP_ENCODE	4_eclip_background	Same motif (UGAUGGA) for four unrelated proteins	UCHL5_HepG2 AUC 0.61 rank 15/172; UCHL5_K562 AUC 0.62 rank 10/172	TAF15_HepG2:0.69; TRA2A_HepG2:0.67; SRSF9_HepG2:0.66	-	-	0.96
+ZNF622_1	ZNF622	UGAUGGA	31226278	eCLIP_ENCODE	4_eclip_background	Same motif (UGAUGGA) for four unrelated proteins	ZNF622_K562 AUC 0.64 rank 6/172	TRA2A_HepG2:0.69; TRA2A_K562:0.67; TAF15_HepG2:0.67	-	-	0.97

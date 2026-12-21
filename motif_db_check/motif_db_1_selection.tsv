@@ -1,0 +1,822 @@
+motif_id	rbp	consensus	in_db_1	reason	experiments	eclip_enrichment	eclip_z	eclip_dataset	hits_per_mb
+A1CF_1	A1CF	RAUCARUAUA	yes	best motif	2	-	-	-	501
+A1CF_3	A1CF	WUAAUUR	yes	second motif	2	-	-	-	345
+A1CF_4	A1CF	AAUAUAM	no	already two motifs	1	-	-	-	735
+ACIN1_1	ACIN1	UUUUUUUUYY	yes	best motif	1	-	-	-	2394
+ACIN1_2	ACIN1	YUGRAGRRRR	yes	second motif	1	-	-	-	1328
+ADAR_1	ADAR	CAGCCUS	yes	best motif	1	-	-	-	1224
+ADAR_2	ADAR	CUCUACU	no	already two motifs	1	-	-	-	609
+ADAR_3	ADAR	AAMAURS	yes	second motif	1	-	-	-	514
+ADAR_4	ADAR	UMGARACCC	no	already two motifs	1	-	-	-	374
+AGGF1_1	AGGF1	YRCACACACNY	yes	best motif	1	3.29	42.3	AGGF1_K562	707
+AKAP1_1	AKAP1	AUAUAUAU	yes	best motif	1	0.85	-0.7	AKAP1_HepG2	394
+ANKHD1_1	ANKHD1	AGACGUW	yes	best motif	1	-	-	-	138
+ARGLU1_1	ARGLU1	CGGGGG	yes	best motif	1	-	-	-	381
+AUH_1	AUH	GGUYNC	yes	second motif	1	-	-	-	482
+AUH_2	AUH	NNAUGAGUGNN	yes	best motif	1	-	-	-	550
+BCCIP_1	BCCIP	NNSAGGGAGN	yes	best motif	1	0.92	-1.1	BCCIP_HepG2	1300
+BOLL_1	BOLL	UNUGUU	yes	second motif	1	-	-	-	342
+BOLL_3	BOLL	NUUUUUN	no	already two motifs	1	-	-	-	1803
+BOLL_4	BOLL	UUNUUUN	no	overlaps BOLL_5 (0.50)	1	-	-	-	1684
+BOLL_5	BOLL	KKGUUGUGUUKK	yes	best motif	1	-	-	-	1630
+BUD13_2	BUD13	NYUUYGAACN	no	less evidence than BUD13_3	1	1.08	0.6	BUD13_K562	539
+BUD13_3	BUD13	MAGGUAAG	yes	best motif	1	1.38	6.2	BUD13_HepG2	397
+BUD13_4	BUD13	UUUKCAG	no	less evidence than BUD13_3	1	1.36	5.2	BUD13_K562	818
+CAPRIN1_1	CAPRIN1	WUWUAAAUWW	yes	best motif	1	-	-	-	1954
+CARHSP1_1	CARHSP1	GCCAUGAUCAUGAW	yes	best motif	1	-	-	-	612
+CARHSP1_2	CARHSP1	UUGCCUUGUCCCGRU	yes	second motif	1	-	-	-	772
+CBX7_1	CBX7	UGUGUGUGUGUGUGU	yes	best motif	1	-	-	-	958
+CDC40_1	CDC40	KDGGGAKACN	yes	best motif	1	1.07	0.8	CDC40_HepG2	708
+CDC40_2	CDC40	CYUUARYNNG	no	less evidence than CDC40_1	1	1.05	0.3	CDC40_HepG2	377
+CELF1_1	CELF1	UGUGUGU	yes	best motif	3	-	-	-	936
+CELF1_2	CELF1	UHAAUGU	no	less evidence than CELF1_1	1	-	-	-	469
+CELF1_3	CELF1	GUCUUGU	no	less evidence than CELF1_1	1	-	-	-	442
+CELF1_4	CELF1	WKUGUKUGUGU	no	overlaps CELF1_1 (0.54)	1	-	-	-	1526
+CELF2_1	CELF2	UNUAUGU	yes	best motif	1	-	-	-	600
+CELF2_2	CELF2	KNKUKU	yes	second motif	1	-	-	-	517
+CELF3_1	CELF3	KGUGKKKGUGK	yes	best motif	1	-	-	-	1063
+CELF4_1	CELF4	UGUGUGK	yes	best motif	1	-	-	-	930
+CELF4_2	CELF4	WGUGUWGUGU	yes	second motif	1	-	-	-	760
+CELF5_1	CELF5	UGUGUGU	yes	best motif	1	-	-	-	834
+CELF6_1	CELF6	UGUGKKG	yes	best motif	1	-	-	-	752
+CNBP_1	CNBP	CUGKGGMY	no	less evidence than CNBP_RNCMPT01327	1	-	-	-	1178
+CNBP_2	CNBP	CHGGAGNW	no	less evidence than CNBP_RNCMPT01327	1	-	-	-	1273
+CNBP_RNCMPT01327	CNBP	GGAGGWR	yes	best motif	2	-	-	-	1200
+CNOT4_2	CNOT4	GACAGA	yes	best motif	2	-	-	-	400
+CNOT4_3	CNOT4	AUAYAUA	no	less evidence than CNOT4_2	1	-	-	-	390
+CNOT4_4	CNOT4	AACAGWW	no	less evidence than CNOT4_2	1	-	-	-	543
+CNOT4_RNCMPT00156	CNOT4	GACAGAN	no	overlaps CNOT4_2 (1.00)	1	-	-	-	600
+CPEB1_2	CPEB1	YUUUUUW	yes	best motif	2	-	-	-	1815
+CPEB2_1	CPEB2	CWUUUUU	yes	best motif	1	-	-	-	1510
+CPEB4_1	CPEB4	YUUUWU	yes	best motif	2	-	-	-	275
+CPEB4_RNCMPT00158	CPEB4	NUUUUUU	no	less evidence than CPEB4_1	1	-	-	-	1670
+CPSF6_1	CPSF6	NNARGAAGANN	yes	best motif	1	1.54	9.4	CPSF6_K562	2068
+CSTF2_2	CSTF2	GUGUGUGUUU	yes	best motif	3	1.22	4.9	CSTF2_HepG2	1129
+CSTF2_3	CSTF2	RAGGCGUAGCGUY	no	less evidence than CSTF2_2	1	1.37	2.2	CSTF2_HepG2	158
+CSTF2T_2	CSTF2T	NGAGGGAGNN	no	less evidence than CSTF2T_3	1	1.10	4.0	CSTF2T_K562	1282
+CSTF2T_3	CSTF2T	CGUAGCGUY	yes	best motif	1	1.14	0.9	CSTF2T_K562	98
+DAZ1_1	DAZ1	GSGUGYGUGCGUUUCCGCSY	yes	best motif	1	-	-	-	532
+DAZ3_2	DAZ3	GUUUUNN	no	already two motifs	1	-	-	-	681
+DAZ3_3	DAZ3	NAWGUUA	yes	best motif	1	-	-	-	292
+DAZ3_4	DAZ3	GUUUANN	yes	second motif	1	-	-	-	356
+DAZ3_5	DAZ3	GUUCUAG	no	already two motifs	1	-	-	-	342
+DAZ3_6	DAZ3	GUUCCGU	no	already two motifs	1	-	-	-	130
+DAZ4_1	DAZ4	GYUCUAGUUAGYAUC	yes	best motif	1	-	-	-	267
+DAZAP1_1	DAZAP1	UAAKWUA	yes	second motif	2	-	-	-	306
+DAZAP1_2	DAZAP1	AUAGAUAU	no	already two motifs	2	-	-	-	442
+DAZAP1_3	DAZAP1	AGUAGGUAR	yes	best motif	3	-	-	-	303
+DAZAP1_4	DAZAP1	GUAACG	no	already two motifs	1	-	-	-	20
+DAZAP1_5	DAZAP1	KUAGGUUAGK	no	already two motifs	1	-	-	-	271
+DAZAP1_RNCMPT00013	DAZAP1	UAGGUAR	no	already two motifs	1	-	-	-	176
+DAZL_1	DAZL	KUUKUDRUUD	yes	best motif	1	-	-	-	1300
+DDX24_1	DDX24	NNAAGAACA	no	less evidence than DDX24_2	1	0.71	-5.0	DDX24_K562	1316
+DDX24_2	DDX24	ARGUAWGU	yes	best motif	1	1.53	7.1	DDX24_K562	268
+DDX3X_1	DDX3X	GCSGCS	no	less evidence than DDX3X_2	1	1.12	3.4	DDX3X_K562	662
+DDX3X_2	DDX3X	CGGUAGCNN	yes	best motif	1	1.16	3.6	DDX3X_K562	674
+DDX53_1	DDX53	AGAANRA	yes	best motif	1	-	-	-	999
+DDX54_1	DDX54	AAGAAGAA	yes	best motif	1	-	-	-	1145
+DDX54_2	DDX54	SAAGWU	yes	second motif	1	-	-	-	267
+DDX55_1	DDX55	WNUGCUGUA	no	less evidence than DDX55_3	1	1.10	1.3	DDX55_HepG2	868
+DDX55_2	DDX55	AUCAUGU	no	less evidence than DDX55_3	1	1.10	0.8	DDX55_HepG2	519
+DDX55_3	DDX55	NNUACGCUCYN	yes	best motif	1	1.24	1.9	DDX55_HepG2	381
+DDX55_4	DDX55	ACUWUSW	no	less evidence than DDX55_3	1	1.15	1.4	DDX55_HepG2	532
+DDX55_5	DDX55	NCUCCCAANN	no	less evidence than DDX55_3	1	1.14	1.6	DDX55_K562	966
+DDX55_6	DDX55	UUKUCKKUU	no	less evidence than DDX55_3	1	1.23	3.9	DDX55_HepG2	1372
+DDX59_1	DDX59	YYCCCHUCCYY	yes	best motif	1	1.15	9.5	DDX59_HepG2	1738
+DDX6_1	DDX6	UUUUGURCAUNC	yes	best motif	1	1.30	1.8	DDX6_HepG2	665
+DGCR8_1	DGCR8	NWUUGUACANN	yes	best motif	1	1.46	2.7	DGCR8_K562	654
+DKC1_1	DKC1	NACUCUAU	no	less evidence than DKC1_3	1	1.16	0.9	DKC1_HepG2	483
+DKC1_3	DKC1	UGAWSA	yes	best motif	2	1.99	6.2	DKC1_HepG2	461
+EFTUD2_1	EFTUD2	NNUGUAAGU	yes	best motif	1	0.79	-3.6	EFTUD2_K562	522
+EIF3D_1	EIF3D	CCAUGGAS	no	less evidence than EIF3D_3	1	1.04	0.4	EIF3D_HepG2	1115
+EIF3D_2	EIF3D	NNGUAUCGC	no	less evidence than EIF3D_3	1	0.84	-0.7	EIF3D_HepG2	196
+EIF3D_3	EIF3D	UCARCUG	yes	best motif	1	1.05	0.4	EIF3D_HepG2	1013
+EIF3D_4	EIF3D	CGAGAUUK	no	less evidence than EIF3D_3	1	0.91	-0.5	EIF3D_HepG2	441
+EIF3D_5	EIF3D	NNGSGGAACNN	no	less evidence than EIF3D_3	1	0.99	-0.1	EIF3D_HepG2	663
+EIF4B_1	EIF4B	KUYGGAA	yes	best motif	1	-	-	-	481
+EIF4B_2	EIF4B	GCNGRAC	yes	second motif	1	-	-	-	415
+EIF4G2_1	EIF4G2	NGUUGCN	yes	best motif	1	0.69	-2.4	EIF4G2_K562	234
+ELAVL1_2	ELAVL1	UUAUUUW	yes	best motif	4	2.68	53.1	ELAVL1_K562	1684
+ELAVL1_3	ELAVL1	KKNWWDNNNUKNNUUNUNNH	no	overlaps ELAVL1_2 (0.53)	1	2.49	46.4	ELAVL1_K562	1551
+ELAVL1_4	ELAVL1	UYUCYUU	yes	second motif	1	1.95	22.1	ELAVL1_K562	881
+ELAVL1_5	ELAVL1	UUKRUUU	no	overlaps ELAVL1_2 (0.54)	1	2.59	40.1	ELAVL1_K562	1003
+ELAVL1_6	ELAVL1	UUUUUUU	no	overlaps ELAVL1_2 (0.68)	1	3.02	55.0	ELAVL1_K562	1839
+ELAVL1_7	ELAVL1	UUUWUGDKUU	no	overlaps ELAVL1_2 (0.56)	1	2.86	55.9	ELAVL1_K562	1844
+ELAVL1_RNCMPT00112	ELAVL1	UUUGUUU	no	overlaps ELAVL1_2 (0.73)	1	3.12	58.8	ELAVL1_K562	1514
+ELAVL2_1	ELAVL2	UUUUUUAUUUU	yes	best motif	3	-	-	-	3385
+ELAVL2_2	ELAVL2	UUUUAUUUU	no	overlaps ELAVL2_1 (0.63)	1	-	-	-	1754
+ELAVL2_3	ELAVL2	MUUUUUM	no	less evidence than ELAVL2_1	1	-	-	-	934
+ELAVL2_4	ELAVL2	UUUKKUUU	no	overlaps ELAVL2_1 (0.68)	1	-	-	-	1646
+ELAVL2_5	ELAVL2	NUYMUUUNUWUUY	no	overlaps ELAVL2_1 (0.63)	1	-	-	-	1811
+ELAVL3_1	ELAVL3	UUUUUUU	no	overlaps ELAVL3_3 (0.85)	1	-	-	-	762
+ELAVL3_2	ELAVL3	UAUUUAUUUUA	no	overlaps ELAVL3_3 (0.58)	1	-	-	-	1573
+ELAVL3_3	ELAVL3	UUUKKUUU	yes	best motif	2	-	-	-	1646
+ELAVL4_1	ELAVL4	NAUUAUU	no	less evidence than ELAVL4_2	1	-	-	-	643
+ELAVL4_2	ELAVL4	UUUDUUU	yes	best motif	5	-	-	-	1683
+ELAVL4_3	ELAVL4	CYCUCCYUCYCYC	no	less evidence than ELAVL4_2	1	-	-	-	1993
+ELAVL4_4	ELAVL4	UUMAGUU	no	less evidence than ELAVL4_2	1	-	-	-	593
+ENOX1_1	ENOX1	MRGACAG	yes	best motif	1	-	-	-	501
+ERI1_1	ERI1	UUUCAGA	yes	best motif	1	-	-	-	577
+ESRP1_1	ESRP1	GGKGGWGG	yes	best motif	1	-	-	-	1087
+ESRP1_2	ESRP1	GGGGGAN	yes	second motif	1	-	-	-	554
+ESRP1_3	ESRP1	AGGGAU	no	already two motifs	1	-	-	-	206
+ESRP1_4	ESRP1	GGWUGGGN	no	already two motifs	1	-	-	-	898
+ESRP2_1	ESRP2	UGGGGAN	yes	best motif	1	-	-	-	823
+EWSR1_1	EWSR1	GGGYRGG	no	less evidence than EWSR1_4	1	1.01	0.3	EWSR1_K562	831
+EWSR1_3	EWSR1	GGCAGGK	no	less evidence than EWSR1_4	1	1.00	0.0	EWSR1_K562	886
+EWSR1_4	EWSR1	GGGGUG	yes	best motif	1	1.07	1.8	EWSR1_K562	413
+EWSR1_5	EWSR1	NGGNGGG	no	less evidence than EWSR1_4	1	1.01	0.2	EWSR1_K562	837
+FAM120A_1	FAM120A	KGGGGGNGG	no	already two motifs	1	1.19	6.2	FAM120A_K562	1126
+FAM120A_2	FAM120A	NNCCCUAAG	yes	second motif	1	1.52	5.1	FAM120A_K562	543
+FAM120A_3	FAM120A	NUAGCCCC	yes	best motif	1	1.57	6.3	FAM120A_K562	568
+FASTKD2_1	FASTKD2	USMGCUK	no	less evidence than FASTKD2_3	1	0.84	-1.2	FASTKD2_HepG2	690
+FASTKD2_2	FASTKD2	CUGGACA	no	less evidence than FASTKD2_3	1	1.01	0.1	FASTKD2_HepG2	1159
+FASTKD2_3	FASTKD2	NNGCCUACAN	yes	best motif	1	1.26	0.9	FASTKD2_K562	638
+FBL_1	FBL	VUGAUGA	yes	best motif	1	-	-	-	461
+FIP1L1_1	FIP1L1	AAUAAA	yes	best motif	1	-	-	-	726
+FMR1_1	FMR1	KAGCGRCUGG	no	already two motifs	2	0.96	-0.6	FMR1_K562	624
+FMR1_2	FMR1	GACARG	no	already two motifs	2	0.97	-0.4	FMR1_K562	586
+FMR1_3	FMR1	NNCYACCGGN	no	already two motifs	1	1.12	1.9	FMR1_K562	767
+FMR1_4	FMR1	GCYGCMNS	yes	second motif	2	1.04	0.9	FMR1_K562	1185
+FMR1_5	FMR1	GGGCKAAGGARK	yes	best motif	3	0.90	-1.5	FMR1_K562	658
+FMR1_RNCMPT00016	FMR1	KGACARG	no	already two motifs	1	1.00	0.1	FMR1_K562	471
+FTO_1	FTO	DGAGACAU	yes	best motif	2	1.12	0.8	FTO_K562	781
+FTO_2	FTO	BGMGCGCGCGN	no	less evidence than FTO_1	1	0.97	-0.5	FTO_HepG2	742
+FUBP1_1	FUBP1	WAUGUAU	yes	best motif	2	-	-	-	394
+FUBP1_2	FUBP1	UURUUWU	no	less evidence than FUBP1_1	1	-	-	-	1488
+FUBP1_3	FUBP1	UGUGUUU	no	less evidence than FUBP1_1	1	-	-	-	528
+FUBP3_1	FUBP3	UWWWUAU	no	less evidence than FUBP3_2	1	1.10	2.5	FUBP3_HepG2	752
+FUBP3_2	FUBP3	UUUUKUUGUNN	yes	best motif	1	1.17	6.9	FUBP3_HepG2	1934
+FUBP3_3	FUBP3	UUAUUAU	no	less evidence than FUBP3_2	1	1.16	3.8	FUBP3_HepG2	747
+FUBP3_4	FUBP3	UAUAUAU	no	less evidence than FUBP3_2	1	1.17	3.6	FUBP3_HepG2	652
+FUS_1	FUS	GGKGGSG	yes	best motif	2	0.99	-0.3	FUS_HepG2	957
+FUS_3	FUS	NCGCGC	no	less evidence than FUS_1	1	1.25	1.3	FUS_HepG2	318
+FXR1_1	FXR1	WUGACAW	yes	best motif	3	1.47	3.3	FXR1_K562	371
+FXR1_2	FXR1	NNAUUYGAR	no	less evidence than FXR1_1	1	1.34	2.3	FXR1_K562	457
+FXR1_3	FXR1	NAYGACRA	no	less evidence than FXR1_1	1	1.25	1.5	FXR1_K562	273
+FXR2_1	FXR2	GACRRG	no	already two motifs	2	1.08	0.8	FXR2_K562	232
+FXR2_2	FXR2	AUGRCCC	no	already two motifs	1	1.25	3.4	FXR2_K562	550
+FXR2_3	FXR2	UUCGCCGNN	no	already two motifs	1	0.97	-0.3	FXR2_K562	273
+FXR2_4	FXR2	AMCUGCG	yes	second motif	2	1.13	1.4	FXR2_K562	480
+FXR2_5	FXR2	GCUAUGA	yes	best motif	2	1.41	3.9	FXR2_K562	382
+FXR2_RNCMPT00020	FXR2	NGACRRG	no	already two motifs	1	1.00	0.0	FXR2_HepG2	391
+G3BP1_1	G3BP1	ACCCMYMSGCMS	yes	best motif	1	1.07	0.8	G3BP1_HepG2	872
+G3BP2_1	G3BP2	AGGAURA	yes	best motif	1	-	-	-	560
+GAR1_RNCMPT01267	GAR1	NCGCGCN	yes	best motif	1	-	-	-	334
+GNL3_1	GNL3	KDCUGAGACN	yes	best motif	1	-	-	-	789
+GNL3_2	GNL3	NNAMACUUGWN	yes	second motif	1	-	-	-	564
+GPKOW_1	GPKOW	UUUUUYAGR	no	less evidence than GPKOW_2	1	1.35	5.2	GPKOW_K562	1039
+GPKOW_2	GPKOW	AAGRURA	yes	best motif	1	1.39	4.9	GPKOW_K562	552
+GRSF1_1	GRSF1	GGGRUGU	yes	best motif	2	1.23	3.9	GRSF1_HepG2	572
+GRSF1_2	GRSF1	NNGCUAGCGNN	no	less evidence than GRSF1_1	1	1.04	0.7	GRSF1_HepG2	537
+GRWD1_1	GRWD1	UGGACAWS	no	less evidence than GRWD1_2	1	1.30	4.0	GRWD1_K562	755
+GRWD1_2	GRWD1	NNAAGAACCNN	yes	best motif	1	1.49	7.7	GRWD1_HepG2	881
+GTF2F1_1	GTF2F1	GGGGNGGGNGG	yes	best motif	1	1.19	13.8	GTF2F1_K562	1776
+HARS2_RNCMPT01854	HARS2	WGUGWDR	yes	best motif	1	-	-	-	675
+HEXIM1_1	HEXIM1	GNNKCGACGGG	yes	best motif	1	-	-	-	263
+HEXIM2_1	HEXIM2	RGCGACGGKB	yes	best motif	1	-	-	-	236
+HLTF_1	HLTF	NDGAAGAAANN	yes	best motif	1	1.41	7.4	HLTF_HepG2	1620
+HNRNPA0_1	HNRNPA0	AKAUAK	no	already two motifs	2	-	-	-	148
+HNRNPA0_2	HNRNPA0	AWKUAGG	yes	best motif	2	-	-	-	246
+HNRNPA0_3	HNRNPA0	WUAUAG	no	already two motifs	1	-	-	-	154
+HNRNPA0_4	HNRNPA0	UAGCWUA	yes	second motif	2	-	-	-	202
+HNRNPA0_5	HNRNPA0	UARUUAG	no	already two motifs	1	-	-	-	228
+HNRNPA0_6	HNRNPA0	KUAGGKKUAGGK	no	already two motifs	1	-	-	-	323
+HNRNPA1_1	HNRNPA1	AGGAAG	yes	second motif	4	-	-	-	691
+HNRNPA1_2	HNRNPA1	UAGGGW	yes	best motif	6	-	-	-	215
+HNRNPA1_3	HNRNPA1	UAGASU	no	already two motifs	3	-	-	-	122
+HNRNPA1_4	HNRNPA1	AGAUAGMA	no	already two motifs	4	-	-	-	371
+HNRNPA1_5	HNRNPA1	AUUUAUA	no	already two motifs	4	-	-	-	412
+HNRNPA1_6	HNRNPA1	GKAGURGUGCG	no	already two motifs	2	-	-	-	319
+HNRNPA1_7	HNRNPA1	NNAGUUCAGNN	no	already two motifs	1	-	-	-	704
+HNRNPA1_RNCMPT00022	HNRNPA1	NUAGGGW	no	overlaps HNRNPA1_2 (0.72)	1	-	-	-	211
+HNRNPA1L2_1	HNRNPA1L2	NUAGGGW	yes	best motif	2	-	-	-	201
+HNRNPA2B1_1	HNRNPA2B1	RGGGWG	yes	second motif	3	-	-	-	878
+HNRNPA2B1_2	HNRNPA2B1	RRUAGNM	yes	best motif	4	-	-	-	241
+HNRNPA2B1_3	HNRNPA2B1	AAUUUAUA	no	already two motifs	2	-	-	-	340
+HNRNPA2B1_4	HNRNPA2B1	GCCAAGGAGCC	no	already two motifs	3	-	-	-	783
+HNRNPA2B1_5	HNRNPA2B1	NGGGGYA	no	already two motifs	1	-	-	-	372
+HNRNPA2B1_RNCMPT00024	HNRNPA2B1	NUAGGGA	no	already two motifs	1	-	-	-	211
+HNRNPA3_1	HNRNPA3	GCCAAGGAGCC	yes	best motif	1	-	-	-	784
+HNRNPA3_2	HNRNPA3	UWGGUUAGGG	yes	second motif	1	-	-	-	305
+HNRNPAB_1	HNRNPAB	AUAGCA	yes	best motif	1	-	-	-	172
+HNRNPC_3	HNRNPC	MUUUUUK	yes	best motif	3	5.48	83.4	HNRNPC_HepG2	1744
+HNRNPC_4	HNRNPC	UUUUUUU	no	overlaps HNRNPC_3 (1.00)	2	10.00	104.2	HNRNPC_HepG2	762
+HNRNPC_5	HNRNPC	RWUUUUKKGK	yes	second motif	1	5.71	76.6	HNRNPC_HepG2	985
+HNRNPCL1_1	HNRNPCL1	MUUUUUN	yes	best motif	3	-	-	-	934
+HNRNPCL1_2	HNRNPCL1	UUUUUGGUGG	no	less evidence than HNRNPCL1_1	1	-	-	-	822
+HNRNPCL1_RNCMPT00167	HNRNPCL1	NUUUUUK	no	less evidence than HNRNPCL1_1	1	-	-	-	1744
+HNRNPD_1	HNRNPD	ADAUWUW	yes	second motif	2	-	-	-	738
+HNRNPD_2	HNRNPD	UUAGGR	yes	best motif	4	-	-	-	104
+HNRNPD_3	HNRNPD	AGUUUG	no	already two motifs	1	-	-	-	312
+HNRNPD_4	HNRNPD	AUANUAN	no	already two motifs	1	-	-	-	321
+HNRNPD_5	HNRNPD	WUAAUUA	no	already two motifs	1	-	-	-	521
+HNRNPDL_1	HNRNPDL	ARAUAU	yes	second motif	2	-	-	-	228
+HNRNPDL_2	HNRNPDL	UAAUUUA	yes	best motif	2	-	-	-	575
+HNRNPDL_3	HNRNPDL	RASUAG	no	already two motifs	2	-	-	-	86
+HNRNPF_1	HNRNPF	GUKGYKG	yes	second motif	1	-	-	-	639
+HNRNPF_2	HNRNPF	NDGGGG	no	already two motifs	1	-	-	-	724
+HNRNPF_3	HNRNPF	NGGGAGG	yes	best motif	1	-	-	-	961
+HNRNPH1_1	HNRNPH1	WGGGGK	yes	best motif	1	-	-	-	622
+HNRNPH2_1	HNRNPH2	YGGGGK	yes	best motif	4	-	-	-	550
+HNRNPH2_2	HNRNPH2	GGGAGGG	no	less evidence than HNRNPH2_1	1	-	-	-	1016
+HNRNPH2_3	HNRNPH2	GGGGGN	no	overlaps HNRNPH2_1 (0.55)	1	-	-	-	461
+HNRNPK_1	HNRNPK	YNUCCC	yes	best motif	3	1.66	12.3	HNRNPK_HepG2	391
+HNRNPK_2	HNRNPK	CRCCACSCMC	no	already two motifs	1	0.99	-0.3	HNRNPK_HepG2	673
+HNRNPK_3	HNRNPK	CCAWMCC	yes	second motif	1	1.68	15.7	HNRNPK_HepG2	716
+HNRNPK_4	HNRNPK	CWGCCCN	no	already two motifs	1	1.41	10.4	HNRNPK_HepG2	1260
+HNRNPL_1	HNRNPL	ACAUACA	no	overlaps HNRNPL_5 (0.51)	1	5.47	62.5	HNRNPL_K562	460
+HNRNPL_2	HNRNPL	CAYUACA	no	already two motifs	1	3.09	24.5	HNRNPL_HepG2	433
+HNRNPL_3	HNRNPL	ACACRAN	yes	second motif	2	4.44	28.3	HNRNPL_K562	340
+HNRNPL_4	HNRNPL	UCAUUCAC	no	already two motifs	1	1.71	12.3	HNRNPL_HepG2	520
+HNRNPL_5	HNRNPL	ACACACAC	yes	best motif	3	5.10	61.6	HNRNPL_K562	702
+HNRNPL_6	HNRNPL	ACANWACAY	no	already two motifs	1	3.34	27.7	HNRNPL_HepG2	401
+HNRNPL_RNCMPT00027	HNRNPL	ACACACA	no	overlaps HNRNPL_5 (0.54)	1	5.27	62.6	HNRNPL_K562	697
+HNRNPLL_1	HNRNPLL	CACACCRCA	yes	best motif	2	-	-	-	571
+HNRNPLL_2	HNRNPLL	ACANACA	yes	second motif	2	-	-	-	602
+HNRNPM_1	HNRNPM	GAAGGAA	no	already two motifs	1	0.39	-3.8	HNRNPM_HepG2	206
+HNRNPM_2	HNRNPM	GYUUGUG	no	already two motifs	1	1.72	12.8	HNRNPM_HepG2	636
+HNRNPM_3	HNRNPM	UGUGGU	yes	second motif	1	1.84	11.9	HNRNPM_K562	462
+HNRNPM_4	HNRNPM	UUGGYKG	yes	best motif	1	2.13	16.4	HNRNPM_HepG2	515
+HNRNPM_5	HNRNPM	NUCUGGUG	no	already two motifs	1	1.75	14.4	HNRNPM_K562	897
+HNRNPU_1	HNRNPU	AAAAAAA	no	less evidence than HNRNPU_2	1	-	-	-	897
+HNRNPU_2	HNRNPU	UKUWUUK	yes	best motif	2	-	-	-	1562
+HNRNPU_3	HNRNPU	AGGGAGG	no	less evidence than HNRNPU_2	1	-	-	-	1039
+HNRNPU_4	HNRNPU	AAGGCCUN	no	less evidence than HNRNPU_2	1	-	-	-	878
+HNRNPU_5	HNRNPU	AGSYSAG	no	less evidence than HNRNPU_2	1	-	-	-	713
+HNRNPU_6	HNRNPU	NKGUCACAGNN	no	less evidence than HNRNPU_2	1	-	-	-	816
+HNRNPUL1_1	HNRNPUL1	UCUKAG	no	less evidence than HNRNPUL1_4	1	1.09	0.4	HNRNPUL1_HepG2	536
+HNRNPUL1_2	HNRNPUL1	NNUGUGGUANN	no	less evidence than HNRNPUL1_4	1	0.85	-1.2	HNRNPUL1_HepG2	595
+HNRNPUL1_3	HNRNPUL1	KUGKCAG	no	less evidence than HNRNPUL1_4	1	1.04	0.3	HNRNPUL1_HepG2	790
+HNRNPUL1_4	HNRNPUL1	WNUAAGAGCNN	yes	best motif	1	1.33	1.5	HNRNPUL1_HepG2	669
+IFIT2_RNCMPT00592	IFIT2	AUAUAUR	yes	best motif	1	-	-	-	441
+IGF2BP1_1	IGF2BP1	UCCACMA	no	already two motifs	1	1.41	5.4	IGF2BP1_HepG2	804
+IGF2BP1_2	IGF2BP1	CAUAUCW	yes	best motif	3	1.78	8.0	IGF2BP1_K562	430
+IGF2BP1_3	IGF2BP1	AUWCAA	no	already two motifs	1	1.66	5.0	IGF2BP1_K562	277
+IGF2BP1_4	IGF2BP1	AARCWCCCSUU	no	already two motifs	2	0.86	-1.4	IGF2BP1_HepG2	443
+IGF2BP1_5	IGF2BP1	MACADCA	yes	second motif	1	1.86	9.4	IGF2BP1_HepG2	642
+IGF2BP1_6	IGF2BP1	CUCCCM	no	already two motifs	1	0.80	-4.1	IGF2BP1_HepG2	984
+IGF2BP1_7	IGF2BP1	CAAUACA	no	already two motifs	1	1.73	6.1	IGF2BP1_HepG2	491
+IGF2BP2_1	IGF2BP2	NNCCCGCUMNN	no	already two motifs	1	0.95	-1.1	IGF2BP2_K562	888
+IGF2BP2_2	IGF2BP2	CUSCCMC	yes	second motif	2	0.96	-1.0	IGF2BP2_K562	1240
+IGF2BP2_3	IGF2BP2	NMAWWCA	no	already two motifs	2	1.41	3.7	IGF2BP2_K562	776
+IGF2BP2_4	IGF2BP2	CACAUCA	no	already two motifs	1	1.35	3.9	IGF2BP2_K562	590
+IGF2BP2_5	IGF2BP2	CAAYACA	yes	best motif	1	1.65	6.1	IGF2BP2_K562	510
+IGF2BP3_1	IGF2BP3	AMAHWCA	yes	best motif	1	1.53	4.8	IGF2BP3_HepG2	844
+ILF2_1	ILF2	GGGGNR	yes	best motif	1	-	-	-	366
+ILF2_2	ILF2	AKGGNGGG	yes	second motif	1	-	-	-	804
+ILF2_RNCMPT00297	ILF2	NCGCGCN	no	already two motifs	1	-	-	-	307
+ILF3_1	ILF3	UGSCCUG	no	less evidence than ILF3_3	1	1.08	1.3	ILF3_HepG2	1207
+ILF3_2	ILF3	YYUCCCCUC	no	less evidence than ILF3_3	1	1.24	6.5	ILF3_K562	1348
+ILF3_3	ILF3	NUGAGCCUCNN	yes	best motif	1	1.99	18.2	ILF3_HepG2	1268
+KHDRBS1_3	KHDRBS1	UAAUAGW	no	less evidence than KHDRBS1_RNCMPT00169	1	1.46	6.3	KHDRBS1_K562	324
+KHDRBS1_RNCMPT00169	KHDRBS1	AUAAAAN	yes	best motif	1	3.12	26.9	KHDRBS1_K562	686
+KHDRBS2_2	KHDRBS2	RAUAAAM	yes	best motif	2	-	-	-	640
+KHDRBS2_3	KHDRBS2	MNCUAAA	no	less evidence than KHDRBS2_2	1	-	-	-	277
+KHDRBS2_4	KHDRBS2	YWAUAAA	no	less evidence than KHDRBS2_2	1	-	-	-	662
+KHDRBS2_5	KHDRBS2	NAAUUAA	no	less evidence than KHDRBS2_2	1	-	-	-	676
+KHDRBS2_6	KHDRBS2	UAANNRRUAA	no	less evidence than KHDRBS2_2	1	-	-	-	638
+KHDRBS3_1	KHDRBS3	UWUUUWU	yes	best motif	2	-	-	-	1764
+KHDRBS3_3	KHDRBS3	NAUAAAS	yes	second motif	2	-	-	-	406
+KHDRBS3_4	KHDRBS3	YUUAAA	no	already two motifs	1	-	-	-	276
+KHDRBS3_5	KHDRBS3	UAUUUAW	no	already two motifs	1	-	-	-	663
+KHDRBS3_6	KHDRBS3	UAANNNNDNNNUAA	no	already two motifs	1	-	-	-	1335
+KHDRBS3_RNCMPT00034	KHDRBS3	NAUAAASN	no	already two motifs	1	-	-	-	482
+KHSRP_1	KHSRP	AUGURUDU	yes	best motif	4	1.76	16.3	KHSRP_K562	636
+KHSRP_2	KHSRP	CNSCYUCC	no	already two motifs	1	1.26	1.1	KHSRP_K562	1325
+KHSRP_3	KHSRP	UAGGUW	no	already two motifs	1	0.88	-0.9	KHSRP_HepG2	100
+KHSRP_4	KHSRP	UAUUWUU	yes	second motif	3	1.07	1.7	KHSRP_K562	771
+KHSRP_5	KHSRP	URUUKUU	no	already two motifs	1	1.24	6.9	KHSRP_K562	936
+KHSRP_6	KHSRP	UKUUAUW	no	already two motifs	1	1.33	8.3	KHSRP_K562	745
+LARP4_1	LARP4	NNUCCCCGUNN	yes	best motif	1	1.16	0.9	LARP4_K562	832
+LARP4_2	LARP4	UNYGMUCUU	no	less evidence than LARP4_1	1	1.09	0.4	LARP4_K562	551
+LARP4_3	LARP4	CAUUGUG	no	less evidence than LARP4_1	1	1.07	0.8	LARP4_HepG2	722
+LARP4B_1	LARP4B	YHAAUAAA	yes	best motif	1	-	-	-	587
+LARP6_1	LARP6	GUGUSUGYKNKNNYGAAGUC	yes	best motif	1	-	-	-	634
+LARP7_1	LARP7	GRUCGUGAUGN	yes	best motif	1	-	-	-	416
+LIN28A_1	LIN28A	MGGAGA	yes	best motif	3	-	-	-	646
+LIN28A_2	LIN28A	YGGAGGR	no	less evidence than LIN28A_1	1	-	-	-	1085
+LIN28A_RNCMPT00036	LIN28A	NGGAGAA	no	less evidence than LIN28A_1	1	-	-	-	744
+LIN28B_1	LIN28B	AUGAUA	yes	best motif	1	2.76	11.7	LIN28B_K562	206
+LSM11_1	LSM11	GAGCUGU	yes	second motif	1	2.22	14.6	LSM11_K562	1020
+LSM11_2	LSM11	UAUGCGUN	no	already two motifs	1	0.79	-2.0	LSM11_HepG2	352
+LSM11_3	LSM11	NGGACAUUK	no	already two motifs	1	1.19	1.9	LSM11_HepG2	677
+LSM11_4	LSM11	WUUGUAACA	yes	best motif	1	4.09	20.2	LSM11_K562	722
+LSM6_RNCMPT01140	LSM6	AUUUUUN	yes	best motif	1	-	-	-	1608
+MATR3_1	MATR3	MAUCUUG	yes	best motif	1	2.00	10.9	MATR3_K562	426
+MBNL1_1	MBNL1	CGCUGCK	yes	best motif	3	2.82	11.3	MBNL1_K562	470
+MBNL1_2	MBNL1	CGCGCAW	no	already two motifs	1	1.45	1.7	MBNL1_K562	126
+MBNL1_3	MBNL1	GUUCCCACG	no	already two motifs	1	1.05	0.4	MBNL1_K562	435
+MBNL1_4	MBNL1	MSCYUAAUC	no	already two motifs	1	1.07	0.4	MBNL1_K562	216
+MBNL1_5	MBNL1	CCACUCUAGGUB	no	already two motifs	1	1.01	0.0	MBNL1_K562	348
+MBNL1_6	MBNL1	GCUUGC	yes	second motif	2	3.90	20.3	MBNL1_K562	417
+MBNL1_7	MBNL1	GCUUANC	no	already two motifs	1	1.46	2.1	MBNL1_K562	223
+MBNL1_RNCMPT00038	MBNL1	NGCUUGC	no	already two motifs	1	3.21	17.6	MBNL1_K562	523
+MBNL2_1	MBNL2	GCUUGC	yes	best motif	1	-	-	-	417
+MCM3AP_1	MCM3AP	CGCCAGUGCG	yes	best motif	1	-	-	-	402
+METAP2_1	METAP2	GUCAUCANN	yes	best motif	1	2.13	12.5	METAP2_K562	582
+MEX3B_1	MEX3B	UAKAGUUUAU	yes	best motif	1	-	-	-	529
+MEX3B_2	MEX3B	UAUUUAU	yes	second motif	1	-	-	-	520
+MEX3C_1	MEX3C	DKAGAGUWUAKDK	yes	best motif	1	-	-	-	520
+MEX3D_1	MEX3D	UDURUUUAUK	yes	best motif	1	-	-	-	1094
+MKRN1_1	MKRN1	SYGUAAAKUGUAGN	yes	best motif	1	-	-	-	287
+MSI1_1	MSI1	UAGUUAN	yes	best motif	1	-	-	-	198
+MSI1_2	MSI1	UAGUAUA	no	already two motifs	1	-	-	-	208
+MSI1_3	MSI1	UAGAUNU	yes	second motif	1	-	-	-	298
+MSI1_4	MSI1	UAGUWRG	no	already two motifs	1	-	-	-	191
+MSI1_5	MSI1	KUAGUKGUAGK	no	already two motifs	1	-	-	-	413
+MSI1_RNCMPT00041	MSI1	UAGUWRG	no	already two motifs	1	-	-	-	144
+MSI2_2	MSI2	GUAGUGWGUAGK	yes	best motif	1	-	-	-	292
+MSI2_3	MSI2	GUAGUDKDGUAGK	yes	second motif	1	-	-	-	415
+MTPAP_1	MTPAP	NNAAGAACWN	yes	best motif	1	1.38	4.7	MTPAP_K562	1303
+MTPAP_2	MTPAP	NNUGAUCAA	no	less evidence than MTPAP_1	1	0.97	-0.2	MTPAP_K562	577
+NCBP2_1	NCBP2	RGCGGCGG	no	less evidence than NCBP2_3	1	1.09	4.3	NCBP2_HepG2	943
+NCBP2_2	NCBP2	NNAGAUGGC	no	less evidence than NCBP2_3	1	1.18	1.2	NCBP2_K562	876
+NCBP2_3	NCBP2	GCCAUUUU	yes	best motif	1	1.87	3.3	NCBP2_K562	644
+NCL_1	NCL	CCGAAAKCCCGAAGUAGG	yes	best motif	1	-	-	-	375
+NELFE_1	NELFE	CUCUGGYUARC	yes	best motif	1	-	-	-	582
+NELFE_2	NELFE	GGUCUCUCUG	yes	second motif	1	-	-	-	736
+NELFE_3	NELFE	AGAGWWW	no	already two motifs	1	-	-	-	584
+NHP2L1_RNCMPT01071	NHP2L1	CGAUGAN	yes	best motif	1	-	-	-	291
+NKRF_1	NKRF	SSCGGGG	yes	best motif	1	1.13	7.1	NKRF_HepG2	1029
+NKRF_2	NKRF	GGGGGCYG	no	less evidence than NKRF_1	1	1.10	4.5	NKRF_HepG2	888
+NKRF_3	NKRF	GGGUYCRG	no	less evidence than NKRF_1	1	1.05	1.4	NKRF_HepG2	588
+NOL12_1	NOL12	GACAUCUN	yes	best motif	1	-	-	-	701
+NOL12_2	NOL12	NGAACCUG	yes	second motif	1	-	-	-	1096
+NONO_1	NONO	UGUGYS	no	less evidence than NONO_2	1	1.25	3.5	NONO_K562	454
+NONO_2	NONO	GAGAGGRAC	yes	best motif	2	0.86	-2.0	NONO_K562	587
+NOP56_1	NOP56	VUGAUGA	yes	best motif	1	-	-	-	461
+NOP58_1	NOP58	VUGAUGA	yes	best motif	1	-	-	-	461
+NOVA1_1	NOVA1	CAUAANN	yes	best motif	1	-	-	-	241
+NOVA1_2	NOVA1	NCACCAU	yes	second motif	1	-	-	-	553
+NOVA1_3	NOVA1	NAUUCAU	no	already two motifs	1	-	-	-	512
+NOVA1_4	NOVA1	CAUAUCA	no	already two motifs	1	-	-	-	310
+NOVA2_1	NOVA2	GAUCACC	yes	best motif	2	-	-	-	494
+NOVA2_2	NOVA2	GAGDCAU	no	less evidence than NOVA2_1	1	-	-	-	238
+NOVA2_5	NOVA2	UCAUWCAU	no	less evidence than NOVA2_1	1	-	-	-	527
+NOVA2_6	NOVA2	DSVUNNVNUUCACMCC	no	less evidence than NOVA2_1	1	-	-	-	570
+NPM1_1	NPM1	NNAMACUUGKA	yes	best motif	1	-	-	-	548
+NPM1_2	NPM1	WGCUUAGAUB	yes	second motif	1	-	-	-	401
+NSUN2_1	NSUN2	NYCKUUCCUS	yes	best motif	1	-	-	-	1008
+NSUN2_2	NSUN2	NNCUACUGAN	yes	second motif	1	-	-	-	730
+NUDT16L1_RNCMPT01334	NUDT16L1	GGGACCC	yes	best motif	1	-	-	-	626
+NUDT21_RNCMPT01322	NUDT21	NWUGUAA	yes	best motif	2	-	-	-	406
+NUMA1_1	NUMA1	KRGGGN	yes	best motif	1	-	-	-	605
+NUP42_1	NUP42	RUUDAAGNAA	yes	best motif	1	-	-	-	579
+NUP42_3	NUP42	AAAANNN	no	already two motifs	1	-	-	-	1844
+NUP42_4	NUP42	RARACAA	yes	second motif	1	-	-	-	838
+NUP42_5	NUP42	AAUAAS	no	already two motifs	1	-	-	-	231
+NXF1_1	NXF1	AACCUG	yes	best motif	1	-	-	-	353
+OBI1_1	OBI1	CYAAAG	yes	best motif	1	-	-	-	423
+PABPC1_1	PABPC1	AAAAAAAA	yes	best motif	3	-	-	-	625
+PABPC1_2	PABPC1	ARAAAAA	no	overlaps PABPC1_1 (1.00)	1	-	-	-	1717
+PABPC1_3	PABPC1	ACDAAYM	no	less evidence than PABPC1_1	1	-	-	-	223
+PABPC3_1	PABPC3	RAAAACM	yes	best motif	1	-	-	-	710
+PABPC4_1	PABPC4	AAAAAAA	yes	best motif	1	2.72	17.8	PABPC4_K562	1706
+PABPC5_1	PABPC5	AGAAANU	yes	best motif	2	-	-	-	1088
+PABPN1_1	PABPN1	AGAAGA	no	overlaps PABPN1_RNCMPT00157 (1.00)	1	0.80	-2.4	PABPN1_HepG2	845
+PABPN1_RNCMPT00157	PABPN1	AGAAGAN	yes	best motif	1	0.83	-2.1	PABPN1_HepG2	1086
+PABPN1L_1	PABPN1L	AAAAAKA	yes	best motif	1	-	-	-	1751
+PARP1_1	PARP1	CCCGCC	yes	best motif	1	-	-	-	533
+PARP1_2	PARP1	UGAUCG	yes	second motif	1	-	-	-	60
+PCBP1_1	PCBP1	CCNGUCG	no	already two motifs	1	1.06	0.4	PCBP1_HepG2	258
+PCBP1_2	PCBP1	AARCCMAA	no	already two motifs	2	0.90	-0.8	PCBP1_K562	637
+PCBP1_3	PCBP1	AAAUUCCC	no	already two motifs	1	1.22	1.4	PCBP1_K562	430
+PCBP1_4	PCBP1	CCCCCCC	no	already two motifs	5	1.13	3.0	PCBP1_HepG2	1055
+PCBP1_7	PCBP1	CCCUUMMM	no	already two motifs	4	1.48	5.1	PCBP1_HepG2	547
+PCBP1_8	PCBP1	CCWWWCC	yes	best motif	2	1.73	14.8	PCBP1_K562	554
+PCBP1_9	PCBP1	CMGCCCC	no	already two motifs	1	1.11	2.6	PCBP1_HepG2	1180
+PCBP1_10	PCBP1	CCUUNNCCYU	yes	second motif	1	1.50	11.7	PCBP1_K562	1000
+PCBP2_1	PCBP2	CCRKUCG	yes	second motif	2	0.51	-4.9	PCBP2_HepG2	244
+PCBP2_2	PCBP2	AARCCCC	no	already two motifs	1	0.49	-8.4	PCBP2_HepG2	467
+PCBP2_3	PCBP2	CCCUUAAA	no	already two motifs	1	0.88	-0.9	PCBP2_HepG2	362
+PCBP2_4	PCBP2	AAACCAAA	no	already two motifs	1	0.75	-1.3	PCBP2_HepG2	798
+PCBP2_7	PCBP2	CCCUCCC	no	overlaps PCBP2_10 (0.63)	2	1.43	22.4	PCBP2_HepG2	1206
+PCBP2_9	PCBP2	AAAUUCCC	no	already two motifs	1	0.79	-1.6	PCBP2_HepG2	507
+PCBP2_10	PCBP2	CCUYCCC	yes	best motif	2	1.53	24.7	PCBP2_HepG2	1314
+PCBP2_11	PCBP2	CCGGUCG	no	already two motifs	1	0.99	-0.1	PCBP2_HepG2	318
+PCBP4_1	PCBP4	CMAUCCC	yes	best motif	1	-	-	-	719
+PCBP4_2	PCBP4	CCNGUCG	yes	second motif	1	-	-	-	204
+PCBP4_3	PCBP4	WUCCCN	no	already two motifs	1	-	-	-	559
+PEG10_RNCMPT01313	PEG10	UYUUGKG	yes	best motif	1	-	-	-	615
+PPIE_1	PPIE	AAWAAA	yes	best motif	2	-	-	-	726
+PPIG_1	PPIG	AGGURAG	yes	best motif	1	1.73	14.5	PPIG_HepG2	519
+PPIL4_1	PPIL4	AGCGUUCN	no	less evidence than PPIL4_3	1	0.70	-1.4	PPIL4_K562	426
+PPIL4_2	PPIL4	WWUKAAYCR	no	less evidence than PPIL4_3	1	1.27	1.2	PPIL4_K562	394
+PPIL4_3	PPIL4	NNAUCAGACN	yes	best motif	1	1.54	2.3	PPIL4_K562	474
+PPIL4_4	PPIL4	NNAGUCCUCNK	no	less evidence than PPIL4_3	1	0.60	-2.2	PPIL4_K562	618
+PPIL4_5	PPIL4	NUAAGGAGCNN	no	less evidence than PPIL4_3	1	1.27	1.4	PPIL4_K562	692
+PPRC1_1	PPRC1	SSGCGCS	yes	best motif	1	-	-	-	594
+PRPF31_RNCMPT01394	PRPF31	NCGCRGCG	yes	best motif	1	-	-	-	410
+PRPF8_1	PRPF8	AGGURAG	yes	second motif	1	4.31	51.3	PRPF8_HepG2	445
+PRPF8_2	PRPF8	UYMAGGUR	yes	best motif	1	4.65	47.8	PRPF8_HepG2	570
+PRPF8_3	PRPF8	GGUGAGUR	no	already two motifs	1	3.53	38.1	PRPF8_HepG2	470
+PRR3_1	PRR3	NWAUAAN	yes	best motif	2	-	-	-	390
+PRR3_2	PRR3	AURARC	no	less evidence than PRR3_1	1	-	-	-	254
+PTBP1_3	PTBP1	CUCCWUCYUU	yes	second motif	2	2.52	36.3	PTBP1_K562	810
+PTBP1_4	PTBP1	YUUUUCCC	yes	best motif	4	2.53	41.6	PTBP1_HepG2	1164
+PTBP1_5	PTBP1	YUCUUU	no	already two motifs	2	3.07	49.4	PTBP1_HepG2	953
+PTBP1_RNCMPT00268	PTBP1	MUUUUCU	no	already two motifs	1	2.69	42.0	PTBP1_HepG2	1174
+PTBP1_RNCMPT00269	PTBP1	NCUUUCU	no	already two motifs	1	3.07	49.1	PTBP1_HepG2	981
+PTBP2_1	PTBP2	CUCUCU	yes	best motif	1	-	-	-	438
+PTBP2_2	PTBP2	HUNUUCU	yes	second motif	1	-	-	-	1170
+PTBP3_1	PTBP3	YYWUUCU	yes	best motif	1	-	-	-	955
+PTBP3_2	PTBP3	NUUUCU	no	overlaps PTBP3_1 (0.67)	1	-	-	-	1118
+PUF60_1	PUF60	UUUCUYU	yes	best motif	1	-	-	-	1737
+PUF60_2	PUF60	UUUUUKU	no	overlaps PUF60_1 (0.63)	1	-	-	-	1750
+PUM1_3	PUM1	UGUANAUA	yes	best motif	6	1.48	4.0	PUM1_K562	422
+PUM2_1	PUM2	UGUAWAUA	yes	second motif	2	4.88	73.5	PUM2_K562	497
+PUM2_2	PUM2	UGUACAUC	no	already two motifs	1	4.96	39.5	PUM2_K562	372
+PUM2_3	PUM2	UGUAAAUA	yes	best motif	3	4.53	65.6	PUM2_K562	587
+PUM2_4	PUM2	UGUAGAUA	no	already two motifs	1	6.10	68.8	PUM2_K562	362
+PUM2_5	PUM2	NNUGUAHAUW	no	already two motifs	2	4.08	70.7	PUM2_K562	740
+PURA_RNCMPT01439	PURA	AGAARGA	yes	best motif	1	-	-	-	1180
+QKI_1	QKI	ACACACUAACCU	no	already two motifs	1	2.66	21.8	QKI_K562	382
+QKI_2	QKI	AUUAAC	yes	second motif	1	5.71	36.0	QKI_K562	141
+QKI_3	QKI	ACUAAC	yes	best motif	2	28.35	157.2	QKI_HepG2	86
+QKI_4	QKI	AUCUAMUCAUAU	no	already two motifs	1	1.19	2.7	QKI_HepG2	352
+QKI_5	QKI	AYUAAC	no	overlaps QKI_3 (1.00)	1	28.35	157.2	QKI_HepG2	86
+QKI_7	QKI	UACUAACM	no	overlaps QKI_3 (0.95)	2	13.01	126.1	QKI_HepG2	278
+QKI_8	QKI	ACUAACN	no	overlaps QKI_3 (1.00)	2	18.13	141.6	QKI_HepG2	172
+QKI_9	QKI	AYUAACAWWACUAACA	no	already two motifs	1	4.86	49.3	QKI_HepG2	621
+RALY_1	RALY	UUUUUUN	yes	best motif	2	-	-	-	1589
+RANGAP1_1	RANGAP1	CGGCGG	yes	best motif	1	-	-	-	269
+RBFOX1_1	RBFOX1	UGCAUGU	yes	best motif	6	-	-	-	310
+RBFOX1_2	RBFOX1	AGCAUG	no	less evidence than RBFOX1_1	1	-	-	-	284
+RBFOX1_3	RBFOX1	WGCAUGM	no	less evidence than RBFOX1_1	1	-	-	-	544
+RBFOX1_4	RBFOX1	WGCAUG	no	less evidence than RBFOX1_1	1	-	-	-	544
+RBFOX1_5	RBFOX1	GNAUGNDGMAUG	no	less evidence than RBFOX1_1	1	-	-	-	589
+RBFOX2_2	RBFOX2	UGCAUG	yes	best motif	6	7.20	77.9	RBFOX2_HepG2	544
+RBFOX3_2	RBFOX3	NGKUGCAUGKG	yes	best motif	1	-	-	-	559
+RBM10_1	RBM10	VGAUCCCW	yes	best motif	1	-	-	-	482
+RBM10_2	RBM10	CUCUGAA	yes	second motif	1	-	-	-	740
+RBM10_3	RBM10	GGAAGGG	no	already two motifs	1	-	-	-	875
+RBM14_1	RBM14	GCGCGGG	yes	best motif	1	-	-	-	546
+RBM14_2	RBM14	KGKUGSGUCG	yes	second motif	1	-	-	-	211
+RBM15_1	RBM15	NUUGCMNC	yes	best motif	1	2.42	14.2	RBM15_K562	437
+RBM15B_1	RBM15B	UUUWWUU	yes	best motif	1	-	-	-	1800
+RBM15B_2	RBM15B	NYUUUUU	yes	second motif	1	-	-	-	1023
+RBM22_1	RBM22	NGUGAGUGNN	no	less evidence than RBM22_7	1	0.99	-0.2	RBM22_HepG2	919
+RBM22_2	RBM22	CCUUGRG	no	less evidence than RBM22_7	1	1.23	2.3	RBM22_K562	1202
+RBM22_3	RBM22	NNGGGGUCCNN	no	less evidence than RBM22_7	1	1.14	3.4	RBM22_HepG2	806
+RBM22_4	RBM22	NNGGUAMUUN	no	less evidence than RBM22_7	1	1.03	0.3	RBM22_K562	467
+RBM22_5	RBM22	NNAACACKUK	no	less evidence than RBM22_7	1	1.21	1.5	RBM22_K562	409
+RBM22_6	RBM22	NGGCUUUCN	no	less evidence than RBM22_7	1	1.37	5.1	RBM22_HepG2	793
+RBM22_7	RBM22	UUASMSS	yes	best motif	2	1.01	0.0	RBM22_K562	154
+RBM22_8	RBM22	UUACCGG	no	less evidence than RBM22_7	1	1.01	0.0	RBM22_HepG2	96
+RBM23_1	RBM23	CCUCCCC	yes	best motif	1	-	-	-	1173
+RBM24_1	RBM24	GCUUUUN	no	less evidence than RBM24_2	1	-	-	-	640
+RBM24_2	RBM24	WGUGUGW	yes	best motif	2	-	-	-	882
+RBM24_3	RBM24	KUGUGUK	no	overlaps RBM24_2 (0.69)	1	-	-	-	815
+RBM24_4	RBM24	GUGUGDGUGUG	no	less evidence than RBM24_2	1	-	-	-	967
+RBM25_1	RBM25	AUCGGGCA	yes	best motif	2	-	-	-	230
+RBM25_2	RBM25	GGGGWGG	no	less evidence than RBM25_1	1	-	-	-	896
+RBM25_3	RBM25	RGGGGCA	no	less evidence than RBM25_1	1	-	-	-	687
+RBM25_4	RBM25	GGCUGGG	no	less evidence than RBM25_1	1	-	-	-	1268
+RBM28_1	RBM28	GWGUAGW	yes	best motif	1	-	-	-	243
+RBM28_2	RBM28	GRGGCYGAGCGGUGG	yes	second motif	1	-	-	-	806
+RBM28_3	RBM28	GUGGGUCUCGG	no	already two motifs	1	-	-	-	745
+RBM3_1	RBM3	GAUACKA	yes	best motif	1	-	-	-	147
+RBM34_1	RBM34	WUUGACR	yes	best motif	1	-	-	-	274
+RBM38_1	RBM38	KAGUGUR	yes	best motif	2	-	-	-	670
+RBM4_1	RBM4	CCUUCUUU	yes	best motif	3	-	-	-	818
+RBM4_2	RBM4	GSMUGCGY	no	already two motifs	1	-	-	-	435
+RBM4_3	RBM4	GCGCGGS	yes	second motif	3	-	-	-	450
+RBM4_4	RBM4	GCUACGY	no	already two motifs	1	-	-	-	207
+RBM4_5	RBM4	GCAUGCK	no	already two motifs	1	-	-	-	288
+RBM4_6	RBM4	KUGAUU	no	already two motifs	1	-	-	-	217
+RBM4_RNCMPT00113	RBM4	GCGCGGG	no	already two motifs	1	-	-	-	535
+RBM41_1	RBM41	NUACUUN	yes	best motif	2	-	-	-	438
+RBM41_RNCMPT00053	RBM41	WUACWUK	no	overlaps RBM41_1 (0.53)	1	-	-	-	452
+RBM42_1	RBM42	AACUAMG	yes	best motif	1	-	-	-	242
+RBM42_2	RBM42	CGGGGURUGN	yes	second motif	1	-	-	-	389
+RBM45_1	RBM45	ACGCNAC	yes	best motif	1	-	-	-	161
+RBM45_2	RBM45	ACAUNAC	yes	second motif	1	-	-	-	328
+RBM45_3	RBM45	ACKUAC	no	already two motifs	1	-	-	-	32
+RBM45_4	RBM45	GACACCC	no	already two motifs	1	-	-	-	508
+RBM45_5	RBM45	ACGACGM	no	already two motifs	1	-	-	-	108
+RBM45_6	RBM45	GACAGAN	no	already two motifs	1	-	-	-	538
+RBM45_RNCMPT00241	RBM45	GACGACN	no	already two motifs	1	-	-	-	175
+RBM46_1	RBM46	AAUCAAN	yes	best motif	1	-	-	-	585
+RBM46_2	RBM46	NGGAACUAAG	yes	second motif	1	-	-	-	280
+RBM47_1	RBM47	YYUYUUUUUYWR	yes	best motif	1	-	-	-	2070
+RBM47_2	RBM47	NAAUCA	yes	second motif	1	-	-	-	165
+RBM47_3	RBM47	AAAUUAN	no	already two motifs	1	-	-	-	643
+RBM4B_1	RBM4B	CGCGSGG	yes	best motif	2	-	-	-	418
+RBM4B_3	RBM4B	GCGGKA	yes	second motif	2	-	-	-	219
+RBM5_1	RBM5	CUCWUCUCU	yes	best motif	2	0.98	-0.2	RBM5_HepG2	674
+RBM5_2	RBM5	ARGUAAC	no	already two motifs	1	1.82	2.1	RBM5_HepG2	110
+RBM5_3	RBM5	GARGGR	yes	second motif	2	1.12	0.7	RBM5_HepG2	583
+RBM5_4	RBM5	GAAGGAG	no	already two motifs	1	1.21	2.0	RBM5_HepG2	1045
+RBM5_RNCMPT00055	RBM5	GAAGGAR	no	already two motifs	1	1.29	2.2	RBM5_HepG2	864
+RBM6_1	RBM6	CUCUGAA	yes	best motif	1	-	-	-	740
+RBM6_2	RBM6	NAUCCAR	yes	second motif	1	-	-	-	534
+RBM6_3	RBM6	NSUCCM	no	already two motifs	1	-	-	-	195
+RBM6_4	RBM6	CCWAUCC	no	already two motifs	1	-	-	-	494
+RBM6_5	RBM6	MGUCCCN	no	already two motifs	1	-	-	-	424
+RBM6_6	RBM6	CACCYCC	no	already two motifs	1	-	-	-	1041
+RBM8A_1	RBM8A	RCGCGCG	yes	best motif	1	-	-	-	289
+RBMS1_1	RBMS1	KAUAUAC	yes	best motif	1	-	-	-	170
+RBMS1_2	RBMS1	UUAUAAUCAAN	yes	second motif	1	-	-	-	296
+RBMS1_3	RBMS1	GUAUWUAUNGGG	no	already two motifs	1	-	-	-	384
+RBMS2_1	RBMS2	MUAUUUA	yes	best motif	1	-	-	-	442
+RBMS2_2	RBMS2	CAGUGAUUGG	yes	second motif	1	-	-	-	416
+RBMS2_3	RBMS2	CGCUAUAUAG	no	already two motifs	1	-	-	-	180
+RBMS3_2	RBMS3	NUAUAAN	yes	best motif	2	-	-	-	395
+RBMS3_4	RBMS3	AUACAUA	no	less evidence than RBMS3_2	1	-	-	-	461
+RBMS3_RNCMPT00173	RBMS3	NAUAUAN	no	less evidence than RBMS3_2	1	-	-	-	392
+RBMS3_RNCMPT00057	RBMS3	MUAUAKM	no	less evidence than RBMS3_2	1	-	-	-	326
+RBMX_1	RBMX	AAGUGUU	no	less evidence than RBMX_2	1	-	-	-	410
+RBMX_2	RBMX	AAGUAAGAA	yes	best motif	5	-	-	-	656
+RBMY1A1_1	RBMY1A1	CACAAGAC	yes	best motif	1	-	-	-	388
+RBMY1E_1	RBMY1E	GCUUMGUGC	yes	best motif	1	-	-	-	555
+RBMY1F_1	RBMY1F	GYCCUCAAGRY	yes	best motif	1	-	-	-	658
+RBMY1J_1	RBMY1J	UGAAUYCGUCR	yes	best motif	1	-	-	-	261
+RBPMS_1	RBPMS	KCACGKKCACA	yes	best motif	1	-	-	-	515
+RBPMS2_1	RBPMS2	KCACGNGCACN	yes	best motif	1	-	-	-	498
+RBPMS2_2	RBPMS2	CACAKDGCACA	yes	second motif	1	-	-	-	482
+RC3H1_1	RC3H1	UCUGUG	yes	best motif	3	-	-	-	688
+RC3H1_2	RC3H1	UUUUUUU	no	less evidence than RC3H1_1	1	-	-	-	1753
+RC3H1_3	RC3H1	CACAUUG	no	less evidence than RC3H1_1	1	-	-	-	385
+RC3H1_4	RC3H1	CCUAUSG	no	less evidence than RC3H1_1	1	-	-	-	243
+RC3H1_5	RC3H1	UAUAUUN	no	less evidence than RC3H1_1	1	-	-	-	456
+RC3H2_1	RC3H2	URCGUUUUAGKA	yes	best motif	1	-	-	-	254
+RNPC3_1	RNPC3	GGGNSUACGGGGU	yes	best motif	1	-	-	-	543
+RPL11_RNCMPT01084	RPL11	AAGAURR	yes	best motif	1	-	-	-	650
+RPL22_RNCMPT01297	RPL22	UCCCAGN	yes	best motif	1	-	-	-	799
+RPL30_RNCMPT01114	RPL30	WAAGRCC	yes	best motif	1	-	-	-	619
+RPL5_RNCMPT01219	RPL5	NGUWCGUN	yes	best motif	1	-	-	-	72
+RPP25_RNCMPT01299	RPP25	AWAUGGG	yes	best motif	1	-	-	-	345
+RPS12_RNCMPT01363	RPS12	NCGAUGAN	yes	best motif	1	-	-	-	372
+RPS15A_RNCMPT01411	RPS15A	SGUAYCN	yes	best motif	1	-	-	-	106
+RPS2_RNCMPT01740	RPS2	SCGCGCB	yes	best motif	1	-	-	-	445
+SAFB2_1	SAFB2	NRGGAAAGARR	yes	best motif	1	2.32	23.5	SAFB2_K562	1778
+SAFB2_2	SAFB2	NNNAGGGAGNN	yes	second motif	1	1.95	14.6	SAFB2_K562	1184
+SAMD4A_1	SAMD4A	GCUGGMC	yes	best motif	1	-	-	-	986
+SART3_1	SART3	ARAAAAA	yes	best motif	1	-	-	-	1717
+SART3_2	SART3	NGUUAGCRK	yes	second motif	1	-	-	-	301
+SERBP1_1	SERBP1	NCGCGCG	yes	best motif	1	-	-	-	283
+SERBP1_RNCMPT00625	SERBP1	GCGCGSS	yes	second motif	1	-	-	-	503
+SF1_1	SF1	URCUKAY	yes	second motif	2	-	-	-	405
+SF1_2	SF1	UAYUAACA	yes	best motif	3	-	-	-	268
+SF3A3_1	SF3A3	UYNNUUNCAGR	yes	best motif	1	1.94	17.3	SF3A3_HepG2	1026
+SF3A3_2	SF3A3	CCACAGG	no	already two motifs	1	1.35	6.6	SF3A3_HepG2	990
+SF3A3_3	SF3A3	NUCUAGGU	no	already two motifs	1	1.24	2.8	SF3A3_HepG2	364
+SF3A3_4	SF3A3	UGUCUCUN	yes	second motif	1	1.52	10.2	SF3A3_HepG2	1110
+SF3B4_1	SF3B4	UUYYAGGU	yes	second motif	1	1.99	11.6	SF3B4_HepG2	478
+SF3B4_2	SF3B4	CUGACY	yes	best motif	1	2.07	14.7	SF3B4_HepG2	636
+SFPQ_1	SFPQ	UGUAAK	yes	second motif	1	1.51	3.4	SFPQ_HepG2	180
+SFPQ_2	SFPQ	GUAGUG	no	already two motifs	2	1.15	0.9	SFPQ_HepG2	114
+SFPQ_5	SFPQ	GGGGAGGAWC	no	already two motifs	2	1.01	0.1	SFPQ_HepG2	801
+SFPQ_6	SFPQ	NRUWCCGU	yes	best motif	1	3.58	17.2	SFPQ_HepG2	152
+SFPQ_7	SFPQ	GURGUKK	no	already two motifs	1	1.04	0.6	SFPQ_HepG2	489
+SFPQ_8	SFPQ	AGUAAYG	no	already two motifs	1	1.40	2.7	SFPQ_HepG2	203
+SLTM_1	SLTM	CRGUGGCUCA	yes	best motif	1	1.00	0.1	SLTM_K562	751
+SMNDC1_1	SMNDC1	UAYUGAC	yes	best motif	1	2.43	10.0	SMNDC1_K562	369
+SMNDC1_2	SMNDC1	NNCUAACAUNN	yes	second motif	1	1.89	6.1	SMNDC1_K562	426
+SND1_1	SND1	UUACCGGNN	no	less evidence than SND1_5	1	1.08	0.8	SND1_HepG2	371
+SND1_2	SND1	GGGCUAC	no	less evidence than SND1_5	1	1.41	4.6	SND1_K562	594
+SND1_3	SND1	YUACACRG	no	less evidence than SND1_5	1	1.29	2.6	SND1_K562	370
+SND1_4	SND1	WUYGMAC	no	less evidence than SND1_5	1	1.05	0.3	SND1_HepG2	237
+SND1_5	SND1	NUAUCAUC	yes	best motif	1	1.41	4.5	SND1_K562	565
+SNRNP70_1	SNRNP70	RAUCAAG	yes	best motif	2	-	-	-	524
+SNRNP70_2	SNRNP70	GKUCANGNDG	no	less evidence than SNRNP70_1	1	-	-	-	500
+SNRPA_1	SNRPA	UUGCAC	yes	best motif	6	-	-	-	273
+SNRPA_RNCMPT00071	SNRPA	WUGCACA	no	less evidence than SNRPA_1	1	-	-	-	382
+SNRPB2_1	SNRPB2	GUAUUGCAGU	yes	best motif	1	-	-	-	377
+SNRPB2_2	SNRPB2	GGGUGUGCAC	yes	second motif	1	-	-	-	590
+SNRPB2_3	SNRPB2	SCAUUGCAC	no	already two motifs	1	-	-	-	463
+SRP14_1	SRP14	CGCCUGUAG	yes	best motif	1	-	-	-	332
+SRRM4_1	SRRM4	UGCUGC	yes	best motif	1	-	-	-	616
+SRRM4_2	SRRM4	UGGACG	yes	second motif	1	-	-	-	130
+SRSF1_1	SRSF1	CCARCCUGG	no	already two motifs	1	0.99	-0.1	SRSF1_HepG2	1217
+SRSF1_2	SRSF1	UAUUACGGAAU	no	already two motifs	1	1.32	1.4	SRSF1_K562	132
+SRSF1_3	SRSF1	MRGAGGA	yes	best motif	3	1.55	11.8	SRSF1_HepG2	1211
+SRSF1_4	SRSF1	KGAAGRAS	no	already two motifs	4	1.29	7.2	SRSF1_K562	1411
+SRSF1_5	SRSF1	CUGAGUU	no	already two motifs	1	0.80	-1.5	SRSF1_K562	292
+SRSF1_6	SRSF1	CGCAGG	no	already two motifs	3	1.08	1.2	SRSF1_K562	647
+SRSF1_7	SRSF1	UUAAUUUCAAGA	no	already two motifs	1	1.37	1.7	SRSF1_HepG2	709
+SRSF1_8	SRSF1	ACACGA	no	already two motifs	3	1.43	2.1	SRSF1_HepG2	125
+SRSF1_9	SRSF1	ACGCGC	no	already two motifs	1	1.08	0.7	SRSF1_HepG2	210
+SRSF1_10	SRSF1	GNGACRGAGC	no	already two motifs	1	1.19	2.6	SRSF1_K562	664
+SRSF1_11	SRSF1	CSMMSSA	no	already two motifs	1	1.08	1.1	SRSF1_HepG2	888
+SRSF1_12	SRSF1	GGAGGR	no	already two motifs	1	1.35	8.4	SRSF1_K562	1207
+SRSF1_13	SRSF1	AGGACA	yes	second motif	1	1.56	6.8	SRSF1_HepG2	716
+SRSF1_14	SRSF1	GGAGGAN	no	already two motifs	1	1.40	9.4	SRSF1_HepG2	1038
+SRSF1_15	SRSF1	WRGACRGAGC	no	already two motifs	1	1.31	3.9	SRSF1_K562	664
+SRSF1_16	SRSF1	RGAAGAAC	no	already two motifs	1	1.47	6.7	SRSF1_HepG2	844
+SRSF1_RNCMPT00106	SRSF1	GGAGGAN	no	already two motifs	1	1.46	10.7	SRSF1_K562	1286
+SRSF1_RNCMPT00110	SRSF1	NAGGACAN	no	already two motifs	1	1.36	4.5	SRSF1_HepG2	834
+SRSF10_1	SRSF10	WGCAGCA	no	already two motifs	1	-	-	-	1049
+SRSF10_2	SRSF10	GCRWGCA	no	already two motifs	1	-	-	-	373
+SRSF10_3	SRSF10	AAGACAAA	yes	best motif	3	-	-	-	760
+SRSF10_4	SRSF10	AGAGAAA	yes	second motif	2	-	-	-	1281
+SRSF10_5	SRSF10	WSAAGAMN	no	already two motifs	1	-	-	-	826
+SRSF10_RNCMPT00088	SRSF10	AGAGARR	no	already two motifs	1	-	-	-	1135
+SRSF10_RNCMPT00089	SRSF10	AGAGARR	no	already two motifs	1	-	-	-	1149
+SRSF10_RNCMPT00090	SRSF10	AGAGAMN	no	already two motifs	1	-	-	-	1046
+SRSF11_1	SRSF11	AAGMAG	yes	best motif	2	-	-	-	776
+SRSF11_2	SRSF11	AGAGAGA	no	less evidence than SRSF11_1	1	-	-	-	218
+SRSF2_1	SRSF2	GAUURRUG	no	already two motifs	2	-	-	-	294
+SRSF2_2	SRSF2	GAUUCCCD	no	already two motifs	1	-	-	-	551
+SRSF2_3	SRSF2	GGGKAKGCUGCAA	no	already two motifs	2	-	-	-	546
+SRSF2_4	SRSF2	UGCYGUU	no	already two motifs	2	-	-	-	787
+SRSF2_5	SRSF2	AGGAGAR	yes	best motif	8	-	-	-	1407
+SRSF2_6	SRSF2	CSCGCAG	no	already two motifs	3	-	-	-	391
+SRSF2_7	SRSF2	CAGUAG	yes	second motif	4	-	-	-	938
+SRSF2_8	SRSF2	GUUCCAGNW	no	already two motifs	4	-	-	-	581
+SRSF2_9	SRSF2	AGCAGCN	no	already two motifs	1	-	-	-	1069
+SRSF2_RNCMPT00072	SRSF2	AGGAGWDN	no	overlaps SRSF2_5 (0.65)	1	-	-	-	1090
+SRSF3_1	SRSF3	HMAACUG	no	already two motifs	1	-	-	-	522
+SRSF3_2	SRSF3	CCUCKUCC	yes	best motif	3	-	-	-	842
+SRSF3_3	SRSF3	WCCACCAC	yes	second motif	2	-	-	-	574
+SRSF3_4	SRSF3	UGCYGYY	no	already two motifs	1	-	-	-	773
+SRSF4_1	SRSF4	GAAGAAGAA	yes	best motif	3	-	-	-	1451
+SRSF4_3	SRSF4	AGCAGU	no	less evidence than SRSF4_1	1	-	-	-	994
+SRSF5_1	SRSF5	GADGAAGA	yes	best motif	5	-	-	-	1136
+SRSF5_2	SRSF5	CCDCAGG	no	already two motifs	1	-	-	-	771
+SRSF5_3	SRSF5	WRCAGC	yes	second motif	4	-	-	-	978
+SRSF5_4	SRSF5	CASCSCCNCM	no	already two motifs	1	-	-	-	1422
+SRSF5_5	SRSF5	UGGGAGCRGUYRGCUCGY	no	already two motifs	1	-	-	-	534
+SRSF5_6	SRSF5	CACCNCC	no	already two motifs	1	-	-	-	726
+SRSF5_7	SRSF5	NCGCGCM	no	already two motifs	1	-	-	-	388
+SRSF5_8	SRSF5	CCCCNCM	no	already two motifs	1	-	-	-	927
+SRSF5_9	SRSF5	CGCYACC	no	already two motifs	1	-	-	-	741
+SRSF6_1	SRSF6	GARGAAGAA	yes	best motif	4	-	-	-	1343
+SRSF6_2	SRSF6	GAUCAAYSUGGM	yes	second motif	2	-	-	-	606
+SRSF7_1	SRSF7	CWUCAWCAUC	no	already two motifs	2	1.16	0.6	SRSF7_HepG2	978
+SRSF7_2	SRSF7	WGARGAWGRMG	no	already two motifs	2	1.48	7.6	SRSF7_K562	1678
+SRSF7_3	SRSF7	GASGACGA	no	already two motifs	2	1.54	2.6	SRSF7_K562	295
+SRSF7_4	SRSF7	SUCUUCR	no	already two motifs	4	1.26	1.0	SRSF7_HepG2	593
+SRSF7_5	SRSF7	CGUCKGAN	yes	best motif	1	2.60	6.5	SRSF7_HepG2	373
+SRSF7_6	SRSF7	ANGAGAGAYY	no	already two motifs	2	1.13	0.5	SRSF7_HepG2	532
+SRSF7_8	SRSF7	NGAACUUC	no	already two motifs	1	1.72	2.6	SRSF7_HepG2	633
+SRSF7_9	SRSF7	CAUCGAGN	no	already two motifs	1	2.25	5.0	SRSF7_K562	385
+SRSF7_10	SRSF7	HWHWWWMCUG	no	already two motifs	1	0.56	-1.8	SRSF7_K562	593
+SRSF7_11	SRSF7	AGACKACGAY	no	already two motifs	1	1.79	3.2	SRSF7_K562	213
+SRSF7_12	SRSF7	ACGAGAGAY	no	already two motifs	1	1.30	1.2	SRSF7_K562	270
+SRSF7_RNCMPT00073	SRSF7	NACGACGN	yes	second motif	1	2.55	4.4	SRSF7_K562	130
+SRSF8_1	SRSF8	GCAGCAG	yes	best motif	1	-	-	-	1558
+SRSF9_1	SRSF9	AKGGAAHA	yes	best motif	1	1.36	2.0	SRSF9_HepG2	873
+SRSF9_2	SRSF9	GGRWGGA	no	less evidence than SRSF9_1	1	1.20	2.3	SRSF9_HepG2	1047
+SRSF9_3	SRSF9	AGGANCA	no	less evidence than SRSF9_1	1	1.17	1.4	SRSF9_HepG2	794
+SRSF9_4	SRSF9	AGGGAAA	no	less evidence than SRSF9_1	1	1.14	0.8	SRSF9_HepG2	806
+SSB_1	SSB	UGCUGUUUU	yes	best motif	2	-	-	-	238
+SSBP1_RNCMPT01403	SSBP1	RAUGUUA	yes	best motif	1	-	-	-	394
+SUB1_1	SUB1	NNUUUGUGA	no	less evidence than SUB1_2	1	1.31	6.3	SUB1_HepG2	813
+SUB1_2	SUB1	GWYGUUU	yes	best motif	1	1.44	5.7	SUB1_HepG2	445
+SUGP2_1	SUGP2	UUUGUCUUCN	no	less evidence than SUGP2_2	1	1.08	2.5	SUGP2_HepG2	1946
+SUGP2_2	SUGP2	NNCUUGGCA	yes	best motif	1	1.34	5.5	SUGP2_HepG2	857
+SUPV3L1_1	SUPV3L1	YCRCYCSK	yes	best motif	2	-	-	-	479
+SUPV3L1_2	SUPV3L1	WGAWUKCU	no	less evidence than SUPV3L1_1	1	-	-	-	663
+SYNCRIP_1	SYNCRIP	AAAAAAA	yes	best motif	1	-	-	-	897
+TAF15_1	TAF15	GGGGRGGU	yes	second motif	2	1.28	4.8	TAF15_HepG2	939
+TAF15_3	TAF15	KGGUGUUGN	no	already two motifs	1	0.90	-1.3	TAF15_K562	877
+TAF15_4	TAF15	KUKUUUGAGR	no	already two motifs	1	0.98	-0.2	TAF15_K562	747
+TAF15_5	TAF15	GGUAGGDAG	yes	best motif	2	1.82	9.9	TAF15_HepG2	697
+TARBP2_1	TARBP2	CCWGGBWGANGU	yes	best motif	1	-	-	-	997
+TARBP2_2	TARBP2	KRRACUCS	yes	second motif	1	-	-	-	434
+TARBP2_3	TARBP2	CWCAAAAA	no	already two motifs	1	-	-	-	1092
+TARDBP_1	TARDBP	GUUGUGC	no	already two motifs	1	1.21	0.9	TARDBP_HepG2	35
+TARDBP_2	TARDBP	UGUGUG	yes	second motif	3	3.44	63.1	TARDBP_K562	780
+TARDBP_3	TARDBP	GUGAAUGA	yes	best motif	4	1.73	12.7	TARDBP_K562	676
+TARDBP_4	TARDBP	NGUAUG	no	already two motifs	1	1.55	4.2	TARDBP_K562	186
+TARDBP_5	TARDBP	GUGUGAGUGUG	no	already two motifs	1	3.00	58.6	TARDBP_K562	854
+TARDBP_RNCMPT00076	TARDBP	NGAAUGAN	no	overlaps TARDBP_3 (0.66)	1	1.49	7.8	TARDBP_K562	664
+TBRG4_1	TBRG4	NCNUAAUUNU	yes	best motif	1	-	-	-	432
+TBRG4_2	TBRG4	WNCUUUUYG	yes	second motif	1	-	-	-	971
+THUMPD1_1	THUMPD1	UUCGUGGCUUG	yes	best motif	1	-	-	-	382
+TIA1_1	TIA1	NNUCUUGGG	yes	second motif	1	1.75	10.3	TIA1_HepG2	839
+TIA1_2	TIA1	UUUUUUN	yes	best motif	2	1.74	15.8	TIA1_HepG2	1785
+TIA1_3	TIA1	UUUWUUU	no	overlaps TIA1_2 (0.62)	1	1.64	16.9	TIA1_HepG2	1731
+TIA1_4	TIA1	NUUUAUU	no	already two motifs	1	1.53	10.8	TIA1_K562	674
+TIA1_RNCMPT00077	TIA1	UUUUUYK	no	overlaps TIA1_2 (0.78)	1	1.79	17.1	TIA1_HepG2	1630
+TIAL1_1	TIAL1	UUGCCACCUCCUGCUCCUGC	no	less evidence than TIAL1_2	1	1.07	0.9	TIAL1_HepG2	1798
+TIAL1_2	TIAL1	MUUUUNW	yes	best motif	2	1.38	7.0	TIAL1_HepG2	854
+TNRC6A_1	TNRC6A	NYUUGCACANN	yes	best motif	1	-	-	-	593
+TRA2A_1	TRA2A	AAGAAGAA	yes	best motif	3	2.46	24.2	TRA2A_HepG2	1195
+TRA2A_2	TRA2A	GAAGAGGAAG	yes	second motif	1	1.98	22.0	TRA2A_HepG2	1455
+TRA2A_3	TRA2A	CCYGAA	no	already two motifs	1	1.66	4.1	TRA2A_HepG2	518
+TRA2A_4	TRA2A	NNARGAAGANN	no	already two motifs	1	1.91	23.3	TRA2A_HepG2	2104
+TRA2A_5	TRA2A	NAGAAGAAN	no	overlaps TRA2A_1 (0.53)	1	2.21	25.9	TRA2A_HepG2	1675
+TRA2B_2	TRA2B	AAGAAG	yes	best motif	4	-	-	-	776
+TRIM56_1	TRIM56	WURUAGG	yes	best motif	1	-	-	-	286
+TRIM71_1	TRIM71	GYWAAGC	yes	best motif	1	-	-	-	353
+TRNAU1AP_1	TRNAU1AP	UNUUUUUA	no	already two motifs	1	-	-	-	1674
+TRNAU1AP_2	TRNAU1AP	UUAAAUU	yes	best motif	1	-	-	-	603
+TRNAU1AP_3	TRNAU1AP	AAUUUUN	yes	second motif	1	-	-	-	883
+TROVE2_1	TROVE2	CASUURACWAR	yes	best motif	1	3.55	13.7	TROVE2_K562	429
+TROVE2_2	TROVE2	GGUAGUGGGUUAUC	no	already two motifs	1	2.32	4.6	TROVE2_K562	374
+TROVE2_3	TROVE2	AAGGAKANN	no	already two motifs	1	0.89	-0.4	TROVE2_K562	894
+TROVE2_4	TROVE2	NNUWUGCUCN	no	already two motifs	1	1.01	0.1	TROVE2_K562	694
+TROVE2_5	TROVE2	UCNMWCUU	no	already two motifs	1	0.72	-1.0	TROVE2_K562	453
+TROVE2_6	TROVE2	UUGUUCHCHHC	yes	second motif	1	2.55	10.8	TROVE2_K562	663
+TROVE2_7	TROVE2	UUUUUUUUUGAGA	no	already two motifs	1	0.47	-3.1	TROVE2_K562	1120
+TUT1_1	TUT1	MRAUACU	yes	best motif	1	-	-	-	194
+U2AF1_1	U2AF1	YUUUCACAG	no	already two motifs	1	1.62	6.9	U2AF1_HepG2	946
+U2AF1_2	U2AF1	UUUUUCAGG	no	already two motifs	1	1.63	9.1	U2AF1_K562	826
+U2AF1_3	U2AF1	YUUUYUAGG	yes	second motif	1	1.89	10.0	U2AF1_K562	522
+U2AF1_4	U2AF1	YUUUCUCC	yes	best motif	1	2.43	25.9	U2AF1_K562	1335
+U2AF2_1	U2AF2	UUUUYUHRS	no	already two motifs	1	1.98	22.6	U2AF2_K562	1469
+U2AF2_2	U2AF2	UUUCUUCC	yes	best motif	2	2.24	32.0	U2AF2_K562	1481
+U2AF2_4	U2AF2	UUUUUUC	yes	second motif	1	2.42	31.4	U2AF2_K562	1663
+UCHL5_1	UCHL5	GGACAUC	yes	best motif	1	1.27	3.0	UCHL5_HepG2	580
+UCHL5_2	UCHL5	WSGAAG	no	less evidence than UCHL5_1	1	1.47	9.1	UCHL5_K562	691
+UNK_1	UNK	UAGUWW	no	already two motifs	1	-	-	-	134
+UNK_2	UNK	UAGNUAG	yes	best motif	1	-	-	-	197
+UNK_3	UNK	AAUUAG	yes	second motif	1	-	-	-	180
+UNK_4	UNK	YAUAGN	no	already two motifs	1	-	-	-	157
+UPF1_1	UPF1	BSSCUGGGV	yes	best motif	1	1.09	2.5	UPF1_K562	1689
+WDR33_2	WDR33	AAUAAA	yes	best motif	1	-	-	-	726
+XPO5_1	XPO5	GGUKGCCNK	no	less evidence than XPO5_3	1	1.11	2.2	XPO5_HepG2	968
+XPO5_2	XPO5	NNCCGCGUAS	no	less evidence than XPO5_3	1	0.81	-2.0	XPO5_HepG2	354
+XPO5_3	XPO5	UGGUCCUNN	yes	best motif	1	1.12	2.1	XPO5_HepG2	997
+XRCC6_1	XRCC6	URCUCUGU	no	less evidence than XRCC6_2	1	1.15	1.2	XRCC6_K562	679
+XRCC6_2	XRCC6	NNUGAGGUCNN	yes	best motif	1	1.22	2.2	XRCC6_K562	822
+XRCC6_3	XRCC6	UUUAANGAGMN	no	less evidence than XRCC6_2	1	1.08	0.4	XRCC6_K562	433
+XRCC6_4	XRCC6	NNGCAAGCUNN	no	less evidence than XRCC6_2	1	0.73	-2.2	XRCC6_K562	846
+XRN2_1	XRN2	GGGGGSCSS	no	less evidence than XRN2_2	1	1.05	2.3	XRN2_HepG2	1112
+XRN2_2	XRN2	SSCGGGG	yes	best motif	1	1.09	3.4	XRN2_HepG2	505
+XRN2_3	XRN2	NUGGCCUGN	no	less evidence than XRN2_2	1	1.00	0.1	XRN2_K562	1236
+YBX1_1	YBX1	UCCAGCAA	no	already two motifs	1	-	-	-	615
+YBX1_2	YBX1	CAACCACAACM	yes	best motif	3	-	-	-	960
+YBX1_3	YBX1	CAUCDB	yes	second motif	3	-	-	-	496
+YBX1_4	YBX1	AACAUC	no	already two motifs	1	-	-	-	290
+YBX1_5	YBX1	NRACAUCGGG	no	already two motifs	1	-	-	-	341
+YBX1_RNCMPT00116	YBX1	AACAUCR	no	already two motifs	1	-	-	-	442
+YBX1_RNCMPT00083	YBX1	AACAUCN	no	already two motifs	1	-	-	-	583
+YBX2_1	YBX2	AACAWCN	yes	best motif	2	-	-	-	499
+YBX2_2	YBX2	GCCANRNCAUCGC	no	less evidence than YBX2_1	1	-	-	-	317
+YBX3_1	YBX3	GUCAYCW	yes	best motif	1	2.79	18.9	YBX3_K562	529
+YBX3_2	YBX3	UAACAUCR	yes	second motif	1	2.13	7.2	YBX3_HepG2	442
+YTHDC1_1	YTHDC1	GCAUGC	yes	best motif	1	-	-	-	398
+YWHAG_1	YWHAG	WGGUCAUANN	yes	best motif	1	0.96	-0.2	YWHAG_K562	362
+ZC3H10_1	ZC3H10	SSAGCGM	yes	best motif	2	-	-	-	416
+ZC3H10_2	ZC3H10	GCGCAWGCGW	no	less evidence than ZC3H10_1	1	-	-	-	338
+ZC3H12A_1	ZC3H12A	NUGCCAWAGUGU	yes	best motif	1	-	-	-	606
+ZC3H12B_1	ZC3H12B	UGCGNCAGUCGGUAGCW	yes	best motif	1	-	-	-	268
+ZC3H12C_1	ZC3H12C	DUGCGNCAGUCGGUAGC	yes	best motif	1	-	-	-	291
+ZC3H14_1	ZC3H14	UUUNUUU	yes	best motif	1	-	-	-	1720
+ZC3H8_1	ZC3H8	GCUUGY	yes	best motif	1	-	-	-	366
+ZCRB1_1	ZCRB1	NGCUUAA	yes	best motif	3	-	-	-	288
+ZCRB1_2	ZCRB1	GUGGAMUUAANNN	no	less evidence than ZCRB1_1	1	-	-	-	432
+ZCRB1_RNCMPT00087	ZCRB1	GAMUUAAN	no	less evidence than ZCRB1_1	1	-	-	-	307
+ZFP36_1	ZFP36	UAUUUAUU	yes	best motif	5	-	-	-	909
+ZFP36_2	ZFP36	AAUAARKAAAG	yes	second motif	2	-	-	-	1043
+ZFP36L2_1	ZFP36L2	UUAUUUAUU	yes	best motif	1	-	-	-	880
+ZFR_1	ZFR	GUGACGGAUG	yes	best motif	1	-	-	-	308
+ZNF184_1	ZNF184	UCUNUG	yes	best motif	1	-	-	-	877
+ZNF622_2	ZNF622	SMMGAAA	yes	best motif	1	1.31	5.6	ZNF622_K562	858
+ZNF622_3	ZNF622	GACUUCA	no	less evidence than ZNF622_2	1	1.04	0.4	ZNF622_K562	654
+ZNF638_1	ZNF638	NGUUSGU	yes	best motif	1	-	-	-	343
+ZRANB2_1	ZRANB2	AGGUAANAGGGAA	no	already two motifs	1	-	-	-	430
+ZRANB2_2	ZRANB2	GGKWAAGGU	yes	best motif	2	-	-	-	542
+ZRANB2_3	ZRANB2	GGUGGURG	yes	second motif	2	-	-	-	871
+ZRANB2_4	ZRANB2	UGGUAW	no	already two motifs	1	-	-	-	157
+ZRANB2_5	ZRANB2	NGGUAAGGURD	no	already two motifs	1	-	-	-	374
+ZRANB2_6	ZRANB2	GGUAGGURRK	no	already two motifs	1	-	-	-	313
+ZRANB2_RNCMPT01357	ZRANB2	AGGUAAN	no	already two motifs	1	-	-	-	185
+RF00037_ACO1	ACO1	-	yes	structure motif	1	-	-	-	-
+RF02253_ACO1	ACO1	-	yes	structure motif	1	-	-	-	-
+DAZ1_SLM1	DAZ1	-	yes	structure motif	1	-	-	-	-
+DAZ1_SLM2	DAZ1	-	yes	structure motif	1	-	-	-	-
+DAZ3_SLM1	DAZ3	-	yes	structure motif	1	-	-	-	-
+DAZ4_SLM1	DAZ4	-	yes	structure motif	1	-	-	-	-
+DAZ4_SLM2	DAZ4	-	yes	structure motif	1	-	-	-	-
+DAZL_SLM1	DAZL	-	yes	structure motif	1	-	-	-	-
+HNRNPA1_SLM1	HNRNPA1	-	yes	structure motif	1	-	-	-	-
+HNRNPC_SLM1	HNRNPC	-	yes	structure motif	1	-	-	-	-
+RF00037_IREB2	IREB2	-	yes	structure motif	1	-	-	-	-
+RF02253_IREB2	IREB2	-	yes	structure motif	1	-	-	-	-
+MKRN1_SLM1	MKRN1	-	yes	structure motif	1	-	-	-	-
+RALY_SLM1	RALY	-	yes	structure motif	1	-	-	-	-
+RBFOX1_SLM1	RBFOX1	-	yes	structure motif	1	-	-	-	-
+RBFOX3_SLM1	RBFOX3	-	yes	structure motif	1	-	-	-	-
+RBM4_SLM1	RBM4	-	yes	structure motif	1	-	-	-	-
+RBM4_SLM2	RBM4	-	yes	structure motif	1	-	-	-	-
+RBM4B_SLM1	RBM4B	-	yes	structure motif	1	-	-	-	-
+RBM4B_SLM2	RBM4B	-	yes	structure motif	1	-	-	-	-
+RBM6_SLM1	RBM6	-	yes	structure motif	1	-	-	-	-
+RBM6_SLM2	RBM6	-	yes	structure motif	1	-	-	-	-
+RBMS1_SLM1	RBMS1	-	yes	structure motif	1	-	-	-	-
+RBMS2_SLM1	RBMS2	-	yes	structure motif	1	-	-	-	-
+RBMS3_SLM1	RBMS3	-	yes	structure motif	1	-	-	-	-
+RBMS3_SLM2	RBMS3	-	yes	structure motif	1	-	-	-	-
+RBMY1E_SLM1	RBMY1E	-	yes	structure motif	1	-	-	-	-
+RBMY1E_SLM2	RBMY1E	-	yes	structure motif	1	-	-	-	-
+RBMY1F_SLM1	RBMY1F	-	yes	structure motif	1	-	-	-	-
+RBMY1J_SLM1	RBMY1J	-	yes	structure motif	1	-	-	-	-
+RBMY1J_SLM2	RBMY1J	-	yes	structure motif	1	-	-	-	-
+RBMY1J_SLM3	RBMY1J	-	no	structure motif	1	-	-	-	-
+RBMY1J_SLM4	RBMY1J	-	no	structure motif	1	-	-	-	-
+RC3H1_SLM1	RC3H1	-	yes	structure motif	1	-	-	-	-
+RC3H2_SLM1	RC3H2	-	yes	structure motif	1	-	-	-	-
+RC3H2_SLM2	RC3H2	-	no	structure motif	1	-	-	-	-
+RC3H2_SLM3	RC3H2	-	yes	structure motif	1	-	-	-	-
+RNPC3_SLM1	RNPC3	-	yes	structure motif	1	-	-	-	-
+RF00031	SECISBP2	-	yes	structure motif	1	-	-	-	-
+RF00032	SLBP	-	yes	structure motif	1	-	-	-	-
+YBX1_SLM1	YBX1	-	yes	structure motif	1	-	-	-	-
+ZC3H12A_SLM1	ZC3H12A	-	yes	structure motif	1	-	-	-	-
+ZC3H12B_SLM1	ZC3H12B	-	yes	structure motif	1	-	-	-	-
+ZC3H12C_SLM1	ZC3H12C	-	yes	structure motif	1	-	-	-	-

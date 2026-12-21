@@ -1,0 +1,83 @@
+motif_id	rbp	consensus	category	reason
+A1CF_2	A1CF	AGWUCGGACUG	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.18)
+ACO1_1	ACO1	CAGKGN	6_not_detectable	5 positions after trimming uninformative ends, p-value of perfect match 0.00024
+AGGF1_2	AGGF1	ARGAAGA	4_eclip_background	GAA repeats, strongest in TRA2A eCLIP, depleted in AGGF1 peaks
+AKAP8_1	AKAP8	GGGDWK	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00293
+BOLL_2	BOLL	UUNUUU	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00072
+BUD13_1	BUD13	UGAUGGA	4_eclip_background	Same motif (UGAUGGA) for four unrelated proteins
+CNOT4_1	CNOT4	GCYCCCN	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.08)
+CPEB1_1	CPEB1	UUUUUA	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00072
+CPSF7_1	CPSF7	YUGUAH	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00146
+CSTF2_1	CSTF2	AAUAAA	2_doubtful	Poly(A) signal, bound by CPSF (WDR33/CPSF4); enriched close to CSTF2 sites, but not the CSTF2 motif
+CSTF2T_1	CSTF2T	AAURWVUB	2_doubtful	Variant of poly(A) signal, not GU-rich CSTF2T motif
+DAZ3_1	DAZ3	NCAGUU	6_not_detectable	5 positions after trimming uninformative ends, p-value of perfect match 0.00031
+DDX19B_1	DDX19B	UUUUUUU	3_structure_rna	RNA used for crystal structure; protein binds RNA backbone / dsRNA largely independent of sequence
+DDX58_1	DDX58	GCGCGC	3_structure_rna	RNA used for crystal structure; protein binds RNA backbone / dsRNA largely independent of sequence
+DKC1_2	DKC1	GUGUGUGUGUG	4_eclip_background	UG repeats, strongest in TARDBP eCLIP
+EIF4A3_1	EIF4A3	UUUUUU	3_structure_rna	RNA used for crystal structure; protein binds RNA backbone / dsRNA largely independent of sequence
+EIF4G2_2	EIF4G2	NGCCGUC	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.36)
+EIF4G2_3	EIF4G2	GCGMGG	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.22)
+EIF4G2_4	EIF4G2	UGUGUGUGUGK	4_eclip_background	UG repeats, strongest in TARDBP eCLIP
+ELAVL1_1	ELAVL1	CCCCCCC	1_wrong	Cited paper describes HuR and PCBP1/2 binding next to each other in a UC-rich region; C-rich part is the PCBP motif
+EWSR1_2	EWSR1	BUGGBNNB	6_not_detectable	8 positions after trimming uninformative ends, p-value of perfect match 0.00659
+FIP1L1_2	FIP1L1	HCUSUG	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00146
+FUS_2	FUS	UUUUUUU	2_doubtful	Cited paper reports GGUG as FUS motif
+HNRNPAB_2	HNRNPAB	ACAAAGACAAA	1_wrong	Cited paper is about SRp38 (SRSF10), not HNRNPAB; same motif as SRSF10_3. _2 and _3 are identical
+HNRNPAB_3	HNRNPAB	ACAAAGACAAA	1_wrong	Cited paper is about SRp38 (SRSF10), not HNRNPAB; same motif as SRSF10_3. _2 and _3 are identical
+HNRNPC_1	HNRNPC	GGGGGGG	1_wrong	Cited paper reports binding to seven U, not G
+HNRNPC_2	HNRNPC	GGAUAC	2_doubtful	From single exon (CFTR exon 12), no U-tract
+IFIH1_1	IFIH1	GGGCCSYGGAU	3_structure_rna	RNA used for crystal structure; protein binds RNA backbone / dsRNA largely independent of sequence
+IGHMBP2_1	IGHMBP2	AAAAAAAA	3_structure_rna	RNA used for crystal structure; protein binds RNA backbone / dsRNA largely independent of sequence
+KHDRBS1_1	KHDRBS1	UUUUWU	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00072
+KHDRBS1_2	KHDRBS1	UAAAAR	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00053
+KHDRBS2_1	KHDRBS2	UUUUUUU	2_doubtful	Poly(U) binding assay of RG repeats; in vitro motif (RBNS, RNAcompete, HTR-SELEX) is AUAAA/UUAAA
+KHDRBS3_2	KHDRBS3	GCGCGCG	2_doubtful	GC-only RBNS side motif, differs from main motifs of the protein
+MSI2_1	MSI2	WGAAGMWGA	2_doubtful	Not similar to UAG motif of Musashi proteins (HTR-SELEX MSI2: GUAGU)
+NOVA2_3	NOVA2	UUUUUUU	2_doubtful	Homopolymer, NOVA proteins bind YCAY
+NOVA2_4	NOVA2	GGGGGGG	2_doubtful	Homopolymer, NOVA proteins bind YCAY
+NUP42_2	NUP42	CCGACACC	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.22)
+OAS1_1	OAS1	GCAUAA	3_structure_rna	RNA used for crystal structure (dsRNA sensor), not a sequence motif
+PCBP1_5	PCBP1	UUAGGR	2_doubtful	hnRNP A1/D type motif. Cited paper: hnRNP 'E0', probably not PCBP1/2 (= hnRNP E1/E2)
+PCBP1_6	PCBP1	UUUUUUU	1_wrong	Cited paper describes HuR and PCBP1/2 binding next to each other in a UC-rich region; U-rich part probably is the HuR motif
+PCBP2_5	PCBP2	UUAGGR	2_doubtful	hnRNP A1/D type motif. Cited paper: hnRNP 'E0', probably not PCBP1/2 (= hnRNP E1/E2)
+PCBP2_6	PCBP2	UUUUUUU	1_wrong	Cited paper describes HuR and PCBP1/2 binding next to each other in a UC-rich region; U-rich part probably is the HuR motif
+PCBP2_8	PCBP2	GGGGGGGGG	1_wrong	Reverse complement of the PCBP2 motif (poly-C), probably wrong strand. Cited paper (ENCODE 2012) is older than eCLIP
+PPIE_2	PPIE	UUUUUU	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00077
+PPIG_2	PPIG	UGAUGGAN	4_eclip_background	Same motif (UGAUGGA) for four unrelated proteins
+PTBP1_1	PTBP1	GGCUCCCCC	2_doubtful	C-rich core of BPV-1 silencer; according to abstract bound by SR proteins, PTB binds the U-rich part
+PTBP1_2	PTBP1	UAGCUGUG	2_doubtful	Not pyrimidine-rich
+PUM1_1	PUM1	GGGNGGG	2_doubtful	In oRNAment v1 + v2 (motif 278, RBNS), but G-rich RBNS side signal; no PUM motif
+PUM1_2	PUM1	UKUAAURUU	2_doubtful	Crystal structure with noncognate RNA
+QKI_6	QKI	AYUAAY	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00098
+RALYL_1	RALYL	UUYUUU	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00077
+RBFOX2_1	RBFOX2	NGCAUG	6_not_detectable	5 positions after trimming uninformative ends, p-value of perfect match 0.00024
+RBFOX3_1	RBFOX3	GCAUG	6_not_detectable	5 positions after trimming uninformative ends, p-value of perfect match 0.00098
+RBM4B_2	RBM4B	GGGUCGN	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.49)
+RBM23_2	RBM23	SCUURAC	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.07)
+RBM39_1	RBM39	AGUCCGACGAU	1_wrong	Illumina small RNA 5' adapter sequence (GUUCAGAGUUCUACAGUCCGACGAUC)
+RBMS3_1	RBMS3	UAUAN	6_not_detectable	5 positions after trimming uninformative ends, p-value of perfect match 0.00220
+RBMS3_3	RBMS3	UAUUUA	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00067
+RBMS3_5	RBMS3	UAUAUA	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00062
+RPS5_1	RPS5	UGCAUG	1_wrong	RBFOX motif (UGCAUG) from RPS5 eCLIP, probably contamination / co-purified RNA. _1 and _2 have same consensus
+RPS5_2	RPS5	UGCAUG	1_wrong	RBFOX motif (UGCAUG) from RPS5 eCLIP, probably contamination / co-purified RNA. _1 and _2 have same consensus
+SFPQ_3	SFPQ	GCAUGYN	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.26)
+SFPQ_4	SFPQ	GCCCGGGGCC	2_doubtful	GC-only RBNS side motif, differs from main motifs of the protein
+SNRPA_2	SNRPA	GGGWWUSCUGCUA	1_wrong	SELEX of cited paper was done with SR proteins (9G8, SC35), U1A not mentioned in abstract; motifs resemble its SC35 (SRSF2) motifs
+SNRPA_3	SNRPA	GNGCAGKAG	1_wrong	SELEX of cited paper was done with SR proteins (9G8, SC35), U1A not mentioned in abstract; motifs resemble its SC35 (SRSF2) motifs
+SOX2_1	SOX2	KCCCYG	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00098
+SRP68_1	SRP68	CKRAGC	6_not_detectable	6 positions after trimming uninformative ends, p-value of perfect match 0.00098
+SRSF4_2	SRSF4	GGUGUGCUGCU	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.38)
+SRSF6_3	SRSF6	NCGKM	6_not_detectable	5 positions after trimming uninformative ends, p-value of perfect match 0.00195
+SRSF6_4	SRSF6	YYWCWSG	6_not_detectable	7 positions after trimming uninformative ends, p-value of perfect match 0.00195
+SRSF7_7	SRSF7	GUGUGUGUGUG	4_eclip_background	UG repeats, strongest in TARDBP eCLIP
+SRSF8_2	SRSF8	GGGGGRG	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.44)
+TAF15_2	TAF15	GCSCSC	2_doubtful	GC-only RBNS side motif, differs from main motifs of the protein
+TNRC6A_2	TNRC6A	YNCACACACNY	4_eclip_background	CA repeats, strongest in HNRNPL eCLIP
+TRA2B_1	TRA2B	AAGUGUU	2_doubtful	Identical to RBMX_1 (AAGUGUU), differs from GAA motif of TRA2B
+U2AF2_3	U2AF2	YURYRGUGAGC	2_doubtful	Contains 5' splice site (GUGAGC), no polypyrimidine tract
+UCHL5_3	UCHL5	UGAUGGA	4_eclip_background	Same motif (UGAUGGA) for four unrelated proteins
+WDR33_1	WDR33	AWUAAA	6_not_detectable	only AUUAAA reported with default frequencies, replaced by WDR33_2 (AAUAAA)
+ZNF326_1	ZNF326	GAAUUCY	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.31)
+ZNF326_2	ZNF326	GGAUSKY	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.28)
+ZNF326_3	ZNF326	GGACNCG	5_unsupported_rbns	Only in oRNAment; not similar to published RBNS motif or other motifs of the protein (best similarity 0.12)
+ZNF622_1	ZNF622	UGAUGGA	4_eclip_background	Same motif (UGAUGGA) for four unrelated proteins

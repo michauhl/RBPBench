@@ -1,0 +1,21 @@
+# Candidate regex motifs tested on eCLIP peaks with regex_eclip_test.py.
+# name: pattern ID. regex: DNA regex. target_rbps: RBPs expected to bind (comma-separated, ENCODE names).
+# compare_to: name of the core element pattern (the part a PWM / k-mer captures), - if none.
+# source: PubMed ID of the paper defining the pattern ("own" = spacing / cluster rule not stated in the paper abstract, defined here).
+name	regex	target_rbps	compare_to	source
+PUM_PRE	TGTA[ACT]ATA	PUM1,PUM2	-	positive control (Pumilio response element)
+QKI_QRE	ACTAA[CT].{1,20}TAA[CT]	QKI	QKI_core	16041388 (NACUAAY-N(1-20)-UAAY)
+QKI_core	ACTAA[CT]	QKI	-	16041388 (core only)
+TDP43_UG6	(?:TG){6,}	TARDBP	TDP43_UG3	11470789 (>= 6 UG repeats)
+TDP43_UG3	(?:TG){3}	TARDBP	-	core (3 UG repeats, PWM-like)
+ARE_nonamer_L	TTATTTA[AT][AT]	ELAVL1,KHSRP	ARE_pentamer	7969138 (UUAUUUA(U/A)(U/A))
+ARE_nonamer_Z	TTATTTATT	ELAVL1,KHSRP	ARE_pentamer	7891716 (UUAUUUAUU)
+ARE_cluster	ATTTA.{0,15}ATTTA	ELAVL1,KHSRP	ARE_pentamer	own (2 AUUUA within 25 nt; ARED-Plus 29077946 counts overlapping AUUUA)
+ARE_pentamer	ATTTA	ELAVL1,KHSRP	-	core
+MBNL_YGCY3	[CT]GC[CT](?:.{0,12}[CT]GC[CT]){2}	MBNL1	MBNL_YGCY	own (3 YGCY within ~40 nt; YGCY: 20071745)
+MBNL_YGCY	[CT]GC[CT]	MBNL1	-	20071745 (core)
+CFIm_UGUA2	TGTA.{2,40}TGTA	CPSF6	CFIm_UGUA	own (two UGUA bound by CFIm25 dimer: 21295486, 20479262)
+CFIm_UGUA	TGTA	CPSF6	-	core
+CPE_PAS	TTTTA{1,2}T.{0,80}A[AT]TAAA	CPEB4	CPE	own (CPE near PAS: 18267074, distance not in abstract)
+CPE	TTTTA{1,2}T	CPEB4	-	core
+CELF_GRE	TGTTTGTTTGT	CELF1	-	18243120 (no CELF1 eCLIP data; reported for other RBPs only)
