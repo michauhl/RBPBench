@@ -37,6 +37,7 @@ setup(
              'bin/bed_tr_context_add_gene_infos.py',
              'bin/bed_guess_assembly.py',
              'bin/gtf_extract_all_annot_kmer_freqs.py',
+             'bin/bed_sample_background_regions.py',
              ],
     packages=['rbpbench'],
     package_data={'rbpbench': ['content/*', 'content/motif_plots/*', 'content/gene_regions/*']},
