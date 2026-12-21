@@ -444,4 +444,8 @@ IGF2BP1_RE2	IGF2BP1	regex	human	ENSG00000159217	RSD;RL;TR;VRR	22215810	-	biparti
 IGF2BP2_RE1	IGF2BP2	regex	human	ENSG00000073792	RL;TR	23846655	RNAcompete	RNAcompete-derived regex
 IGF2BP3_RE1	IGF2BP3	regex	human	ENSG00000136231	RSD;RL;TR;PSG	31118463	-	clustered multi-element binding pattern
 IGF2BP3_RE2	IGF2BP3	regex	human	ENSG00000136231	RSD;RL;TR;PSG	23846655	RNAcompete	RNAcompete-derived regex
+QKI_RE1	QKI	regex	human	ENSG00000112531	SR;RSD;MRP;RL;RE	16041388	SELEX	bipartite QKI response element NACUAAY-N(1-20)-UAAY; eCLIP: O/E 24-34 vs. peaks of other RBPs (core ACUAAY alone: 11-15)
+TARDBP_RE1	TARDBP	regex	human	ENSG00000120948	SR;RSD;MRP;RL;PSG	11470789	-	>= 6 UG repeats (minimum for TDP-43 binding); eCLIP: O/E 7.0-10.9 vs. peaks of other RBPs ((UG)3: 3.7-4.5)
+ELAVL1_RE1	ELAVL1	regex	human	ENSG00000066044	RSD;TR	7891716	-	ARE nonamer (minimal destabilizing AU-rich element); assigned to ELAVL1 by eCLIP: O/E 6.5, rank 1 of 148 peak sets (AUUUA alone: 1.05); also enriched in peaks of other U-rich binders
+MBNL1_RE1	MBNL1	regex	human	ENSG00000152601	SR;RSD;RE	20071745	SELEX	cluster of 3 YGCY motifs within ~40 nt (YGCY: 20071745; cluster rule defined in motif_db_check, not from the paper); eCLIP: O/E 4.5, rank 1 of 148 peak sets (single YGCY: 1.08)
 G4_RE1	G4	regex	human	-	-	-	-	putative G-quadruplex forming sequence (4 runs of >= 3 G, loops 1-7 nt); pseudo-RBP ID G4, not a protein

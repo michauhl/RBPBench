@@ -4,4 +4,8 @@ IGF2BP1_RE2	[CA]CA[CT].{10,25}CGGAC	sequence
 IGF2BP2_RE1	[GCA][AC]A[ATC][AT]CA	sequence
 IGF2BP3_RE1	GGC.{15,25}CA.{7,20}CA.{15,25}GGC.{2,8}[CA]{4}	sequence
 IGF2BP3_RE2	A[AC]A[ACT][AT]CA	sequence
+QKI_RE1	ACTAA[CT].{1,20}TAA[CT]	sequence
+TARDBP_RE1	(TG){6,}	sequence
+ELAVL1_RE1	TTATTTATT	sequence
+MBNL1_RE1	[CT]GC[CT](?:.{0,12}[CT]GC[CT]){2}	sequence
 G4_RE1	G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}	sequence
