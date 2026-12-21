@@ -286,7 +286,7 @@ rbpbench search --in eclip_clipper_idr/SLBP_K562_IDR_peaks.bed --genome hg38.fa 
 
 Here we also enable `--greatest-hits`, meaning that for each input region and RBP only the motif hit with the 
 lowest p-value gets reported. This has an impact on the co-occurrence heat map statistics, namely through 
-changing the mean minimum motif distance (if we want to filter by this via setting `--min-motif-dist` to > 0, 
+changing the median minimum motif distance (used for filtering via `--min-motif-dist`, 
 [details](#co-occurrence-statistics)), but also on the distance plots that get produced in the example (**Fig. 5**).
 This way we can focus for each RBP motif on the best motif hit for each input region (by default all 
 hits are included in the outputs and analysis).
@@ -644,7 +644,7 @@ are the most enriched motifs in the input dataset, as expected. **Fig. 10b** sho
 heat map for the enriched motifs. Note that we can further control what motifs are reported as significant here 
 by additional parameters, most importantly `--cooc-pval-thr`, `--min-motif-dist`, and `--motif-sim-thr`.
 The first is simply the p-value threshold (by default Benjamini-Hochberg corrected, change via `--cooc-pval-mode`), 
-while `--min-motif-dist` is the mean minimum motif distance between the pair of motifs in all input regions, 
+while `--min-motif-dist` is the median minimum motif distance between the pair of motifs in all input regions containing both, 
 and `--motif-sim-thr` is the maximum motif pair similarity (calculated using TOMTOM). The later two thus allow 
 us to e.g. focus on motif pairs that are on average not too close to each other, and are also not too similar 
 to each other. Note that for pairs that do not meet the set thresholds, their hover box in the heat map informs 
@@ -1778,10 +1778,24 @@ Moreover, Fisher exact test alternative hypothesis can be changed (`--fisher-mod
 two-sided or less, so instead of reporting
 significantly higher co-occurrences, we can e.g. instead report significantly lower co-occurrences 
 (i.e., the RBPs or motifs that tend NOT to co-occur together).
-Since reported motifs between RBPs can often be very similar, we can further set a minimum mean distance 
-between the motif hits required for them to be reported as significant (`--min-motif-dist`). 
-This allows us to ignore significant co-occurrences between very similar motifs 
-(i.e., they are reported as not significant in the heat map). Another way of influencing co-occurrences
+Since reported motifs between RBPs can often be very similar, a minimum median distance 
+between the motif hits is required for a pair to be reported as significant (`--min-motif-dist`, default: 5 nt). 
+For each region containing hits of both RBPs, the minimum distance between their motif hit centers is calculated, 
+and the median over these regions is used. This allows us to ignore significant co-occurrences between very similar 
+or overlapping motifs (i.e., the same sites matched by both motifs, which are reported as not significant in the heat map). 
+The hover box also shows the percentage of co-hit regions with overlapping hits (closest hits within 5 nt).
+
+Since with many input regions even weak co-occurrences become highly significant, an effect size is reported as well: 
+the log2 odds ratio of the co-occurrence (with 95% confidence interval). Unlike the p-value, the odds ratio does not depend 
+on the number of regions, and (unlike the phi coefficient, also shown in the hover box) it does not depend on how frequent the two motifs are, 
+so it can be compared across RBP pairs. By default, pairs need a log2 odds ratio >= 1 (i.e., co-occurrence odds at least 2-fold increased, `--cooc-min-log2-or`) 
+and >= 5 co-hit regions (`--cooc-min-hit-regions`) to be reported as significant. The heat map can also be colored by log2 odds ratio instead of -log10 p-value (`--cooc-color-mode 2`).
+Moreover, longer regions tend to contain more motif hits of any RBP, which can lead to co-occurrences simply due to 
+region length differences. Therefore, a length-adjusted log2 odds ratio (Mantel-Haenszel, over 5 region length strata) 
+and the corresponding Cochran-Mantel-Haenszel (CMH) test p-value are reported as well. Setting `--cooc-test 2` uses the CMH test 
+(and the length-adjusted odds ratio for filtering and coloring) instead of Fisher's exact test. 
+All statistics are also output to the co-occurrence statistics table (`rbp_cooc_stats.tsv` / `motif_cooc_stats.tsv`).
+Another way of influencing co-occurrences
 is to filter the input regions by their region score (if the score is meaningful), which can 
 be done via `--bed-sc-thr`.
 

@@ -7401,6 +7401,287 @@ def run_k_nt_shuffling(seqs_fa, out_fa,
 
 ################################################################################
 
+def get_cooc_pair_stats(region_labels_dic, rid2idx2hcp_dic, idx_pairs,
+                        reg_len_dic=None,
+                        n_strata=5,
+                        max_motif_dist=20,
+                        overlap_dist=5,
+                        alternative="greater"):
+    """
+    Get motif hit co-occurrence statistics for pairs of RBPs / motifs
+    (given as index pairs idx_pairs) over regions.
+
+    region_labels_dic:
+        region_id -> [False, True, ...] (motif hits yes / no for each index).
+    rid2idx2hcp_dic:
+        region_id -> index -> motif hit center positions list.
+    reg_len_dic:
+        region_id -> region length. If given, length-adjusted statistics are
+        calculated over n_strata region length strata (quantiles):
+        Mantel-Haenszel odds ratio + Cochran-Mantel-Haenszel (CMH) test
+        p-value (with continuity correction, same alternative as Fisher test).
+
+    Returns dictionary (idx1, idx2) -> stats dictionary with keys:
+    table: contingency table [[A, B], [C, D]] (A: 1 AND 2, B: NOT 1 AND 2,
+    C: 1 AND NOT 2, D: NOT 1 AND NOT 2), fisher_pval, log2_or + log2_or_ci_low
+    / log2_or_ci_high (95% CI, 0.5 added to each cell), phi, log2_or_adj
+    (Mantel-Haenszel, None if no length strata), cmh_pval (None if no length
+    strata), med_dist / mean_dist (median / mean over co-hit regions of the
+    minimum distance between motif hit centers of 1 and 2, None if no co-hit
+    regions), perc_close (% co-hit regions with minimum distance <=
+    max_motif_dist), perc_overlap (% co-hit regions with minimum distance <=
+    overlap_dist).
+
+    >>> labels = {"r1": [True, True], "r2": [True, True], "r3": [True, False], "r4": [False, True], "r5": [False, False], "r6": [False, False]}
+    >>> hcp = {"r1": {0: [10], 1: [12]}, "r2": {0: [10, 50], 1: [80]}, "r3": {0: [5]}, "r4": {1: [5]}, "r5": {}, "r6": {}}
+    >>> st = get_cooc_pair_stats(labels, hcp, [(0, 1)])[(0, 1)]
+    >>> st["table"], round(st["fisher_pval"], 4), round(st["log2_or"], 3), round(st["phi"], 3)
+    ([[2, 1], [1, 2]], 0.5, 1.474, 0.333)
+    >>> st["med_dist"], st["mean_dist"], st["perc_close"], st["perc_overlap"], st["cmh_pval"]
+    (16.0, 16.0, 50.0, 50.0, None)
+    >>> labels2 = {"r1": [True, False], "r2": [False, False]}
+    >>> st = get_cooc_pair_stats(labels2, {"r1": {0: [5]}, "r2": {}}, [(0, 1)])[(0, 1)]
+    >>> st["table"], st["fisher_pval"], st["log2_or"], st["med_dist"]
+    ([[0, 0], [1, 1]], 1.0, None, None)
+
+    """
+    from scipy.stats import hypergeom, fisher_exact, norm
+    assert alternative in ["greater", "less", "two-sided"], "invalid alternative %s" %(alternative)
+    reg_ids = list(region_labels_dic.keys())
+    n = len(reg_ids)
+    X = np.array([region_labels_dic[reg_id] for reg_id in reg_ids], dtype=bool)
+    Xf = X.astype(float)
+    col_sums = Xf.sum(axis=0)
+    co_mat = Xf.T @ Xf
+
+    # Length strata.
+    strata_mats = []
+    if reg_len_dic is not None and n_strata > 1 and n >= 10 * n_strata:
+        lens = np.array([reg_len_dic[reg_id] for reg_id in reg_ids], dtype=float)
+        edges = np.unique(np.quantile(lens, np.linspace(0, 1, n_strata + 1))[1:-1])
+        strata = np.searchsorted(edges, lens, side="right")
+        for s in np.unique(strata):
+            Xs = Xf[strata == s]
+            strata_mats.append((Xs.shape[0], Xs.sum(axis=0), Xs.T @ Xs))
+
+    stats_dic = {}
+    for i1, i2 in idx_pairs:
+        a = int(co_mat[i1, i2])
+        n1 = int(col_sums[i1])
+        n2 = int(col_sums[i2])
+        b = n2 - a
+        c = n1 - a
+        d = n - a - b - c
+        # Fisher exact test.
+        if alternative == "greater":
+            pval = float(hypergeom.sf(a - 1, n, n1, n2))
+        elif alternative == "less":
+            pval = float(hypergeom.cdf(a, n, n1, n2))
+        else:
+            pval = float(fisher_exact([[a, b], [c, d]], alternative="two-sided")[1])
+        pval = min(max(pval, 0.0), 1.0)
+        # Odds ratio (0.5 added to each cell) + 95% CI.
+        log_or = np.log(((a + 0.5) * (d + 0.5)) / ((b + 0.5) * (c + 0.5)))
+        se = np.sqrt(1 / (a + 0.5) + 1 / (b + 0.5) + 1 / (c + 0.5) + 1 / (d + 0.5))
+        den = n1 * n2 * (n - n1) * (n - n2)
+        phi = (a * d - b * c) / np.sqrt(den) if den > 0 else 0.0
+        st = {"table": [[a, b], [c, d]], "fisher_pval": pval,
+              "log2_or": float(log_or / np.log(2)),
+              "log2_or_ci_low": float((log_or - 1.96 * se) / np.log(2)),
+              "log2_or_ci_high": float((log_or + 1.96 * se) / np.log(2)),
+              "phi": float(phi), "log2_or_adj": None, "cmh_pval": None}
+        # Odds ratio undefined if one of the two has hits in no or all regions.
+        or_defined = 0 < n1 < n and 0 < n2 < n
+        if not or_defined:
+            st["log2_or"] = None
+            st["log2_or_ci_low"] = None
+            st["log2_or_ci_high"] = None
+        # Length-adjusted (Mantel-Haenszel OR, CMH test).
+        if strata_mats and or_defined:
+            mh_num = 0.0
+            mh_den = 0.0
+            dev = 0.0
+            var = 0.0
+            for ns, cs, cm in strata_mats:
+                sa = cm[i1, i2]
+                sn1 = cs[i1]
+                sn2 = cs[i2]
+                sb = sn2 - sa
+                sc = sn1 - sa
+                sd = ns - sa - sb - sc
+                mh_num += (sa + 0.5) * (sd + 0.5) / (ns + 2)
+                mh_den += (sb + 0.5) * (sc + 0.5) / (ns + 2)
+                dev += sa - sn1 * sn2 / ns
+                if ns > 1:
+                    var += sn1 * sn2 * (ns - sn1) * (ns - sn2) / (ns ** 2 * (ns - 1))
+            st["log2_or_adj"] = float(np.log2(mh_num / mh_den))
+            if var > 0:
+                sd_dev = np.sqrt(var)
+                if alternative == "greater":
+                    cmh_pval = norm.sf((dev - 0.5) / sd_dev)
+                elif alternative == "less":
+                    cmh_pval = norm.cdf((dev + 0.5) / sd_dev)
+                else:
+                    cmh_pval = 2 * norm.sf(max(abs(dev) - 0.5, 0.0) / sd_dev)
+                st["cmh_pval"] = float(min(1.0, cmh_pval))
+            else:
+                st["cmh_pval"] = 1.0
+        # Motif distances over co-hit regions.
+        dists = []
+        if a:
+            for idx in np.where(X[:, i1] & X[:, i2])[0]:
+                hcp_dic = rid2idx2hcp_dic[reg_ids[idx]]
+                if i1 in hcp_dic and i2 in hcp_dic:
+                    min_dist = closest_dist_motif_pos_lists(hcp_dic[i1], hcp_dic[i2])
+                    if min_dist is not None:
+                        dists.append(min_dist)
+        st["med_dist"] = None
+        st["mean_dist"] = None
+        st["perc_close"] = None
+        st["perc_overlap"] = None
+        if dists:
+            dists = np.array(dists, dtype=float)
+            st["med_dist"] = float(np.median(dists))
+            st["mean_dist"] = float(dists.mean())
+            st["perc_close"] = float((dists <= max_motif_dist).mean() * 100)
+            st["perc_overlap"] = float((dists <= overlap_dist).mean() * 100)
+        stats_dic[(i1, i2)] = st
+    return stats_dic
+
+
+################################################################################
+
+def get_cooc_effect(st, args):
+    """
+    Get log2 odds ratio used for filtering + coloring: length-adjusted
+    (Mantel-Haenszel) log2 odds ratio if --cooc-test 2 (and available),
+    otherwise unadjusted log2 odds ratio (None if undefined).
+
+    >>> from types import SimpleNamespace
+    >>> st = {"log2_or": 2.0, "log2_or_adj": 1.5}
+    >>> get_cooc_effect(st, SimpleNamespace(cooc_test=1)), get_cooc_effect(st, SimpleNamespace(cooc_test=2))
+    (2.0, 1.5)
+
+    """
+    if getattr(args, "cooc_test", 1) == 2 and st.get("log2_or_adj") is not None:
+        return st["log2_or_adj"]
+    return st["log2_or"]
+
+
+################################################################################
+
+def get_cooc_filter_status(p_value, pval_thr, st, args):
+    """
+    Check whether co-occurrence of a pair passes all filters: (corrected)
+    p-value <= pval_thr, median minimum motif distance >= --min-motif-dist,
+    log2 odds ratio effect >= --cooc-min-log2-or (in direction of --fisher-mode),
+    # co-hit regions >= --cooc-min-hit-regions.
+    Returns (passes filters (bool), filter info string for hover box).
+
+    >>> from types import SimpleNamespace
+    >>> args = SimpleNamespace(min_motif_dist=5, cooc_min_log2_or=1.0, cooc_min_hit_regions=5, fisher_mode=1)
+    >>> st = {"table": [[10, 5], [5, 80]], "med_dist": 20.0, "log2_or": 3.0}
+    >>> get_cooc_filter_status(0.001, 0.005, st, args)
+    (True, '')
+    >>> get_cooc_filter_status(0.01, 0.005, st, args)
+    (False, '(Filter: p-value > 0.005)<br>')
+    >>> get_cooc_filter_status(0.001, 0.005, dict(st, med_dist=2.0), args)
+    (False, '(Filter: median minimum motif distance < 5 nt)<br>')
+    >>> get_cooc_filter_status(0.001, 0.005, dict(st, log2_or=0.5), args)
+    (False, '(Filter: log2 odds ratio < 1.0)<br>')
+
+    """
+    if p_value > pval_thr:
+        return False, "(Filter: p-value > %s)<br>" %(str(pval_thr))
+    med_dist = st["med_dist"] if st["med_dist"] is not None else 10000
+    if med_dist < args.min_motif_dist:
+        return False, "(Filter: median minimum motif distance < %i nt)<br>" %(args.min_motif_dist)
+    if st["table"][0][0] < args.cooc_min_hit_regions:
+        return False, "(Filter: # co-hit regions < %i)<br>" %(args.cooc_min_hit_regions)
+    min_or = args.cooc_min_log2_or
+    log2_or = get_cooc_effect(st, args)
+    if min_or > 0 and log2_or is None:
+        return False, "(Filter: log2 odds ratio undefined)<br>"
+    if min_or > 0:
+        if args.fisher_mode == 1 and log2_or < min_or:
+            return False, "(Filter: log2 odds ratio < %s)<br>" %(str(min_or))
+        if args.fisher_mode == 3 and log2_or > -min_or:
+            return False, "(Filter: log2 odds ratio > -%s)<br>" %(str(min_or))
+        if args.fisher_mode == 2 and abs(log2_or) < min_or:
+            return False, "(Filter: |log2 odds ratio| < %s)<br>" %(str(min_or))
+    return True, ""
+
+
+################################################################################
+
+def get_cooc_hover_strs(st, overlap_dist=5):
+    """
+    Get co-occurrence statistics strings for heat map hover box:
+    (median min. distance, % close hits, log2 OR + CI, % overlapping hits,
+    length-adjusted stats).
+
+    >>> st = {"med_dist": 3.0, "perc_close": 80.0, "log2_or": 2.5, "log2_or_ci_low": 1.2, "log2_or_ci_high": 3.8, "perc_overlap": 60.0, "log2_or_adj": 2.1, "cmh_pval": 1e-05}
+    >>> get_cooc_hover_strs(st)
+    ('3.0', '80.0', '2.50 (95% CI: 1.20 to 3.80)', '60.0', '2.10 (CMH p-value: 1e-05)')
+
+    """
+    med_dist = "-" if st["med_dist"] is None else "%.1f" %(st["med_dist"])
+    perc_close = "-" if st["perc_close"] is None else "%.1f" %(st["perc_close"])
+    perc_overlap = "-" if st["perc_overlap"] is None else "%.1f" %(st["perc_overlap"])
+    or_str = "-"
+    if st["log2_or"] is not None:
+        or_str = "%.2f (95%% CI: %.2f to %.2f)" %(st["log2_or"], st["log2_or_ci_low"], st["log2_or_ci_high"])
+    adj_str = "-"
+    if st["log2_or_adj"] is not None:
+        adj_str = "%.2f (CMH p-value: %s)" %(st["log2_or_adj"], format_pval_str(st["cmh_pval"]))
+    return med_dist, perc_close, or_str, perc_overlap, adj_str
+
+
+################################################################################
+
+COOC_STATS_TSV_EXTRA_HEADER = "\tperc_overlap_hits_5nt\tlog2_or\tlog2_or_ci_low\tlog2_or_ci_high\tphi\tlog2_or_len_adj\tcmh_pval\tfisher_pval\tpasses_filters"
+
+
+def get_cooc_stats_tsv_extra_cols(st, passes):
+    """
+    Get additional co-occurrence stats TSV columns (see
+    COOC_STATS_TSV_EXTRA_HEADER).
+
+    >>> st = {"med_dist": 3.0, "perc_overlap": 60.0, "log2_or": 2.5, "log2_or_ci_low": 1.2, "log2_or_ci_high": 3.8, "phi": 0.2, "log2_or_adj": None, "cmh_pval": None, "fisher_pval": 0.001}
+    >>> get_cooc_stats_tsv_extra_cols(st, True)
+    '\\t60\\t2.5\\t1.2\\t3.8\\t0.2\\t-\\t-\\t0.001\\tyes'
+
+    """
+    def fmt(v):
+        return "-" if v is None else "%.4g" %(v)
+    return "\t" + "\t".join([fmt(st["perc_overlap"]), fmt(st["log2_or"]),
+                             fmt(st["log2_or_ci_low"]), fmt(st["log2_or_ci_high"]), fmt(st["phi"]),
+                             fmt(st["log2_or_adj"]), fmt(st["cmh_pval"]), fmt(st["fisher_pval"]),
+                             "yes" if passes else "no"])
+
+
+################################################################################
+
+def get_cooc_or_df(or_plot_ll, ids_list):
+    """
+    Get dataframe of (filtered) log2 odds ratios for co-occurrence heat map
+    coloring (--cooc-color-mode 2), upper triangle set to None (same layout as
+    p-value dataframe).
+
+    >>> get_cooc_or_df([[0.0, 2.0], [2.0, 0.0]], ["A", "B"]).values.tolist()
+    [[0.0, nan], [2.0, 0.0]]
+
+    """
+    df = pd.DataFrame(or_plot_ll, columns=ids_list, index=ids_list, dtype=float)
+    for i, id_i in enumerate(ids_list):
+        for j, id_j in enumerate(ids_list):
+            if j > i:
+                df.loc[id_i, id_j] = None
+    return df
+
+
+################################################################################
+
 def make_contingency_table_2x2_v2(region_labels_dic, idx1, idx2,
                                   rid2rbpidx2hcp_dic,
                                   max_motif_dist=50):
@@ -21127,12 +21408,64 @@ def plotly_export_images(fig, html_path,
     return out_paths
 
 
+def get_cooc_report_texts(args, id1="RBP1", id2="RBP2", units="RBPs",
+                          site_type_uc="Input", overlap_dist=5):
+    """
+    Get co-occurrence heat map report texts: (additional filters info for
+    significance sentence, coloring info, hover box items 7 to 13 description).
+
+    """
+    filters = []
+    if args.min_motif_dist > 0:
+        filters.append("a median minimum motif distance >= %i nt" %(args.min_motif_dist))
+    if args.cooc_min_hit_regions > 0:
+        filters.append(">= %i co-hit regions" %(args.cooc_min_hit_regions))
+    if args.cooc_min_log2_or > 0:
+        if args.fisher_mode == 1:
+            filters.append("a log2 odds ratio >= %s" %(str(args.cooc_min_log2_or)))
+        elif args.fisher_mode == 3:
+            filters.append("a log2 odds ratio <= -%s" %(str(args.cooc_min_log2_or)))
+        else:
+            filters.append("an absolute log2 odds ratio >= %s" %(str(args.cooc_min_log2_or)))
+    filter_info = ""
+    if filters:
+        filter_info = "+ " + " + ".join(filters) + " "
+    test_info = ""
+    if args.cooc_test == 2:
+        test_info = " P-values are from length-adjusted Cochran-Mantel-Haenszel (CMH) tests (--cooc-test 2, 5 %s region length strata), instead of Fisher's exact tests, and length-adjusted log2 odds ratios (8) are used for filtering and coloring." %(site_type_uc.lower())
+    if args.cooc_color_mode == 2:
+        color_info = "significant co-occurrences are colored according to their log2 odds ratio (effect size, --cooc-color-mode 2; red: %s co-occur more often than expected, blue: less often than expected)." %(units)
+    else:
+        color_info = "significant co-occurrences are colored according to their -log10 p-value (used as legend color, i.e., the higher the more significant)."
+    color_info += test_info
+
+    z_info = "-log10 of p-value after filtering, used for legend coloring. Using p-value after filtering, all non-significant p-values become 0 for easier distinction between significant and non-significant co-occurrences."
+    if args.cooc_color_mode == 2:
+        z_info = "log2 odds ratio after filtering, used for legend coloring (non-significant co-occurrences become 0)."
+
+    hover_info = """**7)** log2 odds ratio (effect size) of co-occurrence, with 95%% confidence interval (0.5 added to each count of contingency table (6)). log2 odds ratio of 1 means that the odds of %s having a %s hit are 2 times higher in regions with %s hits than in regions without %s hits.
+Unlike the p-value, the odds ratio does not depend on the number of regions, and (unlike the phi coefficient (12)) it does not depend on how frequent the two motifs are, so it can be compared across pairs.
+**8)** Length-adjusted log2 odds ratio (Mantel-Haenszel, over 5 region length strata) + Cochran-Mantel-Haenszel (CMH) test p-value. Longer regions tend to contain more motif hits of any %s,
+which can lead to co-occurrences simply due to region length differences. If the length-adjusted odds ratio is much smaller than the unadjusted one (7), the co-occurrence is (partly) due to region length.
+**9)** Median minimum distance of %s and %s hits (median over all regions containing %s + %s hits, distances measured between motif center positions). Used for filtering via --min-motif-dist (similar or overlapping motifs have small distances).
+**10)** Percentage of regions containing %s + %s hits, where the closest %s + %s hits are within %i nt (i.e., typically overlapping hits).
+**11)** Percentage of regions containing %s + %s hits, where the closest %s + %s hits are within %i nt (set via --max-motif-dist).
+**12)** Phi coefficient: Pearson correlation between %s and %s, with %s regions labelled 1 or 0 (motif hits present or not). Note that the maximum possible phi coefficient depends on the frequencies of the two motifs.
+**13)** %s""" %(id1, id2, id1, id1, units, id1, id2, id1, id2, id1, id2, id1, id2, overlap_dist,
+       id1, id2, id1, id2, args.max_motif_dist, id1, id2, site_type_uc.lower(), z_info)
+    return filter_info, color_info, hover_info
+
+
+################################################################################
+
 def create_cooc_plot_plotly(df, pval_cont_lll, plot_out,
                             max_motif_dist=50,
                             min_motif_dist=0,
                             id1="RBP1",
                             id2="RBP2",
                             ids="RBPs",
+                            color_mode=1,
+                            overlap_dist=5,
                             include_plotlyjs="cdn",
                             full_html=False):
     """
@@ -21187,8 +21520,18 @@ def create_cooc_plot_plotly(df, pval_cont_lll, plot_out,
     # print("color_scale:")
     # print(color_scale)
 
-    plot = px.imshow(df, color_continuous_scale=color_scale, zmin=zmin, zmax=zmax)
-    # plot = px.imshow(df)
+    z_label = "-log10(p-value after filtering)"
+    if color_mode == 2:
+        # Diverging scale for log2 odds ratios (0 == white, i.e., filtered / no effect).
+        max_abs = np.nanmax(np.abs(df.values.astype(float))) if df.size else 1.0
+        max_abs = min(10.0, max(2.0, float(max_abs) if not np.isnan(max_abs) else 2.0))
+        div_colors = list(px.colors.diverging.RdBu_r)
+        div_colors[len(div_colors) // 2] = "#ffffff"  # 0 (filtered / no effect) == white.
+        plot = px.imshow(df, color_continuous_scale=div_colors, zmin=-max_abs, zmax=max_abs,
+                         color_continuous_midpoint=0)
+        z_label = "log2 odds ratio after filtering (color scale capped at +- 10)"
+    else:
+        plot = px.imshow(df, color_continuous_scale=color_scale, zmin=zmin, zmax=zmax)
 
     hover_content = (
         '1) ' + id1 + ': %{x}<br>%{customdata[8]}'
@@ -21197,10 +21540,13 @@ def create_cooc_plot_plotly(df, pval_cont_lll, plot_out,
         '4) p-value after filtering: %{customdata[1]}<br>%{customdata[7]}'
         '5) ' + ids + ': %{customdata[2]}<br>'
         '6) Counts: %{customdata[3]}<br>'
-        '7) Mean minimum motif distance (nt): %{customdata[4]}<br>'
-        '8) Motif pairs within ' + str(max_motif_dist) + ' nt (%): %{customdata[5]}<br>'
-        '9) Correlation: %{customdata[6]}<br>'
-        '10) -log10(p-value after filtering): %{z}<extra></extra>'
+        '7) log2 odds ratio: %{customdata[10]}<br>'
+        '8) Length-adjusted log2 odds ratio: %{customdata[13]}<br>'
+        '9) Median minimum motif distance (nt): %{customdata[4]}<br>'
+        '10) Motif pairs within ' + str(overlap_dist) + ' nt (%): %{customdata[12]}<br>'
+        '11) Motif pairs within ' + str(max_motif_dist) + ' nt (%): %{customdata[5]}<br>'
+        '12) Phi coefficient: %{customdata[6]}<br>'
+        '13) ' + z_label + ': %{z}<extra></extra>'
     )
 
     plot.update(data=[{'customdata': pval_cont_lll,
@@ -30082,6 +30428,7 @@ For full motif results list regardless of significance (including the numbers of
                                 id2="Motif2",
                                 ids="Motifs",
                                 include_plotlyjs=include_plotlyjs,
+                                color_mode=args.cooc_color_mode,
                                 full_html=plotly_full_html)
 
         plot_path = os.path.join(plots_folder, cooc_plot_plotly)
@@ -30104,9 +30451,7 @@ For full motif results list regardless of significance (including the numbers of
 
         p_val_info = "P-values below %s are considered significant." %(str(args.cooc_pval_thr))
 
-        min_motif_dist_info = ""
-        if args.min_motif_dist > 0:
-            min_motif_dist_info = " + a mean minimum motif distance >= %i nt " %(args.min_motif_dist)
+        min_motif_dist_info, cooc_color_info, cooc_hover_info = get_cooc_report_texts(args, id1="Motif1", id2="Motif2", units="motifs", site_type_uc=site_type_uc)
 
         if args.cooc_pval_mode == 1:
             p_val_info = "Motif co-occurrences with Benjamini-Hochberg multiple testing corrected p-values below %s %sare considered significant." %(str(args.cooc_pval_thr), min_motif_dist_info)
@@ -30135,7 +30480,7 @@ For full motif results list regardless of significance (including the numbers of
 **Figure:** Heat map of co-occurrences (Fisher's exact test p-values) between motifs. 
 Only significantly %s motifs (listed in upper table) are used in checking for significant co-occurrences.
 Motif hit co-occurrences that are not significant are colored white, while
-significant co-occurrences are colored according to their -log10 p-value (used as legend color, i.e., the higher the more significant).
+COOC_COLOR_INFO
 %s
 %s
 Hover box: 
@@ -30150,18 +30495,13 @@ A: Motif1 AND Motif2,
 B: NOT Motif1 AND Motif2,
 C: Motif1 AND NOT Motif2,
 D: NOT Motif1 AND NOT Motif2.
-**7)** Mean minimum distance of Motif1 and Motif2 hits (mean over all regions containing Motif1 + Motif2 motif hits). Distances measured from motif center positions.
-**8)** Over all regions containing Motif1 and Motif2 pairs, percentage of regions where Motif1 + Motif2 motifs are within %i nt distance (set via --max-motif-dist).
-**9)** Correlation: Pearson correlation coefficient between Motif1 and Motif2.
-%s regions are labelled 1 or 0 (motif present or not), resulting in a vector of 1s and 0s for each motif.
-Correlations are then calculated by comparing vectors for every pair of motifs.
-**10)** -log10 of p-value after filtering, used for legend coloring. Using p-value after filtering, all non-significant p-values become 0 
-for easier distinction between significant and non-significant co-occurrences.
+COOC_HOVER_INFO
 %s
 
 &nbsp;
 
-""" %(motif_add_info, p_val_info, fisher_mode_info, str(args.cooc_pval_thr), site_type, args.max_motif_dist, site_type_uc, regex_motif_info)
+""" %(motif_add_info, p_val_info, fisher_mode_info, str(args.cooc_pval_thr), site_type, regex_motif_info)
+        mdtext = mdtext.replace("COOC_COLOR_INFO", cooc_color_info).replace("COOC_HOVER_INFO", cooc_hover_info)
 
 
     else:
@@ -31009,6 +31349,7 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
                                 id2="Motif2",
                                 ids="Motifs",
                                 include_plotlyjs=include_plotlyjs,
+                                color_mode=args.cooc_color_mode,
                                 full_html=plotly_full_html)
 
         plot_path = os.path.join(plots_folder, cooc_plot_plotly)
@@ -31031,9 +31372,7 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
 
         p_val_info = "P-values below %s are considered significant." %(str(args.cooc_pval_thr))
 
-        min_motif_dist_info = ""
-        if args.min_motif_dist > 0:
-            min_motif_dist_info = " + a mean minimum motif distance >= %i nt " %(args.min_motif_dist)
+        min_motif_dist_info, cooc_color_info, cooc_hover_info = get_cooc_report_texts(args, id1="Motif1", id2="Motif2", units="motifs", site_type_uc=site_type_uc)
 
         if args.cooc_pval_mode == 1:
             p_val_info = "Motif co-occurrences with Benjamini-Hochberg multiple testing corrected p-values below %s %sare considered significant." %(str(args.cooc_pval_thr), min_motif_dist_info)
@@ -31061,7 +31400,7 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
 **Figure:** Heat map of co-occurrences (Fisher's exact test p-values) between motifs. 
 Only significantly %s context region motifs (listed in upper table) are used in checking for significant co-occurrences.
 Motif hit co-occurrences that are not significant are colored white, while
-significant co-occurrences are colored according to their -log10 p-value (used as legend color, i.e., the higher the more significant).
+COOC_COLOR_INFO
 %s
 %s
 Hover box: 
@@ -31076,18 +31415,13 @@ A: Motif1 AND Motif2,
 B: NOT Motif1 AND Motif2,
 C: Motif1 AND NOT Motif2,
 D: NOT Motif1 AND NOT Motif2.
-**7)** Mean minimum distance of Motif1 and Motif2 hits (mean over all regions containing Motif1 + Motif2 motif hits). Distances measured from motif center positions.
-**8)** Over all regions containing Motif1 and Motif2 pairs, percentage of regions where Motif1 + Motif2 motifs are within %i nt distance (set via --max-motif-dist).
-**9)** Correlation: Pearson correlation coefficient between Motif1 and Motif2.
-%s regions are labelled 1 or 0 (motif present or not), resulting in a vector of 1s and 0s for each motif.
-Correlations are then calculated by comparing vectors for every pair of motifs.
-**10)** -log10 of p-value after filtering, used for legend coloring. Using p-value after filtering, all non-significant p-values become 0 
-for easier distinction between significant and non-significant co-occurrences.
+COOC_HOVER_INFO
 %s
 
 &nbsp;
 
-""" %(motif_add_info, p_val_info, fisher_mode_info, str(args.cooc_pval_thr), site_type, args.max_motif_dist, site_type_uc, regex_motif_info)
+""" %(motif_add_info, p_val_info, fisher_mode_info, str(args.cooc_pval_thr), site_type, regex_motif_info)
+        mdtext = mdtext.replace("COOC_COLOR_INFO", cooc_color_info).replace("COOC_HOVER_INFO", cooc_hover_info)
 
 
     else:
@@ -34432,6 +34766,7 @@ By default, BED genomic regions input file column 5 is used as the score column 
                             max_motif_dist=args.max_motif_dist,
                             min_motif_dist=args.min_motif_dist,
                             include_plotlyjs=include_plotlyjs,
+                            color_mode=args.cooc_color_mode,
                             full_html=plotly_full_html)
 
     plot_path = os.path.join(plots_folder, cooc_plot_plotly)
@@ -34458,9 +34793,7 @@ By default, BED genomic regions input file column 5 is used as the score column 
 
     p_val_info = "P-values below %s are considered significant." %(str(args.cooc_pval_thr))
 
-    min_motif_dist_info = ""
-    if args.min_motif_dist > 0:
-        min_motif_dist_info = " + a mean minimum motif distance >= %i nt " %(args.min_motif_dist)
+    min_motif_dist_info, cooc_color_info, cooc_hover_info = get_cooc_report_texts(args, site_type_uc=site_type_uc)
 
     if args.cooc_pval_mode == 1:
         p_val_info = "RBP co-occurrences with Benjamini-Hochberg multiple testing corrected p-values below %s %sare considered significant." %(str(args.cooc_pval_thr), min_motif_dist_info)
@@ -34484,7 +34817,7 @@ By default, BED genomic regions input file column 5 is used as the score column 
 
 **Figure:** Heat map of motif hit co-occurrences (Fisher's exact test p-values) between RBPs. 
 RBP motif hit co-occurrences that are not significant are colored white, while
-significant co-occurrences are colored according to their -log10 p-value (used as legend color, i.e., the higher the more significant).
+COOC_COLOR_INFO
 %s
 %s
 Hover box: 
@@ -34499,18 +34832,13 @@ A: RBP1 AND RBP2,
 B: NOT RBP1 AND RBP2
 C: RBP1 AND NOT RBP2
 D: NOT RBP1 AND NOT RBP2.
-**7)** Mean minimum distance of RBP1 and RBP2 motifs (mean over all regions containing RBP1 + RBP2 motifs). Distances measured from motif center positions.
-**8)** Over all regions containing RBP1 and RBP2 motif pairs, percentage of regions where RBP1 + RBP2 motifs are within %i nt distance (set via --max-motif-dist).
-**9)** Correlation: Pearson correlation coefficient between RBP1 and RBP2.
-%s regions are labelled 1 or 0 (RBP motif present or not), resulting in a vector of 1s and 0s for each RBP.
-Correlations are then calculated by comparing vectors for every pair of RBPs.
-**10)** -log10 of p-value after filtering, used for legend coloring. Using p-value after filtering, all non-significant p-values become 0 
-for easier distinction between significant and non-significant co-occurrences.
+COOC_HOVER_INFO
 %s
 
 &nbsp;
 
-""" %(p_val_info, fisher_mode_info, str(args.cooc_pval_thr), site_type, args.max_motif_dist, site_type_uc, regex_motif_info)
+""" %(p_val_info, fisher_mode_info, str(args.cooc_pval_thr), site_type, regex_motif_info)
+    mdtext = mdtext.replace("COOC_COLOR_INFO", cooc_color_info).replace("COOC_HOVER_INFO", cooc_hover_info)
 
 
 

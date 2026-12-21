@@ -78,6 +78,10 @@ check_file search_out/report.rbpbench_search.html
 check_file search_out/motif_plots.rbpbench_search.html
 check_file search_out/rbp_hit_stats.tsv
 check_file search_out/motif_hits.rbpbench_search.bed
+grep -q "log2_or_len_adj" search_out/rbp_cooc_stats.tsv || { echo "ERROR: co-occurrence effect size columns missing"; exit 1; }
+rbpbench search --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --rbps PUM1 PUM2 RBFOX2 SLBP \
+    --cooc-test 2 --cooc-color-mode 2 --cooc-min-log2-or 0.5 --min-motif-dist 0 --out search_cooc_or_out
+check_file search_cooc_or_out/rbp_cooc_stats.tsv
 
 
 run_step "rbpbench search + batch + enmo + nemo (custom database with regex motifs)"

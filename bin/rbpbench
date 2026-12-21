@@ -423,14 +423,38 @@ def setup_argument_parser():
                    dest="min_motif_dist",
                    type=int,
                    metavar='int',
-                   default=0,
-                   help="Set minimum mean motif distance for an RBP pair to be reported significant in RBP co-occurrence heatmap plot. By default (value 0), all RBP pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only RBP pairs with significant p-values as significant if there is the specified minimum average distance between their motifs (default: 0)")
+                   default=5,
+                   help="Set minimum median motif distance (nt) for a pair to be reported significant in co-occurrence heat map plot. For each region containing hits of both, the minimum distance between their motif hit centers is calculated, and the median over these regions has to be >= --min-motif-dist. This filters out pairs with similar or overlapping motifs (i.e., the same sites matched by both). Set to 0 to disable (default: 5)")
     p_s.add_argument("--max-motif-dist",
                    dest="max_motif_dist",
                    type=int,
                    metavar='int',
                    default=20,
                    help="Set maximum motif distance for RBP co-occurrence plot statistic inside hover boxes (default: 20)")
+    p_s.add_argument("--cooc-min-log2-or",
+                       dest="cooc_min_log2_or",
+                       type=float,
+                       metavar='float',
+                       default=1.0,
+                       help="Set minimum log2 odds ratio (effect size) for a pair to be reported significant in co-occurrence heat map plot (in direction of --fisher-mode, i.e., <= -value for --fisher-mode 3, absolute value for --fisher-mode 2). Default 1.0 means co-occurrence odds need to be at least 2-fold increased. Set to 0 to disable (default: 1.0)")
+    p_s.add_argument("--cooc-min-hit-regions",
+                       dest="cooc_min_hit_regions",
+                       type=int,
+                       metavar='int',
+                       default=5,
+                       help="Set minimum number of regions containing hits of both (co-hit regions) for a pair to be reported significant in co-occurrence heat map plot (default: 5)")
+    p_s.add_argument("--cooc-test",
+                       dest="cooc_test",
+                       type=int,
+                       default=1,
+                       choices=[1, 2],
+                       help="Set co-occurrence test. 1: Fisher's exact test. 2: region length-adjusted Cochran-Mantel-Haenszel (CMH) test (over 5 region length strata), accounting for co-occurrences due to region length differences (longer regions contain more motif hits in general). Length-adjusted odds ratios + CMH p-values are reported in any case (default: 1)")
+    p_s.add_argument("--cooc-color-mode",
+                       dest="cooc_color_mode",
+                       type=int,
+                       default=1,
+                       choices=[1, 2],
+                       help="Set co-occurrence heat map coloring of significant pairs. 1: -log10 p-value. 2: log2 odds ratio (effect size) (default: 1)")
     p_s.add_argument("--disable-len-dist-plot",
                    dest="disable_len_dist_plot",
                    default = False,
@@ -2298,14 +2322,38 @@ def setup_argument_parser():
                    dest="min_motif_dist",
                    type=int,
                    metavar='int',
-                   default=0,
-                   help="Set minimum mean motif distance for an RBP pair to be reported significant in RBP co-occurrence heatmap plot. By default (value 0), all RBP pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only RBP pairs with significant p-values as significant if there is the specified minimum average distance between their motifs (default: 0)")
+                   default=5,
+                   help="Set minimum median motif distance (nt) for a pair to be reported significant in co-occurrence heat map plot. For each region containing hits of both, the minimum distance between their motif hit centers is calculated, and the median over these regions has to be >= --min-motif-dist. This filters out pairs with similar or overlapping motifs (i.e., the same sites matched by both). Set to 0 to disable (default: 5)")
     p_scr.add_argument("--max-motif-dist",
                    dest="max_motif_dist",
                    type=int,
                    metavar='int',
                    default=20,
                    help="Set maximum motif distance for RBP co-occurrence plot statistic inside hover boxes (default: 20)")
+    p_scr.add_argument("--cooc-min-log2-or",
+                       dest="cooc_min_log2_or",
+                       type=float,
+                       metavar='float',
+                       default=1.0,
+                       help="Set minimum log2 odds ratio (effect size) for a pair to be reported significant in co-occurrence heat map plot (in direction of --fisher-mode, i.e., <= -value for --fisher-mode 3, absolute value for --fisher-mode 2). Default 1.0 means co-occurrence odds need to be at least 2-fold increased. Set to 0 to disable (default: 1.0)")
+    p_scr.add_argument("--cooc-min-hit-regions",
+                       dest="cooc_min_hit_regions",
+                       type=int,
+                       metavar='int',
+                       default=5,
+                       help="Set minimum number of regions containing hits of both (co-hit regions) for a pair to be reported significant in co-occurrence heat map plot (default: 5)")
+    p_scr.add_argument("--cooc-test",
+                       dest="cooc_test",
+                       type=int,
+                       default=1,
+                       choices=[1, 2],
+                       help="Set co-occurrence test. 1: Fisher's exact test. 2: region length-adjusted Cochran-Mantel-Haenszel (CMH) test (over 5 region length strata), accounting for co-occurrences due to region length differences (longer regions contain more motif hits in general). Length-adjusted odds ratios + CMH p-values are reported in any case (default: 1)")
+    p_scr.add_argument("--cooc-color-mode",
+                       dest="cooc_color_mode",
+                       type=int,
+                       default=1,
+                       choices=[1, 2],
+                       help="Set co-occurrence heat map coloring of significant pairs. 1: -log10 p-value. 2: log2 odds ratio (effect size) (default: 1)")
     p_scr.add_argument("--user-rbp-id",
                    dest="user_rbp_id",
                    type=str,
@@ -3523,14 +3571,38 @@ def setup_argument_parser():
                    dest="min_motif_dist",
                    type=int,
                    metavar='int',
-                   default=0,
-                   help="Set minimum mean motif distance for motif pair to be reported significant in motif co-occurrence heatmap plot. By default (value 0), all motif pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only motif pairs with significant p-values as significant if there is the specified minimum average distance between their motif hits (default: 0)")
+                   default=5,
+                   help="Set minimum median motif distance (nt) for a pair to be reported significant in co-occurrence heat map plot. For each region containing hits of both, the minimum distance between their motif hit centers is calculated, and the median over these regions has to be >= --min-motif-dist. This filters out pairs with similar or overlapping motifs (i.e., the same sites matched by both). Set to 0 to disable (default: 5)")
     p_em.add_argument("--max-motif-dist",
                    dest="max_motif_dist",
                    type=int,
                    metavar='int',
                    default=20,
                    help="Set maximum motif distance for motif co-occurrence plot statistic inside hover boxes (default: 20)")
+    p_em.add_argument("--cooc-min-log2-or",
+                       dest="cooc_min_log2_or",
+                       type=float,
+                       metavar='float',
+                       default=1.0,
+                       help="Set minimum log2 odds ratio (effect size) for a pair to be reported significant in co-occurrence heat map plot (in direction of --fisher-mode, i.e., <= -value for --fisher-mode 3, absolute value for --fisher-mode 2). Default 1.0 means co-occurrence odds need to be at least 2-fold increased. Set to 0 to disable (default: 1.0)")
+    p_em.add_argument("--cooc-min-hit-regions",
+                       dest="cooc_min_hit_regions",
+                       type=int,
+                       metavar='int',
+                       default=5,
+                       help="Set minimum number of regions containing hits of both (co-hit regions) for a pair to be reported significant in co-occurrence heat map plot (default: 5)")
+    p_em.add_argument("--cooc-test",
+                       dest="cooc_test",
+                       type=int,
+                       default=1,
+                       choices=[1, 2],
+                       help="Set co-occurrence test. 1: Fisher's exact test. 2: region length-adjusted Cochran-Mantel-Haenszel (CMH) test (over 5 region length strata), accounting for co-occurrences due to region length differences (longer regions contain more motif hits in general). Length-adjusted odds ratios + CMH p-values are reported in any case (default: 1)")
+    p_em.add_argument("--cooc-color-mode",
+                       dest="cooc_color_mode",
+                       type=int,
+                       default=1,
+                       choices=[1, 2],
+                       help="Set co-occurrence heat map coloring of significant pairs. 1: -log10 p-value. 2: log2 odds ratio (effect size) (default: 1)")
     p_em.add_argument("--motif-sim-thr",
                    dest="motif_sim_thr",
                    type=float,
@@ -3956,14 +4028,38 @@ def setup_argument_parser():
                    dest="min_motif_dist",
                    type=int,
                    metavar='int',
-                   default=0,
-                   help="Set minimum mean motif distance for motif pair to be reported significant in motif co-occurrence heatmap plot. By default (value 0), all motif pairs <= set p-value are reported significant. So setting --min-motif-dist >= 0 acts as a second filter to show only motif pairs with significant p-values as significant if there is the specified minimum average distance between their motif hits (default: 0)")
+                   default=5,
+                   help="Set minimum median motif distance (nt) for a pair to be reported significant in co-occurrence heat map plot. For each region containing hits of both, the minimum distance between their motif hit centers is calculated, and the median over these regions has to be >= --min-motif-dist. This filters out pairs with similar or overlapping motifs (i.e., the same sites matched by both). Set to 0 to disable (default: 5)")
     p_nm.add_argument("--max-motif-dist",
                    dest="max_motif_dist",
                    type=int,
                    metavar='int',
                    default=20,
                    help="Set maximum motif distance for motif co-occurrence plot statistic inside hover boxes (default: 20)")
+    p_nm.add_argument("--cooc-min-log2-or",
+                       dest="cooc_min_log2_or",
+                       type=float,
+                       metavar='float',
+                       default=1.0,
+                       help="Set minimum log2 odds ratio (effect size) for a pair to be reported significant in co-occurrence heat map plot (in direction of --fisher-mode, i.e., <= -value for --fisher-mode 3, absolute value for --fisher-mode 2). Default 1.0 means co-occurrence odds need to be at least 2-fold increased. Set to 0 to disable (default: 1.0)")
+    p_nm.add_argument("--cooc-min-hit-regions",
+                       dest="cooc_min_hit_regions",
+                       type=int,
+                       metavar='int',
+                       default=5,
+                       help="Set minimum number of regions containing hits of both (co-hit regions) for a pair to be reported significant in co-occurrence heat map plot (default: 5)")
+    p_nm.add_argument("--cooc-test",
+                       dest="cooc_test",
+                       type=int,
+                       default=1,
+                       choices=[1, 2],
+                       help="Set co-occurrence test. 1: Fisher's exact test. 2: region length-adjusted Cochran-Mantel-Haenszel (CMH) test (over 5 region length strata), accounting for co-occurrences due to region length differences (longer regions contain more motif hits in general). Length-adjusted odds ratios + CMH p-values are reported in any case (default: 1)")
+    p_nm.add_argument("--cooc-color-mode",
+                       dest="cooc_color_mode",
+                       type=int,
+                       default=1,
+                       choices=[1, 2],
+                       help="Set co-occurrence heat map coloring of significant pairs. 1: -log10 p-value. 2: log2 odds ratio (effect size) (default: 1)")
     p_nm.add_argument("--motif-sim-thr",
                    dest="motif_sim_thr",
                    type=float,
@@ -7445,7 +7541,7 @@ def main_search(args):
     for i in range(len_rbp_list):
         for j in range(len_rbp_list):
             # Storing [p-value_str, pair_str, table_str, correlation_str].
-            pval_cont_lll[i].append(["1.0", "-", "-", "-", "-", "-", "-", "", "", ""])  
+            pval_cont_lll[i].append(["1.0", "-", "-", "-", "-", "-", "-", "", "", "", "-", "-", "-", "-"])  
 
     # Add p-values of 1.0 in diagonal.
     # for idx, rbp_id in enumerate(rbp_list):
@@ -7493,6 +7589,14 @@ def main_search(args):
     p_val_list = []  # Fisher exact test p-values.
 
     print("Compute motif region co-occurrences between RBP pairs ... ")
+
+    # Co-occurrence statistics for all pairs (Fisher, odds ratios, length-adjusted CMH, motif distances).
+    pair_stats_dic = benchlib.get_cooc_pair_stats(region_rbp_binds_dic, rid2rbpidx2hcp_dic,
+                                                  [(rbp2idx_dic[sorted(pr)[0]], rbp2idx_dic[sorted(pr)[1]]) for pr in rbp_pairs],
+                                                  reg_len_dic={reg_id: len(out_seqs_dic[reg_id]) for reg_id in region_rbp_binds_dic},
+                                                  max_motif_dist=args.max_motif_dist,
+                                                  alternative=fisher_alt_hypo)
+    or_plot_ll = [[0.0]*len(pval_ll) for _ in range(len(pval_ll))]
     for pair in rbp_pairs:
         pair = list(pair)
         pair.sort()
@@ -7506,12 +7610,16 @@ def main_search(args):
         pair_str_dic[pair_str] = [pair[0], pair[1]]
 
         # avg_min_dist and perc_close_hits = "-" if no common hit regions.
-        table, avg_min_dist, perc_close_hits = benchlib.make_contingency_table_2x2_v2(
-                                                       region_rbp_binds_dic, idx1, idx2,
-                                                       rid2rbpidx2hcp_dic,
-                                                       max_motif_dist=args.max_motif_dist)
-
-        odds_ratio, p_value = fisher_exact(table, alternative=fisher_alt_hypo)
+        st = pair_stats_dic[(idx1, idx2)]
+        table = st["table"]
+        avg_min_dist, perc_close_hits, or_str, perc_overlap_str, or_adj_str = benchlib.get_cooc_hover_strs(st)
+        odds_ratio = 2 ** st["log2_or"] if st["log2_or"] is not None else None
+        p_value = st["fisher_pval"]
+        if args.cooc_test == 2 and st["cmh_pval"] is not None:
+            p_value = st["cmh_pval"]
+        pval_cont_lll[idx2][idx1][10] = or_str
+        pval_cont_lll[idx2][idx1][12] = perc_overlap_str
+        pval_cont_lll[idx2][idx1][13] = or_adj_str
 
         # if p_value == 0:
         #   p_value = 2.2e-308
@@ -7584,7 +7692,7 @@ def main_search(args):
 
     # Update + filter p-values.
     COSOUT = open(cooc_stats_out, "w")
-    COSOUT.write("rbp_id1\trbp_id2\tc_1and2\tc_only2\tc_only1\tc_not1not2\tcooc_pval\tavg_min_dist\tperc_close_hits_%int\n" %(args.max_motif_dist))
+    COSOUT.write("rbp_id1\trbp_id2\tc_1and2\tc_only2\tc_only1\tc_not1not2\tcooc_pval\tmedian_min_dist\tperc_close_hits_%int" %(args.max_motif_dist) + benchlib.COOC_STATS_TSV_EXTRA_HEADER + "\n")
 
     pv_idx = 0
     c_all_fisher_pval = 0
@@ -7607,20 +7715,19 @@ def main_search(args):
         p_value_plotted = p_value
 
         avg_min_dist_str = pval_cont_lll[idx2][idx1][4]
-        avg_min_dist = 10000
-        if avg_min_dist_str != "-":
-            avg_min_dist = float(avg_min_dist_str)
 
-        if p_value > cooc_pval_thr:
+        cooc_passes, cooc_filter_info = benchlib.get_cooc_filter_status(p_value, cooc_pval_thr, pair_stats_dic[(idx1, idx2)], args)
+        if not cooc_passes:
             p_value_plotted = 1.0
-            pval_cont_lll[idx2][idx1][7] = "(Filter: p-value > %s)<br>" %(str(cooc_pval_thr))
-        
-        if p_value <= cooc_pval_thr and avg_min_dist < args.min_motif_dist:
-            p_value_plotted = 1.0
-            pval_cont_lll[idx2][idx1][7] = "(Filter: mean minimum motif distance < %i)<br>" %(args.min_motif_dist)
+            pval_cont_lll[idx2][idx1][7] = cooc_filter_info
 
         c_all_fisher_pval += 1
-        if p_value <= cooc_pval_thr and avg_min_dist >= args.min_motif_dist:
+        or_plot_val = benchlib.get_cooc_effect(pair_stats_dic[(idx1, idx2)], args)
+        if p_value_plotted >= 1.0 or or_plot_val is None:
+            or_plot_val = 0.0
+        or_plot_ll[idx1][idx2] = or_plot_val
+        or_plot_ll[idx2][idx1] = or_plot_val
+        if p_value_plotted < 1.0:
             c_sig_fisher_pval += 1
 
         pval_ll[idx1][idx2] = p_value_plotted
@@ -7638,7 +7745,7 @@ def main_search(args):
         con_table = con_table_dic[pair_str]
         perc_close_hits = pval_cont_lll[idx2][idx1][5]
 
-        COSOUT.write("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(rbp1, rbp2, str(con_table[0][0]), str(con_table[0][1]), str(con_table[1][0]), str(con_table[1][1]), str(p_value), avg_min_dist_str, perc_close_hits))
+        COSOUT.write("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s" %(rbp1, rbp2, str(con_table[0][0]), str(con_table[0][1]), str(con_table[1][0]), str(con_table[1][1]), str(p_value), avg_min_dist_str, perc_close_hits) + benchlib.get_cooc_stats_tsv_extra_cols(pair_stats_dic[(idx1, idx2)], cooc_passes) + "\n")
 
     COSOUT.close()
 
@@ -7654,9 +7761,7 @@ def main_search(args):
     args.c_sig_fisher_pval = c_sig_fisher_pval
     args.perc_sig_fisher_pval = perc_sig_fisher_pval
 
-    min_motif_dist_info = ""
-    if args.min_motif_dist > 0:
-        min_motif_dist_info = " + --min-motif-dist >= %i" %(args.min_motif_dist)
+    min_motif_dist_info = " " + benchlib.get_cooc_report_texts(args)[0].strip() if benchlib.get_cooc_report_texts(args)[0] else ""
 
     if args.cooc_pval_mode == 1:
         print("Number of significant co-occurrence p-values (BH corrected%s): %i (%.2f%%)" %(min_motif_dist_info, c_sig_fisher_pval, perc_sig_fisher_pval))
@@ -7761,6 +7866,8 @@ def main_search(args):
     # print("df_pval:", df_pval)
     # Log transform p-values.
     benchlib.log_tf_df(df_pval, convert_zero_pv=True, rbp_list=rbp_list)
+    if args.cooc_color_mode == 2:
+        df_pval = benchlib.get_cooc_or_df(or_plot_ll, rbp_list)
     # print("df_pval:", df_pval)
 
     # print("df:", df)
@@ -17580,7 +17687,7 @@ def main_searchrna(args):
     for i in range(len_rbp_list):
         for j in range(len_rbp_list):
             # Storing [p-value_str, pair_str, table_str, correlation_str].
-            pval_cont_lll[i].append(["1.0", "-", "-", "-", "-", "-", "-", "", "", ""])
+            pval_cont_lll[i].append(["1.0", "-", "-", "-", "-", "-", "-", "", "", "", "-", "-", "-", "-"])
 
     # Add p-values of 1.0 in diagonal.
     # for idx, rbp_id in enumerate(rbp_list):
@@ -17628,6 +17735,14 @@ def main_searchrna(args):
     p_val_list = []  # Fisher exact test p-values.
 
     print("Compute motif region co-occurrences between RBP pairs ... ")
+
+    # Co-occurrence statistics for all pairs (Fisher, odds ratios, length-adjusted CMH, motif distances).
+    pair_stats_dic = benchlib.get_cooc_pair_stats(region_rbp_binds_dic, rid2rbpidx2hcp_dic,
+                                                  [(rbp2idx_dic[sorted(pr)[0]], rbp2idx_dic[sorted(pr)[1]]) for pr in rbp_pairs],
+                                                  reg_len_dic={reg_id: len(out_seqs_dic[reg_id]) for reg_id in region_rbp_binds_dic},
+                                                  max_motif_dist=args.max_motif_dist,
+                                                  alternative=fisher_alt_hypo)
+    or_plot_ll = [[0.0]*len(pval_ll) for _ in range(len(pval_ll))]
     for pair in rbp_pairs:
         pair = list(pair)
         pair.sort()
@@ -17641,12 +17756,16 @@ def main_searchrna(args):
         pair_str_dic[pair_str] = [pair[0], pair[1]]
 
         # avg_min_dist and perc_close_hits = "-" if no common hit regions.
-        table, avg_min_dist, perc_close_hits = benchlib.make_contingency_table_2x2_v2(
-                                                       region_rbp_binds_dic, idx1, idx2,
-                                                       rid2rbpidx2hcp_dic,
-                                                       max_motif_dist=args.max_motif_dist)
-
-        odds_ratio, p_value = fisher_exact(table, alternative=fisher_alt_hypo)
+        st = pair_stats_dic[(idx1, idx2)]
+        table = st["table"]
+        avg_min_dist, perc_close_hits, or_str, perc_overlap_str, or_adj_str = benchlib.get_cooc_hover_strs(st)
+        odds_ratio = 2 ** st["log2_or"] if st["log2_or"] is not None else None
+        p_value = st["fisher_pval"]
+        if args.cooc_test == 2 and st["cmh_pval"] is not None:
+            p_value = st["cmh_pval"]
+        pval_cont_lll[idx2][idx1][10] = or_str
+        pval_cont_lll[idx2][idx1][12] = perc_overlap_str
+        pval_cont_lll[idx2][idx1][13] = or_adj_str
 
         # if p_value == 0:
         #   p_value = 2.2e-308
@@ -17724,7 +17843,7 @@ def main_searchrna(args):
     c_sig_fisher_pval = 0
 
     COSOUT = open(cooc_stats_out, "w")
-    COSOUT.write("rbp_id1\trbp_id2\tc_1and2\tc_only2\tc_only1\tc_not1not2\tcooc_pval\tavg_min_dist\tperc_close_hits_%int\n" %(args.max_motif_dist))
+    COSOUT.write("rbp_id1\trbp_id2\tc_1and2\tc_only2\tc_only1\tc_not1not2\tcooc_pval\tmedian_min_dist\tperc_close_hits_%int" %(args.max_motif_dist) + benchlib.COOC_STATS_TSV_EXTRA_HEADER + "\n")
 
     for pair in rbp_pairs:
         pair = list(pair)
@@ -17742,20 +17861,19 @@ def main_searchrna(args):
         p_value_plotted = p_value
 
         avg_min_dist_str = pval_cont_lll[idx2][idx1][4]
-        avg_min_dist = 10000
-        if avg_min_dist_str != "-":
-            avg_min_dist = float(avg_min_dist_str)
 
-        if p_value > cooc_pval_thr:
+        cooc_passes, cooc_filter_info = benchlib.get_cooc_filter_status(p_value, cooc_pval_thr, pair_stats_dic[(idx1, idx2)], args)
+        if not cooc_passes:
             p_value_plotted = 1.0
-            pval_cont_lll[idx2][idx1][7] = "(Filter: p-value > %s)<br>" %(str(cooc_pval_thr))
-        
-        if p_value <= cooc_pval_thr and avg_min_dist < args.min_motif_dist:
-            p_value_plotted = 1.0
-            pval_cont_lll[idx2][idx1][7] = "(Filter: mean minimum motif distance < %i)<br>" %(args.min_motif_dist)
+            pval_cont_lll[idx2][idx1][7] = cooc_filter_info
 
         c_all_fisher_pval += 1
-        if p_value <= cooc_pval_thr and avg_min_dist >= args.min_motif_dist:
+        or_plot_val = benchlib.get_cooc_effect(pair_stats_dic[(idx1, idx2)], args)
+        if p_value_plotted >= 1.0 or or_plot_val is None:
+            or_plot_val = 0.0
+        or_plot_ll[idx1][idx2] = or_plot_val
+        or_plot_ll[idx2][idx1] = or_plot_val
+        if p_value_plotted < 1.0:
             c_sig_fisher_pval += 1
 
         pval_ll[idx1][idx2] = p_value_plotted
@@ -17773,7 +17891,7 @@ def main_searchrna(args):
         con_table = con_table_dic[pair_str]
         perc_close_hits = pval_cont_lll[idx2][idx1][5]
 
-        COSOUT.write("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(rbp1, rbp2, str(con_table[0][0]), str(con_table[0][1]), str(con_table[1][0]), str(con_table[1][1]), str(p_value), avg_min_dist_str, perc_close_hits))
+        COSOUT.write("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s" %(rbp1, rbp2, str(con_table[0][0]), str(con_table[0][1]), str(con_table[1][0]), str(con_table[1][1]), str(p_value), avg_min_dist_str, perc_close_hits) + benchlib.get_cooc_stats_tsv_extra_cols(pair_stats_dic[(idx1, idx2)], cooc_passes) + "\n")
 
     COSOUT.close()
 
@@ -17784,9 +17902,7 @@ def main_searchrna(args):
 
     print("# of RBP co-occurrence comparisons (calculated p-values in total): %i" %(c_all_fisher_pval))
 
-    min_motif_dist_info = ""
-    if args.min_motif_dist > 0:
-        min_motif_dist_info = " + --min-motif-dist >= %i" %(args.min_motif_dist)
+    min_motif_dist_info = " " + benchlib.get_cooc_report_texts(args)[0].strip() if benchlib.get_cooc_report_texts(args)[0] else ""
 
     args.c_all_fisher_pval = c_all_fisher_pval
     args.c_sig_fisher_pval = c_sig_fisher_pval
@@ -17883,6 +17999,8 @@ def main_searchrna(args):
                 df_pval.loc[rbp_i, rbp_j] = None
 
     benchlib.log_tf_df(df_pval, convert_zero_pv=True, rbp_list=rbp_list)
+    if args.cooc_color_mode == 2:
+        df_pval = benchlib.get_cooc_or_df(or_plot_ll, rbp_list)
 
 
     """
@@ -22224,7 +22342,7 @@ def main_enmo(args):
         for i in range(len_motif_list):
             for j in range(len_motif_list):
                 # Storing [p-value_str, pair_str, table_str, correlation_str].
-                pval_cont_lll[i].append(["1.0", "-", "-", "-", "-", "-", "-", "", "", ""])  
+                pval_cont_lll[i].append(["1.0", "-", "-", "-", "-", "-", "-", "", "", "", "-", "-", "-", "-"])  
 
         motif_pairs = list(combinations(sig_motif_ids_list, 2))
         con_pval_dic = {}
@@ -22245,6 +22363,14 @@ def main_enmo(args):
         p_val_list = []  # Fisher exact test p-values.
 
         print("Compute co-occurrences between significant motif pairs ... ")
+
+        # Co-occurrence statistics for all pairs (Fisher, odds ratios, length-adjusted CMH, motif distances).
+        pair_stats_dic = benchlib.get_cooc_pair_stats(region_motif_binds_dic, rid2mtfidx2hcp_dic,
+                                                      [(mtf2idx_dic[sorted(pr)[0]], mtf2idx_dic[sorted(pr)[1]]) for pr in motif_pairs],
+                                                      reg_len_dic={reg_id: len(pos_seqs_dic[reg_id]) for reg_id in region_motif_binds_dic},
+                                                      max_motif_dist=args.max_motif_dist,
+                                                      alternative=fisher_alt_hypo)
+        or_plot_ll = [[0.0]*len(pval_ll) for _ in range(len(pval_ll))]
         for pair in motif_pairs:
             pair = list(pair)
             pair.sort()
@@ -22257,12 +22383,16 @@ def main_enmo(args):
             pair_str_dic[pair_str] = [pair[0], pair[1]]
 
             # avg_min_dist and perc_close_hits = "-" if no common hit regions.
-            table, avg_min_dist, perc_close_hits = benchlib.make_contingency_table_2x2_v2(
-                                                        region_motif_binds_dic, idx1, idx2,
-                                                        rid2mtfidx2hcp_dic,
-                                                        max_motif_dist=args.max_motif_dist)
-
-            odds_ratio, p_value = fisher_exact(table, alternative=fisher_alt_hypo)
+            st = pair_stats_dic[(idx1, idx2)]
+            table = st["table"]
+            avg_min_dist, perc_close_hits, or_str, perc_overlap_str, or_adj_str = benchlib.get_cooc_hover_strs(st)
+            odds_ratio = 2 ** st["log2_or"] if st["log2_or"] is not None else None
+            p_value = st["fisher_pval"]
+            if args.cooc_test == 2 and st["cmh_pval"] is not None:
+                p_value = st["cmh_pval"]
+            pval_cont_lll[idx2][idx1][10] = or_str
+            pval_cont_lll[idx2][idx1][12] = perc_overlap_str
+            pval_cont_lll[idx2][idx1][13] = or_adj_str
 
             con_table_dic[pair_str] = table
             table_str = str(table)
@@ -22333,7 +22463,7 @@ def main_enmo(args):
 
         # Update + filter p-values.
         COSOUT = open(cooc_stats_out, "w")
-        COSOUT.write("motif_id1\tmotif_id2\tc_1and2\tc_only2\tc_only1\tc_not1not2\tcooc_pval\tavg_min_dist\tperc_close_hits_%int\n" %(args.max_motif_dist))
+        COSOUT.write("motif_id1\tmotif_id2\tc_1and2\tc_only2\tc_only1\tc_not1not2\tcooc_pval\tmedian_min_dist\tperc_close_hits_%int" %(args.max_motif_dist) + benchlib.COOC_STATS_TSV_EXTRA_HEADER + "\n")
 
         pv_idx = 0
         c_all_fisher_pval = 0
@@ -22360,9 +22490,6 @@ def main_enmo(args):
             p_value_plotted = p_value
 
             avg_min_dist_str = pval_cont_lll[idx2][idx1][4]
-            avg_min_dist = 10000
-            if avg_min_dist_str != "-":
-                avg_min_dist = float(avg_min_dist_str)
 
             # Get sequence motif consensus sequences.
             conseq1 = "-"
@@ -22384,13 +22511,10 @@ def main_enmo(args):
             else:
                 assert False, "Invalid motif type: %s" %(id2type_dic[pair[1]])
 
-            if p_value > cooc_pval_thr:
+            cooc_passes, cooc_filter_info = benchlib.get_cooc_filter_status(p_value, cooc_pval_thr, pair_stats_dic[(idx1, idx2)], args)
+            if not cooc_passes:
                 p_value_plotted = 1.0
-                pval_cont_lll[idx2][idx1][7] = "(Filter: p-value > %s)<br>" %(str(cooc_pval_thr))
-            
-            if p_value <= cooc_pval_thr and avg_min_dist < args.min_motif_dist:
-                p_value_plotted = 1.0
-                pval_cont_lll[idx2][idx1][7] = "(Filter: mean minimum motif distance < %i)<br>" %(args.min_motif_dist)
+                pval_cont_lll[idx2][idx1][7] = cooc_filter_info
 
             if args.motif_sim_thr is not None:
                 if id2type_dic[pair[0]] == "meme" and id2type_dic[pair[1]] == "meme":
@@ -22401,7 +22525,12 @@ def main_enmo(args):
                         pval_cont_lll[idx2][idx1][7] = "(Filter: motif similarity > %s)<br>" %(str(args.motif_sim_thr))
 
             c_all_fisher_pval += 1
-            if p_value <= cooc_pval_thr and avg_min_dist >= args.min_motif_dist:
+            or_plot_val = benchlib.get_cooc_effect(pair_stats_dic[(idx1, idx2)], args)
+            if p_value_plotted >= 1.0 or or_plot_val is None:
+                or_plot_val = 0.0
+            or_plot_ll[idx1][idx2] = or_plot_val
+            or_plot_ll[idx2][idx1] = or_plot_val
+            if p_value_plotted < 1.0:
                 c_sig_fisher_pval += 1
 
             pval_ll[idx1][idx2] = p_value_plotted
@@ -22421,7 +22550,7 @@ def main_enmo(args):
             con_table = con_table_dic[pair_str]
             perc_close_hits = pval_cont_lll[idx2][idx1][5]
 
-            COSOUT.write("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(mtf1, mtf2, str(con_table[0][0]), str(con_table[0][1]), str(con_table[1][0]), str(con_table[1][1]), str(p_value), avg_min_dist_str, perc_close_hits))
+            COSOUT.write("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s" %(mtf1, mtf2, str(con_table[0][0]), str(con_table[0][1]), str(con_table[1][0]), str(con_table[1][1]), str(p_value), avg_min_dist_str, perc_close_hits) + benchlib.get_cooc_stats_tsv_extra_cols(pair_stats_dic[(idx1, idx2)], cooc_passes) + "\n")
 
         COSOUT.close()
 
@@ -22437,9 +22566,7 @@ def main_enmo(args):
         args.c_sig_fisher_pval = c_sig_fisher_pval
         args.perc_sig_fisher_pval = perc_sig_fisher_pval
 
-        min_motif_dist_info = ""
-        if args.min_motif_dist > 0:
-            min_motif_dist_info = " + --min-motif-dist >= %i" %(args.min_motif_dist)
+        min_motif_dist_info = " " + benchlib.get_cooc_report_texts(args)[0].strip() if benchlib.get_cooc_report_texts(args)[0] else ""
 
         if args.cooc_pval_mode == 1:
             print("Number of significant co-occurrence p-values (BH corrected%s): %i (%.2f%%)" %(min_motif_dist_info, c_sig_fisher_pval, perc_sig_fisher_pval))
@@ -22520,6 +22647,8 @@ def main_enmo(args):
 
         # -log10 p-value transformation.
         benchlib.log_tf_df(df_pval, convert_zero_pv=True, rbp_list=sig_motif_ids_list)
+        if args.cooc_color_mode == 2:
+            df_pval = benchlib.get_cooc_or_df(or_plot_ll, sig_motif_ids_list)
 
 
 
@@ -25020,7 +25149,7 @@ def main_nemo(args):
         for i in range(len_motif_list):
             for j in range(len_motif_list):
                 # Storing [p-value_str, pair_str, table_str, correlation_str].
-                pval_cont_lll[i].append(["1.0", "-", "-", "-", "-", "-", "-", "", "", ""])  
+                pval_cont_lll[i].append(["1.0", "-", "-", "-", "-", "-", "-", "", "", "", "-", "-", "-", "-"])  
 
         motif_pairs = list(combinations(sig_motif_ids_list, 2))
         con_pval_dic = {}
@@ -25041,6 +25170,14 @@ def main_nemo(args):
         p_val_list = []  # Fisher exact test p-values.
 
         print("Compute co-occurrences between significant motif pairs ... ")
+
+        # Co-occurrence statistics for all pairs (Fisher, odds ratios, length-adjusted CMH, motif distances).
+        pair_stats_dic = benchlib.get_cooc_pair_stats(region_motif_binds_dic, rid2mtfidx2hcp_dic,
+                                                      [(mtf2idx_dic[sorted(pr)[0]], mtf2idx_dic[sorted(pr)[1]]) for pr in motif_pairs],
+                                                      reg_len_dic={reg_id: len(pos_seqs_dic[reg_id]) for reg_id in region_motif_binds_dic},
+                                                      max_motif_dist=args.max_motif_dist,
+                                                      alternative=fisher_alt_hypo)
+        or_plot_ll = [[0.0]*len(pval_ll) for _ in range(len(pval_ll))]
         for pair in motif_pairs:
             pair = list(pair)
             pair.sort()
@@ -25053,12 +25190,16 @@ def main_nemo(args):
             pair_str_dic[pair_str] = [pair[0], pair[1]]
 
             # avg_min_dist and perc_close_hits = "-" if no common hit regions.
-            table, avg_min_dist, perc_close_hits = benchlib.make_contingency_table_2x2_v2(
-                                                        region_motif_binds_dic, idx1, idx2,
-                                                        rid2mtfidx2hcp_dic,
-                                                        max_motif_dist=args.max_motif_dist)
-
-            odds_ratio, p_value = fisher_exact(table, alternative=fisher_alt_hypo)
+            st = pair_stats_dic[(idx1, idx2)]
+            table = st["table"]
+            avg_min_dist, perc_close_hits, or_str, perc_overlap_str, or_adj_str = benchlib.get_cooc_hover_strs(st)
+            odds_ratio = 2 ** st["log2_or"] if st["log2_or"] is not None else None
+            p_value = st["fisher_pval"]
+            if args.cooc_test == 2 and st["cmh_pval"] is not None:
+                p_value = st["cmh_pval"]
+            pval_cont_lll[idx2][idx1][10] = or_str
+            pval_cont_lll[idx2][idx1][12] = perc_overlap_str
+            pval_cont_lll[idx2][idx1][13] = or_adj_str
 
             con_table_dic[pair_str] = table
             table_str = str(table)
@@ -25111,7 +25252,7 @@ def main_nemo(args):
 
         # Update + filter p-values.
         COSOUT = open(cooc_stats_out, "w")
-        COSOUT.write("motif_id1\tmotif_id2\tc_1and2\tc_only2\tc_only1\tc_not1not2\tcooc_pval\tavg_min_dist\tperc_close_hits_%int\n" %(args.max_motif_dist))
+        COSOUT.write("motif_id1\tmotif_id2\tc_1and2\tc_only2\tc_only1\tc_not1not2\tcooc_pval\tmedian_min_dist\tperc_close_hits_%int" %(args.max_motif_dist) + benchlib.COOC_STATS_TSV_EXTRA_HEADER + "\n")
 
         pv_idx = 0
         c_all_fisher_pval = 0
@@ -25138,9 +25279,6 @@ def main_nemo(args):
             p_value_plotted = p_value
 
             avg_min_dist_str = pval_cont_lll[idx2][idx1][4]
-            avg_min_dist = 10000
-            if avg_min_dist_str != "-":
-                avg_min_dist = float(avg_min_dist_str)
 
             # Get sequence motif consensus sequences.
             conseq1 = "-"
@@ -25162,13 +25300,10 @@ def main_nemo(args):
             else:
                 assert False, "Invalid motif type: %s" %(id2type_dic[pair[1]])
 
-            if p_value > cooc_pval_thr:
+            cooc_passes, cooc_filter_info = benchlib.get_cooc_filter_status(p_value, cooc_pval_thr, pair_stats_dic[(idx1, idx2)], args)
+            if not cooc_passes:
                 p_value_plotted = 1.0
-                pval_cont_lll[idx2][idx1][7] = "(Filter: p-value > %s)<br>" %(str(cooc_pval_thr))
-            
-            if p_value <= cooc_pval_thr and avg_min_dist < args.min_motif_dist:
-                p_value_plotted = 1.0
-                pval_cont_lll[idx2][idx1][7] = "(Filter: mean minimum motif distance < %i)<br>" %(args.min_motif_dist)
+                pval_cont_lll[idx2][idx1][7] = cooc_filter_info
 
             if args.motif_sim_thr is not None:
                 if id2type_dic[pair[0]] == "meme" and id2type_dic[pair[1]] == "meme":
@@ -25179,7 +25314,12 @@ def main_nemo(args):
                         pval_cont_lll[idx2][idx1][7] = "(Filter: motif similarity > %s)<br>" %(str(args.motif_sim_thr))
 
             c_all_fisher_pval += 1
-            if p_value <= cooc_pval_thr and avg_min_dist >= args.min_motif_dist:
+            or_plot_val = benchlib.get_cooc_effect(pair_stats_dic[(idx1, idx2)], args)
+            if p_value_plotted >= 1.0 or or_plot_val is None:
+                or_plot_val = 0.0
+            or_plot_ll[idx1][idx2] = or_plot_val
+            or_plot_ll[idx2][idx1] = or_plot_val
+            if p_value_plotted < 1.0:
                 c_sig_fisher_pval += 1
 
             pval_ll[idx1][idx2] = p_value_plotted
@@ -25199,7 +25339,7 @@ def main_nemo(args):
             con_table = con_table_dic[pair_str]
             perc_close_hits = pval_cont_lll[idx2][idx1][5]
 
-            COSOUT.write("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(mtf1, mtf2, str(con_table[0][0]), str(con_table[0][1]), str(con_table[1][0]), str(con_table[1][1]), str(p_value), avg_min_dist_str, perc_close_hits))
+            COSOUT.write("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s" %(mtf1, mtf2, str(con_table[0][0]), str(con_table[0][1]), str(con_table[1][0]), str(con_table[1][1]), str(p_value), avg_min_dist_str, perc_close_hits) + benchlib.get_cooc_stats_tsv_extra_cols(pair_stats_dic[(idx1, idx2)], cooc_passes) + "\n")
 
         COSOUT.close()
 
@@ -25215,9 +25355,7 @@ def main_nemo(args):
         args.c_sig_fisher_pval = c_sig_fisher_pval
         args.perc_sig_fisher_pval = perc_sig_fisher_pval
 
-        min_motif_dist_info = ""
-        if args.min_motif_dist > 0:
-            min_motif_dist_info = " + --min-motif-dist >= %i" %(args.min_motif_dist)
+        min_motif_dist_info = " " + benchlib.get_cooc_report_texts(args)[0].strip() if benchlib.get_cooc_report_texts(args)[0] else ""
 
         if args.cooc_pval_mode == 1:
             print("Number of significant co-occurrence p-values (BH corrected%s): %i (%.2f%%)" %(min_motif_dist_info, c_sig_fisher_pval, perc_sig_fisher_pval))
@@ -25298,6 +25436,8 @@ def main_nemo(args):
 
         # -log10 p-value transformation.
         benchlib.log_tf_df(df_pval, convert_zero_pv=True, rbp_list=sig_motif_ids_list)
+        if args.cooc_color_mode == 2:
+            df_pval = benchlib.get_cooc_or_df(or_plot_ll, sig_motif_ids_list)
 
 
     """
