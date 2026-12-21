@@ -6199,6 +6199,570 @@ def output_target_reg_annot(target_genes_dic, gene_infos_file, target_reg_annot_
 
 ################################################################################
 
+def goa_get_run_kwargs(args):
+    """
+    Get GO enrichment analysis statistics settings from args, as keyword
+    arguments for run_go_analysis().
+
+    """
+    min_size = getattr(args, "goa_min_size", 10)
+    max_size = getattr(args, "goa_max_size", 500)
+    min_fold = getattr(args, "goa_min_fold", None)
+    cluster_sim = getattr(args, "goa_cluster_sim", 0.8)
+    assert min_size is None or min_size >= 0, "--goa-min-size expected to be >= 0"
+    assert max_size is None or max_size >= 0, "--goa-max-size expected to be >= 0"
+    if min_size and max_size:
+        assert min_size <= max_size, "--goa-min-size expected to be <= --goa-max-size"
+    assert min_fold is None or min_fold > 0, "--goa-min-fold expected to be > 0"
+    assert cluster_sim is None or 0 <= cluster_sim <= 1, "--goa-cluster-sim expected to be between 0 and 1"
+    return {"min_term_size": min_size if min_size else None,
+            "max_term_size": max_size if max_size else None,
+            "min_fold": min_fold,
+            "len_corr": getattr(args, "goa_len_corr", False),
+            "cluster_sim": cluster_sim}
+
+
+################################################################################
+
+def goa_set_bound_background(all_target_genes_dic, background_genes_dic):
+    """
+    Get new background genes dictionary for GOA restricted to target genes
+    with motif hits: all target genes (before motif hit filtering) which are
+    also in the (standard) background. Values are taken from
+    background_genes_dic (gene names).
+
+    >>> goa_set_bound_background({"g1": 1, "g2": 1, "g9": 1}, {"g1": "A", "g2": "B", "g3": "C"})
+    Use all target genes (before motif hit filtering) as background genes (--goa-cooc-bg 1) ... 
+    # of background genes: 2
+    {'g1': 'A', 'g2': 'B'}
+
+    """
+    new_bg_dic = {}
+    for gid in all_target_genes_dic:
+        if gid in background_genes_dic:
+            new_bg_dic[gid] = background_genes_dic[gid]
+    print("Use all target genes (before motif hit filtering) as background genes (--goa-cooc-bg 1) ... ")
+    print("# of background genes: %i" %(len(new_bg_dic)))
+    assert new_bg_dic, "no background genes left for --goa-cooc-bg 1. Use --goa-cooc-bg 2"
+    return new_bg_dic
+
+
+################################################################################
+
+def goa_get_gene_len_dic(gid2gio_dic=None, use_tr_len=False,
+                         tr_len_dic=None, tr2gid_dic=None):
+    """
+    Get gene ID -> length dictionary, used for GOA gene length bias
+    statistics and correction.
+
+    gid2gio_dic:
+        If given, use genomic gene length (gene end - gene start + 1).
+    use_tr_len:
+        If True, use maximum transcript length (exonic, i.e. mature
+        transcript length) over all transcripts of a gene from gid2gio_dic
+        (genomic gene length if no transcript lengths stored).
+    tr_len_dic:
+        Transcript ID -> searched region length. Use maximum length over
+        transcripts of a gene (requires tr2gid_dic).
+
+    >>> class G: pass
+    >>> g = G(); g.gene_s = 101; g.gene_e = 300
+    >>> goa_get_gene_len_dic(gid2gio_dic={"g1": g})
+    {'g1': 200}
+    >>> g.tr_lengths = [50, 120]
+    >>> goa_get_gene_len_dic(gid2gio_dic={"g1": g}, use_tr_len=True)
+    {'g1': 120}
+    >>> goa_get_gene_len_dic(tr_len_dic={"t1": 50, "t2": 80, "t3": 20}, tr2gid_dic={"t1": "g1", "t2": "g1", "t3": "g2"})
+    {'g1': 80, 'g2': 20}
+
+    """
+    gene_len_dic = {}
+    if tr_len_dic is not None:
+        assert tr2gid_dic is not None, "tr_len_dic requires tr2gid_dic"
+        for tid in tr_len_dic:
+            if tid not in tr2gid_dic:
+                continue
+            gid = tr2gid_dic[tid]
+            gene_len_dic[gid] = max(gene_len_dic.get(gid, 0), tr_len_dic[tid])
+    elif gid2gio_dic is not None:
+        for gid in gid2gio_dic:
+            gio = gid2gio_dic[gid]
+            tr_lengths = getattr(gio, "tr_lengths", None)
+            if use_tr_len and tr_lengths:
+                gene_len_dic[gid] = max(tr_lengths)
+            else:
+                gene_len_dic[gid] = gio.gene_e - gio.gene_s + 1
+    return gene_len_dic
+
+
+################################################################################
+
+def goa_get_obo_version(obo_file):
+    """
+    Get GO release info (data-version line) from GO DAG obo file header.
+
+    """
+    version_str = "-"
+    with open(obo_file) as f:
+        for i, line in enumerate(f):
+            if line.startswith("data-version:"):
+                version_str = line.strip().split(":", 1)[1].strip()
+                version_str = re.sub(r"^releases/", "", version_str)
+                break
+            if line.startswith("[Term]") or i > 50:
+                break
+    return version_str
+
+
+################################################################################
+
+def goa_length_bias_stats(target_genes, background_genes, gene_len_dic,
+                          n_bins=10):
+    """
+    Get gene length bias statistics for GOA target genes (relative to
+    background genes).
+
+    Returns dictionary with median lengths of target + background genes,
+    their ratio, the fraction of background genes that are target genes per
+    length decile (shortest to longest), and the Spearman correlation between
+    gene length and being a target gene, or None if lengths missing.
+
+    >>> tg = ["g%i" % i for i in range(50, 100)]
+    >>> bg = ["g%i" % i for i in range(100)]
+    >>> gl = {"g%i" % i: i + 1 for i in range(100)}
+    >>> s = goa_length_bias_stats(tg, bg, gl)
+    >>> s["med_len_target"], s["med_len_bg"], s["bin_frac"][0], s["bin_frac"][-1]
+    (75.5, 50.5, 0.0, 1.0)
+
+    """
+    bg = [g for g in background_genes if g in gene_len_dic]
+    if len(bg) < 2*n_bins:
+        return None
+    tg_set = set(target_genes)
+    lens = np.array([gene_len_dic[g] for g in bg], dtype=float)
+    y = np.array([g in tg_set for g in bg], dtype=float)
+    if y.sum() == 0:
+        return None
+    med_t = float(np.median(lens[y == 1]))
+    med_bg = float(np.median(lens))
+    # Decile bins by rank (ties broken by order).
+    ranks = np.argsort(np.argsort(lens, kind="stable"), kind="stable")
+    bins = (ranks * n_bins) // len(lens)
+    bin_frac = [float(y[bins == b].mean()) for b in range(n_bins)]
+    from scipy.stats import spearmanr
+    rho = float(spearmanr(lens, y)[0])
+    return {"med_len_target": med_t,
+            "med_len_bg": med_bg,
+            "len_ratio": med_t / med_bg if med_bg > 0 else None,
+            "bin_frac": bin_frac,
+            "rho": rho,
+            "c_genes_with_len": len(bg)}
+
+
+################################################################################
+
+def goa_get_pwf(target_genes, background_genes, gene_len_dic, n_bins=20):
+    """
+    Get probability weighting function (PWF) values for background genes,
+    i.e., the probability of a gene to be a target gene as a function of its
+    length (like GOseq, but estimated via length quantile bins instead of a
+    monotonic spline fit, since binding probability often decreases again
+    for the longest genes). Genes without length get the overall target
+    gene fraction.
+
+    Returns numpy array of PWF values (same order as background_genes).
+
+    >>> bg = ["g%i" % i for i in range(40)]
+    >>> gl = {"g%i" % i: i + 1 for i in range(40)}
+    >>> pwf = goa_get_pwf(bg[20:], bg, gl, n_bins=2)
+    >>> float(pwf[0]), float(pwf[-1])
+    (0.0, 1.0)
+
+    """
+    tg_set = set(target_genes)
+    y = np.array([g in tg_set for g in background_genes], dtype=float)
+    pwf = np.full(len(background_genes), y.mean())
+    has_len = np.array([g in gene_len_dic for g in background_genes])
+    if has_len.sum() < 2*n_bins:
+        return pwf
+    lens = np.array([gene_len_dic[g] for g in background_genes if g in gene_len_dic], dtype=float)
+    yl = y[has_len]
+    ranks = np.argsort(np.argsort(lens, kind="stable"), kind="stable")
+    bins = (ranks * n_bins) // len(lens)
+    bin_frac = np.array([yl[bins == b].mean() for b in range(n_bins)])
+    pwf[has_len] = bin_frac[bins]
+    return pwf
+
+
+################################################################################
+
+def goa_wallenius_pval(k, K, n, N, odds):
+    """
+    Two-sided p-value for observing k target genes in a GO term with K genes
+    (n target genes, N background genes), under Wallenius' non-central
+    hypergeometric distribution with given odds (ratio of mean PWF of genes
+    in term vs. genes not in term, as in GOseq). The tail is summed via the
+    probability mass function to keep precision for small p-values.
+    Two-sided p-value = 2 * min(upper tail, lower tail), capped at 1.
+
+    Returns (p-value, expected number of target genes in term).
+
+    >>> p, e = goa_wallenius_pval(120, 500, 2700, 23000, 1.0)
+    >>> "%.3e" % p, round(e, 1)
+    ('1.647e-14', 58.7)
+
+    """
+    from scipy.stats import nchypergeom_wallenius
+    if K == 0 or K == N or n == 0 or n == N:
+        return 1.0, n * K / N if N else 0.0
+    odds = max(odds, 1e-6)
+    kmin = max(0, n - (N - K))
+    kmax = min(K, n)
+    exp_k = float(nchypergeom_wallenius.mean(N, K, n, odds))
+    if k >= exp_k:
+        x = np.arange(k, kmax + 1)
+    else:
+        x = np.arange(kmin, k + 1)
+    p = float(np.sum(nchypergeom_wallenius.pmf(x, N, K, n, odds)))
+    p = min(1.0, 2 * p)
+    return p, exp_k
+
+
+################################################################################
+
+def goa_get_effect_sizes(k, n, K, N, exp_k=None):
+    """
+    Get GO term effect sizes: fold enrichment (observed / expected target
+    genes in term; expected = n*K/N, or exp_k if given, e.g. from length
+    corrected null), log2 odds ratio (Haldane-Anscombe corrected, +0.5 on
+    all cells) with 95% confidence interval.
+
+    2x2 table: target genes in term (k), target genes not in term (n-k),
+    non-target genes in term (K-k), non-target genes not in term.
+
+    >>> goa_get_effect_sizes(20, 100, 100, 1000)
+    (2.0, 1.376, 0.602, 2.15)
+    >>> goa_get_effect_sizes(20, 100, 100, 1000, exp_k=16)
+    (1.25, 1.376, 0.602, 2.15)
+
+    """
+    if exp_k is None:
+        exp_k = n * K / N if N else 0.0
+    fold = k / exp_k if exp_k > 0 else float("nan")
+    a = k + 0.5
+    b = n - k + 0.5
+    c = K - k + 0.5
+    d = N - K - (n - k) + 0.5
+    log2_or = log2((a * d) / (b * c))
+    se = (1/a + 1/b + 1/c + 1/d) ** 0.5 / log(2)
+    return (round(fold, 3), round(log2_or, 3),
+            round(log2_or - 1.96 * se, 3), round(log2_or + 1.96 * se, 3))
+
+
+################################################################################
+
+def goa_cluster_terms(term_ids, term_genes_list, term_groups, sim_thr=0.8):
+    """
+    Cluster GO terms by overlap of their (target) gene sets, using greedy
+    leader clustering: terms are expected to be sorted by significance (most
+    significant first). Each term joins the cluster of the first (i.e., most
+    significant) cluster representative of the same group (e.g. class +
+    enrichment direction) which contains >= sim_thr of the term's target
+    genes (|term & rep| / |term|), otherwise it starts a new cluster and 
+    becomes its representative. I.e., terms whose target genes are (largely)
+    contained in the representative's target genes (e.g. more specific child
+    terms) join its cluster. Terms without target genes are not clustered.
+
+    Returns list of cluster IDs (1-based, numbered in order of
+    representatives) and list of cluster representative term IDs.
+
+    >>> ids = ["A", "B", "C", "D", "E", "F"]
+    >>> genes = [{1, 2, 3, 4, 5, 6}, {1, 2, 3}, {7, 8}, {1, 2}, {1, 7, 8, 9}, set()]
+    >>> goa_cluster_terms(ids, genes, ["e", "e", "e", "p", "e", "e"], sim_thr=0.8)
+    ([1, 1, 2, 3, 4, 5], ['A', 'A', 'C', 'D', 'E', 'F'])
+
+    """
+    reps = []  # (rep index, group, gene set, cluster ID)
+    cluster_ids = []
+    rep_ids = []
+    for i, tid in enumerate(term_ids):
+        genes = term_genes_list[i]
+        assigned = False
+        if genes:
+            for rep_idx, grp, rep_genes, cid in reps:
+                if grp != term_groups[i] or not rep_genes:
+                    continue
+                if len(genes & rep_genes) / len(genes) >= sim_thr:
+                    cluster_ids.append(cid)
+                    rep_ids.append(term_ids[rep_idx])
+                    assigned = True
+                    break
+        if not assigned:
+            cid = len(reps) + 1
+            reps.append((i, term_groups[i], genes, cid))
+            cluster_ids.append(cid)
+            rep_ids.append(tid)
+    return cluster_ids, rep_ids
+
+
+################################################################################
+
+def goa_get_results_md(args, goa_results_df, goa_stats_dic,
+                       table_intro="GO enrichment analysis results.",
+                       target_info="",
+                       goa_results_tsv="goa_results.tsv"):
+    """
+    Get GOA results section markdown/HTML (used by HTML reports of search,
+    batch, searchrna, searchlongrna, and goa mode), including GOA settings
+    (GO release, mapping file, gene counts, tested terms), gene length bias
+    statistics, and results table (by default only GO term cluster
+    representatives).
+
+    table_intro:
+        Table caption start.
+    target_info:
+        Additional info on how target genes were selected.
+
+    """
+
+    mdtext = ""
+
+    if not goa_stats_dic or "c_target_genes_goa" not in goa_stats_dic:
+        if goa_stats_dic and "c_target_genes_pre_filter" in goa_stats_dic:
+            mdtext += """
+
+No significant GO terms found due to no GO IDs associated with target genes. # of initial target genes: %i.
+
+&nbsp;
+
+""" %(goa_stats_dic["c_target_genes_pre_filter"])
+        return mdtext
+
+    filter_purified = getattr(args, "goa_filter_purified", False)
+    max_child = getattr(args, "goa_max_child", None)
+    min_depth = getattr(args, "goa_min_depth", None)
+    html_all = getattr(args, "goa_html_all", False)
+    len_corr = goa_stats_dic.get("len_corr", False)
+    cluster_sim = goa_stats_dic.get("cluster_sim", None)
+    has_clusters = isinstance(goa_results_df, pd.DataFrame) and "cluster" in goa_results_df.columns
+
+    """
+    GOA settings / reproducibility info.
+
+    """
+    obo_mode_info = {1: "downloaded", 2: "local file", 3: "provided via --goa-obo-file"}
+    test_info = "Fisher's exact test"
+    if goa_stats_dic.get("len_corr_failed", False):
+        test_info = "Fisher's exact test (--goa-len-corr was set, but gene length correction was not applied due to missing gene lengths or too few background genes (< 20))"
+    if len_corr:
+        test_info = "Wallenius non-central hypergeometric test, correcting for gene length bias (--goa-len-corr)"
+    size_info = []
+    if goa_stats_dic.get("min_term_size"):
+        size_info.append(">= %i" %(goa_stats_dic["min_term_size"]))
+    if goa_stats_dic.get("max_term_size"):
+        size_info.append("<= %i" %(goa_stats_dic["max_term_size"]))
+    size_str = "all GO terms with annotated background genes"
+    if size_info:
+        size_str = "GO terms with %s annotated background genes (--goa-min-size, --goa-max-size; filter applied before multiple testing correction)" %(" and ".join(size_info))
+    cooc_bg_info = ""
+    goa_cooc_bg = getattr(args, "goa_cooc_bg", None)
+    restricted = (getattr(args, "goa_cooc_mode", 1) in [2, 3]) or getattr(args, "goa_only_cooc", False)
+    if goa_cooc_bg is not None and restricted:
+        if goa_cooc_bg == 1:
+            cooc_bg_info = " Background genes are all target genes before motif hit filtering (--goa-cooc-bg 1), i.e., the test reports GO terms where genes with motif hits differ from all target genes."
+        else:
+            cooc_bg_info = " Background genes are all genes (--goa-cooc-bg 2), i.e., results mostly reflect the target genes in general, not specifically the ones with motif hits."
+
+    mdtext += """
+**GOA settings:** GO release: %s (%s). Gene ID to GO ID mapping: %s. # of target genes: %i, of which %i have no GO annotation (not used). # of target genes used: %i. # of background genes used: %i.%s Tested: %s (%i of %i terms). Test: %s, BH multiple testing correction, corrected p-value threshold = %s.%s
+
+""" %(goa_stats_dic.get("go_release", "-"), obo_mode_info.get(getattr(args, "goa_obo_mode", 1), "-"),
+      goa_stats_dic.get("gid2go_file", "-"),
+      goa_stats_dic.get("c_target_genes_pre_filter", goa_stats_dic["c_target_genes_goa"]), goa_stats_dic.get("c_target_genes_no_go", 0),
+      goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"], cooc_bg_info,
+      size_str, goa_stats_dic.get("c_terms_tested", 0), goa_stats_dic.get("c_terms_all", 0),
+      test_info, str(goa_stats_dic["pval_thr"]),
+      (" Significant terms with fold enrichment < %s (or > 1/%s for purified terms) were removed (--goa-min-fold, # removed: %i)." %(str(goa_stats_dic["min_fold"]), str(goa_stats_dic["min_fold"]), goa_stats_dic.get("c_sig_fold_filtered", 0))) if goa_stats_dic.get("min_fold") else "")
+
+    """
+    Gene length bias.
+
+    """
+    len_bias = goa_stats_dic.get("len_bias", None)
+    if len_bias:
+        ratio = len_bias["len_ratio"]
+        mdtext += '<table style="max-width: 1200px; border-collapse: collapse; line-height: 0.9;">' + "\n"
+        mdtext += "<thead>\n<tr>\n<th>Median length targets</th>\n<th>Median length background</th>\n<th>Ratio</th>\n<th>Spearman rho</th>\n"
+        for b in range(len(len_bias["bin_frac"])):
+            mdtext += "<th>D%i</th>\n" %(b + 1)
+        mdtext += "</tr>\n</thead>\n<tbody>\n<tr>\n"
+        mdtext += "<td>%s</td>\n<td>%s</td>\n<td>%.2f</td>\n<td>%.3f</td>\n" %(f"{len_bias['med_len_target']:,.0f}", f"{len_bias['med_len_bg']:,.0f}", ratio, len_bias["rho"])
+        for frac in len_bias["bin_frac"]:
+            mdtext += "<td>%.3f</td>\n" %(frac)
+        mdtext += "</tr>\n</tbody>\n</table>\n"
+        mdtext += """
+
+**Table:** Gene length bias of target genes. Median length of target and background genes (nt), their ratio, Spearman correlation between gene length and being a target gene, and the fraction of background genes that are target genes, per gene length decile (D1: shortest 10% of background genes, D10: longest 10%). Longer genes have a higher chance to contain binding sites or motif hits, so GO terms associated with long genes can appear enriched irrespective of binding preferences.
+"""
+        if not len_corr and ratio is not None and (ratio >= 1.5 or ratio <= 1/1.5):
+            mdtext += """
+**Warning:** target genes show a considerable gene length bias (median length ratio = %.2f). Consider correcting for it via --goa-len-corr. Since only expressed genes can be bound, also consider providing a list of expressed genes as background (--goa-bg-gene-list).
+""" %(ratio)
+        elif len_corr:
+            mdtext += """
+Gene length bias is corrected for (--goa-len-corr). Column **Fold** reports fold enrichment relative to the length-corrected expectation.
+"""
+        mdtext += "\n&nbsp;\n\n"
+
+    """
+    Results table.
+
+    """
+    c_goa_results = 0
+    if isinstance(goa_results_df, pd.DataFrame) and not goa_results_df.empty:
+        c_goa_results = len(goa_results_df)
+
+    filter_purified_info = " GO terms with significantly higher and lower concentration ([e,p]) in study group are shown."
+    filter_purified_info2 = "significant"
+    if filter_purified and c_goa_results:
+        filter_purified_info = " Only GO terms with significantly higher concentration in study group are shown."
+        filter_purified_info2 = "significantly enriched"
+        c_goa_results = len(goa_results_df[goa_results_df["enrichment"] == "e"])
+    filter_further_info = ""
+    if max_child is not None: 
+        filter_further_info += " Only GO terms with <= %i children are shown." %(max_child)
+    if min_depth is not None:
+        filter_further_info += " Only GO terms with >= %i depth are shown." %(min_depth)
+    if filter_further_info:
+        filter_further_info += " Note that additional filters (children + depth) can result in an empty table."
+
+    if c_goa_results == 0:
+        mdtext += """
+
+No %s GO terms found given p-value threshold of %s. # of target genes used for GOA: %i. # of background genes used for GOA: %i.
+
+&nbsp;
+
+""" %(filter_purified_info2, str(goa_stats_dic["pval_thr"]), goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"])
+        return mdtext
+
+    # Select rows to show.
+    show_rows = []
+    seen_clusters = {}
+    cluster2terms_dic = defaultdict(list)
+    if has_clusters:
+        for _, row in goa_results_df.iterrows():
+            cluster2terms_dic[row["cluster"]].append(row["term"])
+    for _, row in goa_results_df.iterrows():
+        if filter_purified and row["enrichment"] == "p":
+            continue
+        if max_child is not None and row["n_children"] > max_child:
+            continue
+        if min_depth is not None and row["depth"] < min_depth:
+            continue
+        if has_clusters and not html_all:
+            if row["cluster"] in seen_clusters:
+                continue
+            seen_clusters[row["cluster"]] = 1
+        show_rows.append(row)
+
+    cluster_info = ""
+    if has_clusters:
+        c_clusters = len(set(goa_results_df[goa_results_df["enrichment"] == "e"]["cluster"])) if filter_purified else len(cluster2terms_dic)
+        cluster_info = " Significant GO terms were clustered by overlap of their target genes (a term joins the cluster of a more significant representative if >= %s of its target genes are also target genes of the representative; same class and direction [e,p]; --goa-cluster-sim), resulting in %i clusters." %(str(cluster_sim), c_clusters)
+        if not html_all:
+            cluster_info += " For each cluster, only the most significant GO term (passing the table filters) is shown (column **# terms**: cluster size; hover over it to see the other terms of the cluster). Use --goa-html-all to show all terms."
+    tsv_info = " All significant GO terms (unfiltered, incl. cluster assignments and target gene lists) are stored in *%s*." %(goa_results_tsv)
+
+    mdtext += """
+**Table:** %s # of %s GO terms found: %i. # of target genes used for GOA: %i. # of background genes used for GOA: %i.
+%s %s%s%s%s
+
+""" %(table_intro, filter_purified_info2, c_goa_results, goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"], target_info, filter_purified_info, filter_further_info, cluster_info, tsv_info)
+
+    fold_col = "fold_len_adj" if (len_corr and "fold_len_adj" in goa_results_df.columns) else "fold"
+
+    mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.9;">' + "\n"
+    mdtext += "<thead>\n"
+    mdtext += "<tr>\n"
+    mdtext += "<th>GO</th>\n"
+    mdtext += "<th>Term</th>\n"
+    mdtext += "<th>Class</th>\n"
+    mdtext += "<th>p-value</th>\n"
+    mdtext += "<th>[e,p]</th>\n"
+    mdtext += "<th>Fold</th>\n"
+    mdtext += "<th>log2 OR (95% CI)</th>\n"
+    mdtext += "<th># genes</th>\n"
+    mdtext += "<th>Term size</th>\n"
+    mdtext += "<th>% genes</th>\n"
+    mdtext += "<th>Depth</th>\n"
+    mdtext += "<th># child</th>\n"
+    if has_clusters:
+        mdtext += "<th>Cluster</th>\n"
+        if not html_all:
+            mdtext += "<th># terms</th>\n"
+    mdtext += "</tr>\n"
+    mdtext += "</thead>\n"
+    mdtext += "<tbody>\n"
+
+    class2short_dic = {"biological_process": "BP", "molecular_function": "MF", "cellular_component": "CC"}
+
+    for row in show_rows:
+        mdtext += '<tr>' + "\n"
+        mdtext += "<td>" + row["GO"] + "</td>\n"
+        mdtext += "<td>" + row["term"] + "</td>\n"
+        mdtext += '<td title="%s">%s</td>\n' %(row["class"], class2short_dic.get(row["class"], row["class"]))
+        mdtext += "<td>" + str(row["p_corr"]) + "</td>\n"
+        mdtext += "<td>" + row["enrichment"] + "</td>\n"
+        mdtext += "<td>" + str(row[fold_col]) + "</td>\n"
+        mdtext += '<td sorttable_customkey="%s" style="white-space: nowrap;">%.2f (%.2f, %.2f)</td>\n' %(str(row["log2_or"]), row["log2_or"], row["log2_or_ci_low"], row["log2_or_ci_up"])
+        mdtext += "<td>" + str(row["n_genes"]) + "</td>\n"
+        mdtext += "<td>" + str(row["n_bg_genes"]) + "</td>\n"
+        mdtext += "<td>" + str(row["perc_genes"]) + "</td>\n"
+        mdtext += "<td>" + str(row["depth"]) + "</td>\n"
+        mdtext += "<td>" + str(row["n_children"]) + "</td>\n"
+        if has_clusters:
+            mdtext += "<td>" + str(row["cluster"]) + "</td>\n"
+            if not html_all:
+                others = [t for t in cluster2terms_dic[row["cluster"]] if t != row["term"]]
+                title = "; ".join(others[:25])
+                if len(others) > 25:
+                    title += "; ... (%i more)" %(len(others) - 25)
+                title = title.replace('"', "&quot;")
+                mdtext += '<td title="%s">%s</td>\n' %(title, str(row["cluster_size"]))
+        mdtext += '</tr>' + "\n"
+
+    mdtext += '</tbody>' + "\n"
+    mdtext += '</table>' + "\n"
+
+    mdtext += "\nColumn IDs have the following meanings: "
+    mdtext += "**GO** &rarr; gene ontology (GO) ID, "
+    mdtext += "**Term** &rarr; GO term / name, "
+    mdtext += "**Class** &rarr; GO term class (BP: biological_process, MF: molecular_function, CC: cellular_component), "
+    mdtext += "**p-value** &rarr; multiple testing corrected (BH) p-value, "
+    mdtext += "**[e,p]** &rarr; e: enriched, i.e., GO term with significantly higher concentration, p: purified, GO term with significantly lower concentration), "
+    if len_corr:
+        mdtext += "**Fold** &rarr; fold enrichment, i.e., observed / expected number of target genes in GO term, with expected number from length-corrected null (Wallenius), "
+    else:
+        mdtext += "**Fold** &rarr; fold enrichment, i.e., observed / expected number of target genes in GO term (expected = # target genes * term size / # background genes), "
+    mdtext += "**log2 OR (95% CI)** &rarr; log2 odds ratio of target genes being annotated to GO term vs. background genes (Haldane-Anscombe corrected) with 95% confidence interval, "
+    mdtext += "**# genes** &rarr; number of target genes associated with GO term, "
+    mdtext += "**Term size** &rarr; number of background genes associated with GO term, "
+    mdtext += "**% genes** &rarr; percentage of target genes associated with GO term, "
+    mdtext += "**Depth** &rarr; depth / level of GO term in GO hierarchy (the higher number, the more specific), "
+    mdtext += "**# child** &rarr; number of GO term children"
+    if has_clusters:
+        mdtext += ", **Cluster** &rarr; GO term cluster ID (terms with overlapping target genes)"
+        if not html_all:
+            mdtext += ", **# terms** &rarr; number of significant GO terms in cluster"
+    mdtext += ".\n"
+    mdtext += "\n&nbsp;\n"
+
+    return mdtext
+
+
+################################################################################
+
 def run_go_analysis(target_genes_dic, background_genes_dic, 
                     gid2go_file, out_folder,
                     pval_thr=0.05,
@@ -6207,7 +6771,13 @@ def run_go_analysis(target_genes_dic, background_genes_dic,
                     stats_dic=None,
                     propagate_counts=True,
                     store_gene_names=True,
-                    goa_obo_file=False):
+                    goa_obo_file=False,
+                    gene_len_dic=None,
+                    len_corr=False,
+                    min_term_size=10,
+                    max_term_size=500,
+                    min_fold=None,
+                    cluster_sim=0.8):
 
     """
     Run GO enrichment analysis for target genes, using goatools:
@@ -6222,6 +6792,24 @@ def run_go_analysis(target_genes_dic, background_genes_dic,
     store_gene_names:
         If True, use values of background_genes_dic (which are their gene names),
         instead of gene IDs in dataframe.
+    gene_len_dic:
+        Gene ID -> length dictionary. If given, gene length bias statistics
+        are calculated (stored in stats_dic).
+    len_corr:
+        If True (requires gene_len_dic), correct for gene length bias using
+        Wallenius non-central hypergeometric test (GOseq-like) instead of
+        Fisher's exact test.
+    min_term_size, max_term_size:
+        Only test GO terms with min_term_size <= # background genes <= 
+        max_term_size (None to disable). Applied before BH correction.
+    min_fold:
+        Minimum fold enrichment for significant terms to be reported 
+        (purified terms: fold <= 1 / min_fold). Uses length-adjusted fold
+        enrichment if len_corr.
+    cluster_sim:
+        Cluster significant GO terms by containment of target gene sets in
+        more significant cluster representatives (fraction >= cluster_sim).
+        Set to 0 / None to disable.
     
     """
 
@@ -6258,6 +6846,9 @@ def run_go_analysis(target_genes_dic, background_genes_dic,
     print("Load GO DAG file ...")
     go_dag = GODag(godag_obo_file)
 
+    stats_dic["go_release"] = goa_get_obo_version(godag_obo_file)
+    stats_dic["gid2go_file"] = os.path.basename(gid2go_file)
+
     # Check if gene IDs have version numbers.
     id_has_version = False
     version_pattern = re.compile(r"\.\d+$")
@@ -6283,21 +6874,26 @@ def run_go_analysis(target_genes_dic, background_genes_dic,
 
     # Remove version numbers for GOA.
     print("Filter to keep only genes with associated GO IDs ...")
-    target_genes = []
-    for gene_id in target_genes_dic:
-        if id_has_version:
-            gene_id = re.sub(r"\.\d+$", "", gene_id)
-        if gene_id in gid2go_dic:  # Can only work with genes that have associated GO terms.
-            target_genes.append(gene_id)
     background_genes = []
     gid2gn_dic = {}
+    new_gene_len_dic = {}
     for gene_id in background_genes_dic:
         new_gene_id = gene_id
         if id_has_version:
             new_gene_id = re.sub(r"\.\d+$", "", gene_id)
         gid2gn_dic[new_gene_id] = background_genes_dic[gene_id]
+        if gene_len_dic and gene_id in gene_len_dic:
+            new_gene_len_dic[new_gene_id] = gene_len_dic[gene_id]
         if new_gene_id in gid2go_dic:
             background_genes.append(new_gene_id)
+    background_genes_set = set(background_genes)
+    target_genes = []
+    for gene_id in target_genes_dic:
+        if id_has_version:
+            gene_id = re.sub(r"\.\d+$", "", gene_id)
+        # Can only work with genes that have associated GO terms (and are part of background).
+        if gene_id in gid2go_dic and gene_id in background_genes_set:
+            target_genes.append(gene_id)
 
     assert target_genes, "No target genes left after filtering for GO terms. Make sure to provide --gtf with compatible gene IDs (internal IDs are ENSEMBL style gene IDs). Alternatively, provide gene ID to GO ID mapping file via --goa-gene2go-file"
     assert background_genes, "No background genes left after filtering for GO terms. Make sure to provide --gtf with compatible gene IDs (internal IDs are ENSEMBL style gene IDs). Alternatively, provide gene ID to GO ID mapping file via --goa-gene2go-file"
@@ -6307,6 +6903,30 @@ def run_go_analysis(target_genes_dic, background_genes_dic,
 
     stats_dic["c_target_genes_goa"] = len(target_genes)
     stats_dic["c_background_genes_goa"] = len(background_genes)
+    stats_dic["c_target_genes_no_go"] = len(target_genes_dic) - len(target_genes)
+    stats_dic["min_term_size"] = min_term_size
+    stats_dic["max_term_size"] = max_term_size
+    stats_dic["min_fold"] = min_fold
+    stats_dic["len_corr"] = False
+    stats_dic["cluster_sim"] = cluster_sim
+    stats_dic["len_bias"] = None
+
+    # Gene length bias statistics.
+    pwf = None
+    if new_gene_len_dic:
+        len_bias = goa_length_bias_stats(target_genes, background_genes, new_gene_len_dic)
+        stats_dic["len_bias"] = len_bias
+        if len_bias:
+            print("Median length of target genes: %.0f, background genes: %.0f (ratio: %.2f, Spearman rho: %.3f)" %(len_bias["med_len_target"], len_bias["med_len_bg"], len_bias["len_ratio"], len_bias["rho"]))
+        if len_corr and len_bias:
+            # Number of length bins for PWF (~>= 100 background genes per bin, max 20).
+            n_pwf_bins = min(20, max(2, len_bias["c_genes_with_len"] // 100))
+            pwf = goa_get_pwf(target_genes, background_genes, new_gene_len_dic, n_bins=n_pwf_bins)
+            stats_dic["len_corr"] = True
+            print("Correct for gene length bias (Wallenius non-central hypergeometric test) ...")
+    if len_corr and pwf is None:
+        print("WARNING: gene length correction requested, but gene lengths missing or too few background genes with lengths (< 20). Using Fisher's exact test ... ")
+        stats_dic["len_corr_failed"] = True
 
     # Namespace short to long name mapping.
     ns2name_dic = {
@@ -6322,11 +6942,92 @@ def run_go_analysis(target_genes_dic, background_genes_dic,
         go_dag,             # GO directed acyclic graph.
         propagate_counts=propagate_counts,
         alpha=0.05,
-        methods=['fdr_bh']  # Multiple testing correction method.
+        methods=['fdr_bh'],  # Multiple testing correction method (re-done below on tested terms).
+        log=None
     )
 
     # Run GO enrichment analysis.
-    goea_results_all = goeaobj.run_study(target_genes)
+    goea_results_all = goeaobj.run_study(target_genes, prt=None)
+
+    # Select tested terms (term size filter), compute p-values + effect sizes.
+    bg_idx_dic = {g: i for i, g in enumerate(background_genes)}
+    pwf_sum = float(pwf.sum()) if pwf is not None else None
+    tested = []  # (res, p, exp_k)
+    c_terms_all = 0
+    for res in goea_results_all:
+        if res.GO in excluded_terms:
+            continue
+        K = res.pop_count
+        if K == 0:
+            continue
+        c_terms_all += 1
+        if min_term_size is not None and K < min_term_size:
+            continue
+        if max_term_size is not None and K > max_term_size:
+            continue
+        exp_k = None
+        p = res.p_uncorrected
+        if pwf is not None:
+            idx = [bg_idx_dic[g] for g in res.pop_items if g in bg_idx_dic]
+            pwf_in = float(pwf[idx].sum())
+            N = res.pop_n
+            mean_in = pwf_in / K
+            mean_out = (pwf_sum - pwf_in) / (N - K) if N > K else 0.0
+            odds = mean_in / mean_out if mean_out > 0 else 1.0
+            p, exp_k = goa_wallenius_pval(res.study_count, K, res.study_n, N, odds)
+        tested.append([res, p, exp_k])
+
+    stats_dic["c_terms_all"] = c_terms_all
+    stats_dic["c_terms_tested"] = len(tested)
+    print("# of GO terms with background genes: %i, # tested (after term size filter): %i" %(c_terms_all, len(tested)))
+
+    pvals_corr = []
+    if tested:
+        pvals_corr = false_discovery_control([max(min(t[1], 1.0), 0.0) for t in tested], method="bh")
+
+    sig_rows = []
+    stats_dic["c_sig_go_terms_e"] = 0
+    stats_dic["c_sig_go_terms_p"] = 0
+    stats_dic["c_sig_fold_filtered"] = 0
+
+    for i, (res, p, exp_k) in enumerate(tested):
+
+        p_corrected = float(pvals_corr[i])
+        if p_corrected > pval_thr:
+            continue
+
+        k = res.study_count
+        n = res.study_n
+        K = res.pop_count
+        N = res.pop_n
+        fold, log2_or, or_ci_low, or_ci_up = goa_get_effect_sizes(k, n, K, N)
+        fold_adj = None
+        if exp_k is not None:
+            fold_adj = goa_get_effect_sizes(k, n, K, N, exp_k=exp_k)[0]
+            enrichment = "e" if k >= exp_k else "p"
+        else:
+            enrichment = res.enrichment  # e for enriched, p for purified.
+
+        if min_fold is not None:
+            f = fold_adj if fold_adj is not None else fold
+            if (enrichment == "e" and f < min_fold) or (enrichment == "p" and f > 1 / min_fold):
+                stats_dic["c_sig_fold_filtered"] += 1
+                continue
+
+        sig_rows.append((res, p, p_corrected, enrichment, fold, fold_adj, log2_or, or_ci_low, or_ci_up))
+
+    # Sort by p-value (then by fold enrichment).
+    sig_rows.sort(key=lambda r: (r[2], r[1], -r[4] if r[3] == "e" else r[4]))
+
+    # Cluster terms by target gene overlap.
+    cluster_ids = [None] * len(sig_rows)
+    rep_ids = [None] * len(sig_rows)
+    if cluster_sim and sig_rows:
+        cluster_ids, rep_ids = goa_cluster_terms([r[0].GO for r in sig_rows],
+                                                 [set(r[0].study_items) for r in sig_rows],
+                                                 [r[0].NS + r[3] for r in sig_rows],
+                                                 sim_thr=cluster_sim)
+    cluster_size_dic = Counter(cluster_ids)
 
     results_dic = {
         "GO": [],
@@ -6335,88 +7036,85 @@ def run_go_analysis(target_genes_dic, background_genes_dic,
         "p": [],
         "p_corr": [],
         "enrichment": [],
+        "fold": [],
+        "fold_len_adj": [],
+        "log2_or": [],
+        "log2_or_ci_low": [],
+        "log2_or_ci_up": [],
+        "cluster": [],
+        "cluster_rep": [],
+        "cluster_size": [],
         "depth": [],
         "n_children": [],
+        "n_bg_genes": [],
         "n_genes": [],
         "n_study": [],
         "perc_genes": [],
         "study_genes": []
     }
 
-    stats_dic["c_sig_go_terms_e"] = 0
-    stats_dic["c_sig_go_terms_p"] = 0
-
-    # Loop over significant results.
-    for res in goea_results_all:
+    for i, (res, p, p_corrected, enrichment, fold, fold_adj, log2_or, or_ci_low, or_ci_up) in enumerate(sig_rows):
 
         go_id = res.GO
-
-        if res.p_fdr_bh > pval_thr:
-            continue
-
-        if go_id in excluded_terms:
-            continue
-
         go_n_children = len(res.goterm.get_all_children()) 
-        go_name = res.name
-        namespace = res.NS
-        class_name = ns2name_dic[namespace]
-        p_uncorrected = res.p_uncorrected
-        p_corrected = res.p_fdr_bh
-        study_count = res.study_count  # number of genes for this result.
-        study_items = res.study_items  # Gene names for this result.
-        study_n = res.study_n  # number target genes.
-        enrichment = res.enrichment  # e for enriched, p for purified.
-        go_depth = res.depth
-
-        # if filter_purified and enrichment == "p":
-        #     continue
+        class_name = ns2name_dic[res.NS]
 
         perc_in_study = 0.0
         if res.ratio_in_study[1] > 0:
             # Rounded to 2 decimal places percentage.
             perc_in_study = round((res.ratio_in_study[0] / res.ratio_in_study[1]) * 100, 2)
 
-        p_uncorrected = round_to_n_significant_digits_v2(p_uncorrected, 4)
-        p_corrected = round_to_n_significant_digits_v2(p_corrected, 4)
-
         gene_list = []
-        for gene_id in study_items:
+        for gene_id in res.study_items:
             gene_name = gene_id
             if store_gene_names:
                 if gene_id in gid2gn_dic:
                     gene_name = gid2gn_dic[gene_id]
             gene_list.append(gene_name)
 
-        gene_list_str = ""
-        if len(study_items) > 0:
-            gene_list_str = ",".join(gene_list)
-        
         results_dic["GO"].append(go_id)
-        results_dic["term"].append(go_name)
+        results_dic["term"].append(res.name)
         results_dic["class"].append(class_name)
-        results_dic["p"].append(p_uncorrected)
-        results_dic["p_corr"].append(p_corrected)
+        results_dic["p"].append(round_to_n_significant_digits_v2(p, 4))
+        results_dic["p_corr"].append(round_to_n_significant_digits_v2(p_corrected, 4))
         results_dic["enrichment"].append(enrichment)
-        results_dic["depth"].append(go_depth)
+        results_dic["fold"].append(fold)
+        results_dic["fold_len_adj"].append(fold_adj if fold_adj is not None else "-")
+        results_dic["log2_or"].append(log2_or)
+        results_dic["log2_or_ci_low"].append(or_ci_low)
+        results_dic["log2_or_ci_up"].append(or_ci_up)
+        results_dic["cluster"].append(cluster_ids[i] if cluster_ids[i] is not None else "-")
+        results_dic["cluster_rep"].append(rep_ids[i] if rep_ids[i] is not None else "-")
+        results_dic["cluster_size"].append(cluster_size_dic[cluster_ids[i]] if cluster_ids[i] is not None else "-")
+        results_dic["depth"].append(res.depth)
         results_dic["n_children"].append(go_n_children)
-        results_dic["n_genes"].append(study_count)
-        results_dic["n_study"].append(study_n)
+        results_dic["n_bg_genes"].append(res.pop_count)
+        results_dic["n_genes"].append(res.study_count)
+        results_dic["n_study"].append(res.study_n)
         results_dic["perc_genes"].append(perc_in_study)
-        results_dic["study_genes"].append(gene_list_str)
+        results_dic["study_genes"].append(",".join(gene_list))
     
         if enrichment == "e":
             stats_dic["c_sig_go_terms_e"] += 1
         elif enrichment == "p":
             stats_dic["c_sig_go_terms_p"] += 1
-        
+
     # Make dataframe out of results dictionary.
     goa_results_df = pd.DataFrame(results_dic)
+    if not stats_dic["len_corr"]:
+        goa_results_df = goa_results_df.drop(columns=["fold_len_adj"])
+    if not cluster_sim:
+        goa_results_df = goa_results_df.drop(columns=["cluster", "cluster_rep", "cluster_size"])
 
     c_goa_results = len(goa_results_df)
 
     print("# of significant GO terms:", c_goa_results)
+    if min_fold is not None:
+        print("# of significant GO terms removed by fold enrichment filter: %i" %(stats_dic["c_sig_fold_filtered"]))
     stats_dic["c_sig_go_terms"] = c_goa_results
+    stats_dic["c_go_clusters"] = len(cluster_size_dic) if cluster_sim else None
+    if cluster_sim:
+        print("# of GO term clusters (target gene containment >= %s): %i" %(str(cluster_sim), len(cluster_size_dic)))
     if excluded_terms:
         excluded_terms_str = ",".join(excluded_terms)
         stats_dic["excluded_terms"] = excluded_terms_str
@@ -26698,125 +27396,8 @@ by RBPBench (%s, rbpbench goa):
 ## GO enrichment analysis results ### {#goa-results}
 
 """
-    c_goa_results = 0
-    if isinstance(goa_results_df, pd.DataFrame) and not goa_results_df.empty:
-        c_goa_results = len(goa_results_df)
-
-    filter_purified_info = " GO terms with significantly higher and lower concentration ([e,p]) in study group are shown."
-    filter_purified_info2 = "significant"
-    if args.goa_filter_purified:
-        filter_purified_info = " Only GO terms with significantly higher concentration in study group are shown."
-        filter_purified_info2 = "significantly enriched"
-        c_goa_results = len(goa_results_df[goa_results_df["enrichment"] == "e"])
-    filter_further_info = ""
-    if args.goa_max_child is not None: 
-        filter_further_info += " Only GO terms with <= %i children are shown." %(args.goa_max_child)
-    if args.goa_min_depth is not None:
-        filter_further_info += " Only GO terms with >= %i depth are shown." %(args.goa_min_depth)
-    if filter_further_info:
-        filter_further_info += " Note that additional filters (children + depth) can result in an empty table. For all significant GO terms (i.e., unfiltered results) check *goa_results.tsv* output table."
-
-    if c_goa_results > 0:
-
-        mdtext += """
-**Table:** GO enrichment analysis results. # of %s GO terms found: %i. Filter p-value threshold (on corrected p-value) = %s. # of target genes used for GOA: %i. # of background genes used for GOA: %i.
-%s %s
-
-""" %(filter_purified_info2, c_goa_results, str(goa_stats_dic["pval_thr"]), goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"], filter_purified_info, filter_further_info)
-
-        mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.9;">' + "\n"
-        mdtext += "<thead>\n"
-        mdtext += "<tr>\n"
-        mdtext += "<th>GO</th>\n"
-        mdtext += "<th>Term</th>\n"
-        mdtext += "<th>Class</th>\n"
-        mdtext += "<th>p-value</th>\n"
-        mdtext += "<th>[e,p]</th>\n"
-        mdtext += "<th>Depth</th>\n"
-        mdtext += "<th># child</th>\n"
-        mdtext += "<th># genes</th>\n"
-        mdtext += "<th># study</th>\n"
-        mdtext += "<th>% genes</th>\n"
-        mdtext += "</tr>\n"
-        mdtext += "</thead>\n"
-        mdtext += "<tbody>\n"
-
-        for index, row in goa_results_df.iterrows():
-
-            go_id = row['GO']
-            go_term = row['term']
-            go_class = row['class']
-            # go_p = row['p']
-            go_p_corr = row['p_corr']
-            go_enrichment = row['enrichment']
-            go_depth = row['depth']
-            go_n_genes = row['n_genes']
-            go_n_study = row['n_study']
-            go_perc_genes = row['perc_genes']
-            go_n_children = row['n_children']
-
-            if args.goa_filter_purified:
-                if go_enrichment == "p":
-                    continue
-
-            if args.goa_max_child is not None:
-                if go_n_children > args.goa_max_child:
-                    continue
-            if args.goa_min_depth is not None:
-                if go_depth < args.goa_min_depth:
-                    continue
-
-            mdtext += '<tr>' + "\n"
-            mdtext += "<td>" + go_id + "</td>\n"
-            mdtext += "<td>" + go_term + "</td>\n"
-            mdtext += "<td>" + go_class + "</td>\n"
-            mdtext += "<td>" + str(go_p_corr) + "</td>\n"
-            mdtext += "<td>" + go_enrichment + "</td>\n"
-            mdtext += "<td>" + str(go_depth) + "</td>\n"
-            mdtext += "<td>" + str(go_n_children) + "</td>\n"
-            mdtext += "<td>" + str(go_n_genes) + "</td>\n"
-            mdtext += "<td>" + str(go_n_study) + "</td>\n"
-            mdtext += "<td>" + str(go_perc_genes) + "</td>\n"
-            mdtext += '</tr>' + "\n"
-
-        mdtext += '</tbody>' + "\n"
-        mdtext += '</table>' + "\n"
-        
-        # mdtext += "\n&nbsp;\n&nbsp;\n"
-        mdtext += "\nColumn IDs have the following meanings: "
-        mdtext += "**GO** &rarr; gene ontology (GO) ID, "
-        mdtext += "**Term** &rarr; GO term / name, "
-        mdtext += "**Class** &rarr; GO term class (biological_process, molecular_function, or cellular_component), "
-        mdtext += "**p-value** &rarr; multiple testing corrected (BH) p-value, "
-        mdtext += "**[e,p]** &rarr; e: enriched, i.e., GO term with significantly higher concentration, p: purified, GO term with significantly lower concentration), "
-        mdtext += "**Depth** &rarr; depth / level of GO term in GO hierarchy (the higher number, the more specific), "
-        mdtext += "**# child** &rarr; number of GO term children, "
-        mdtext += "**# genes** &rarr; number of genes associated with GO term, "
-        mdtext += "**# study** &rarr; number of genes in study (i.e., target genes), "
-        mdtext += "**% genes** &rarr; percentage of study genes associated with GO term." + "\n"
-        mdtext += "\n&nbsp;\n"
-
-    else:
-
-        if "c_target_genes_goa" in goa_stats_dic:
-
-            mdtext += """
-
-No %s GO terms found given p-value threshold of %s. # of target genes used for GOA: %i. # of background genes used for GOA: %i.
-
-&nbsp;
-
-""" %(filter_purified_info2, str(goa_stats_dic["pval_thr"]), goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"])
-
-        else:
-
-            mdtext += """
-
-No significant GO terms found due to no GO IDs associated with target genes. # of initial target genes (i.e., genes overlapping with --in regions): %i.
-
-&nbsp;
-
-""" %(goa_stats_dic["c_target_genes_pre_filter"])
+    mdtext += goa_get_results_md(args, goa_results_df, goa_stats_dic,
+                                  table_intro="GO enrichment analysis results.")
 
     # Convert mdtext to html.
     md2html = markdown(mdtext, extensions=['attr_list', 'tables'])
@@ -29248,130 +29829,14 @@ been removed already.
 ## GO enrichment analysis results ### {#goa-results}
 
 """
-        c_goa_results = 0
-        if isinstance(goa_results_df, pd.DataFrame) and not goa_results_df.empty:
-            c_goa_results = len(goa_results_df)
-
-        filter_purified_info = " GO terms with significantly higher and lower concentration ([e,p]) in study group are shown."
-        filter_purified_info2 = "significant"
-        if args.goa_filter_purified:
-            filter_purified_info = " Only GO terms with significantly higher concentration in study group are shown."
-            filter_purified_info2 = "significantly enriched"
-            c_goa_results = len(goa_results_df[goa_results_df["enrichment"] == "e"])
-        filter_further_info = ""
-        if args.goa_max_child is not None: 
-            filter_further_info += " Only GO terms with <= %i children are shown." %(args.goa_max_child)
-        if args.goa_min_depth is not None:
-            filter_further_info += " Only GO terms with >= %i depth are shown." %(args.goa_min_depth)
-        if filter_further_info:
-            filter_further_info += " Note that additional filters (children + depth) can result in an empty table. For all significant GO terms (i.e., unfiltered results) check *goa_results.tsv* output table."
         filter_only_cooc_info = "Only target genes are considered which are covered by regions from all input datasets."
         if args.goa_only_cooc:
-            filter_only_cooc_info = " Only target genes are considered which are covered by regions with motif hits from all input datasets (--goa-only-cooc enabled)."
+            filter_only_cooc_info = "Only target genes are considered which are covered by regions with motif hits from all input datasets (--goa-only-cooc enabled)."
             if no_motif_rbp_ids:
                 filter_only_cooc_info += " Datasets with RBP IDs not in the motif database (%s) are ignored here." %(", ".join(no_motif_rbp_ids))
-
-        if c_goa_results > 0:
-
-            mdtext += """
-**Table:** GO enrichment analysis results. # of %s GO terms found: %i. Filter p-value threshold (on corrected p-value) = %s. # of target genes used for GOA: %i. # of background genes used for GOA: %i.
-%s %s %s
-
-""" %(filter_purified_info2, c_goa_results, str(goa_stats_dic["pval_thr"]), goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"], filter_only_cooc_info, filter_purified_info, filter_further_info)
-
-            mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.9;">' + "\n"
-            mdtext += "<thead>\n"
-            mdtext += "<tr>\n"
-            mdtext += "<th>GO</th>\n"
-            mdtext += "<th>Term</th>\n"
-            mdtext += "<th>Class</th>\n"
-            mdtext += "<th>p-value</th>\n"
-            mdtext += "<th>[e,p]</th>\n"
-            mdtext += "<th>Depth</th>\n"
-            mdtext += "<th># child</th>\n"
-            mdtext += "<th># genes</th>\n"
-            mdtext += "<th># study</th>\n"
-            mdtext += "<th>% genes</th>\n"
-            mdtext += "</tr>\n"
-            mdtext += "</thead>\n"
-            mdtext += "<tbody>\n"
-
-            for index, row in goa_results_df.iterrows():
-
-                go_id = row['GO']
-                go_term = row['term']
-                go_class = row['class']
-                # go_p = row['p']
-                go_p_corr = row['p_corr']
-                go_enrichment = row['enrichment']
-                go_depth = row['depth']
-                go_n_genes = row['n_genes']
-                go_n_study = row['n_study']
-                go_perc_genes = row['perc_genes']
-                go_n_children = row['n_children']
-
-                if args.goa_filter_purified:
-                    if go_enrichment == "p":
-                        continue
-
-                if args.goa_max_child is not None:
-                    if go_n_children > args.goa_max_child:
-                        continue
-                if args.goa_min_depth is not None:
-                    if go_depth < args.goa_min_depth:
-                        continue
-
-                mdtext += '<tr>' + "\n"
-                mdtext += "<td>" + go_id + "</td>\n"
-                mdtext += "<td>" + go_term + "</td>\n"
-                mdtext += "<td>" + go_class + "</td>\n"
-                mdtext += "<td>" + str(go_p_corr) + "</td>\n"
-                mdtext += "<td>" + go_enrichment + "</td>\n"
-                mdtext += "<td>" + str(go_depth) + "</td>\n"
-                mdtext += "<td>" + str(go_n_children) + "</td>\n"
-                mdtext += "<td>" + str(go_n_genes) + "</td>\n"
-                mdtext += "<td>" + str(go_n_study) + "</td>\n"
-                mdtext += "<td>" + str(go_perc_genes) + "</td>\n"
-                mdtext += '</tr>' + "\n"
-
-            mdtext += '</tbody>' + "\n"
-            mdtext += '</table>' + "\n"
-            
-            # mdtext += "\n&nbsp;\n&nbsp;\n"
-            mdtext += "\nColumn IDs have the following meanings: "
-            mdtext += "**GO** &rarr; gene ontology (GO) ID, "
-            mdtext += "**Term** &rarr; GO term / name, "
-            mdtext += "**Class** &rarr; GO term class (biological_process, molecular_function, or cellular_component), "
-            mdtext += "**p-value** &rarr; multiple testing corrected (BH) p-value, "
-            mdtext += "**[e,p]** &rarr; e: enriched, i.e., GO term with significantly higher concentration, p: purified, GO term with significantly lower concentration), "
-            mdtext += "**Depth** &rarr; depth / level of GO term in GO hierarchy (the higher number, the more specific), "
-            mdtext += "**# child** &rarr; number of GO term children, "
-            mdtext += "**# genes** &rarr; number of genes associated with GO term, "
-            mdtext += "**# study** &rarr; number of genes in study (i.e., target genes), "
-            mdtext += "**% genes** &rarr; percentage of study genes associated with GO term." + "\n"
-            mdtext += "\n&nbsp;\n"
-
-        else:
-
-            if "c_target_genes_goa" in goa_stats_dic:
-
-                mdtext += """
-
-No %s GO terms found given p-value threshold of %s. # of target genes used for GOA: %i. # of background genes used for GOA: %i.
-
-&nbsp;
-
-""" %(filter_purified_info2, str(goa_stats_dic["pval_thr"]), goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"])
-
-            else:
-
-                mdtext += """
-
-No significant GO terms found due to no GO IDs associated with target genes. # of initial target genes (i.e., genes overlapping with --in regions): %i.
-
-&nbsp;
-
-""" %(goa_stats_dic["c_target_genes_pre_filter"])
+        mdtext += goa_get_results_md(args, goa_results_df, goa_stats_dic,
+                                      table_intro="GO enrichment analysis results.",
+                                      target_info=filter_only_cooc_info)
 
 
 
@@ -36694,130 +37159,14 @@ FG/MM log2FC and MM/BG log2FC values in the respective tracks. The [tables](#kme
 ## GO enrichment analysis results ### {#goa-results}
 
 """
-        c_goa_results = 0
-        if isinstance(goa_results_df, pd.DataFrame) and not goa_results_df.empty:
-            c_goa_results = len(goa_results_df)
-
-        filter_purified_info = " GO terms with significantly higher and lower concentration ([e,p]) in study group are shown."
-        filter_purified_info2 = "significant"
-        if args.goa_filter_purified:
-            filter_purified_info = " Only GO terms with significantly higher concentration in study group are shown."
-            filter_purified_info2 = "significantly enriched"
-            c_goa_results = len(goa_results_df[goa_results_df["enrichment"] == "e"])
-        filter_further_info = ""
-        if args.goa_max_child is not None: 
-            filter_further_info += " Only GO terms with <= %i children are shown." %(args.goa_max_child)
-        if args.goa_min_depth is not None:
-            filter_further_info += " Only GO terms with >= %i depth are shown." %(args.goa_min_depth)
-        if filter_further_info:
-            filter_further_info += " Note that additional filters (children + depth) can result in an empty table. For all significant GO terms (i.e., unfiltered results) check *goa_results.tsv* output table."
         filter_only_cooc_info = ""
         if args.goa_cooc_mode == 2:
-            filter_only_cooc_info = " Only target genes are considered which contain regions with motif hits from any specified RBP (including regex)."
+            filter_only_cooc_info = "Only target genes are considered which contain regions with motif hits from any specified RBP (including regex)."
         elif args.goa_cooc_mode == 3:
-            filter_only_cooc_info = " Only target genes are considered which contain regions with motif hits from all specified RBPs (including regex)."
-
-        if c_goa_results > 0:
-
-            mdtext += """
-**Table:** GO enrichment analysis results. # of %s GO terms found: %i. Filter p-value threshold (on corrected p-value) = %s. # of target genes used for GOA: %i. # of background genes used for GOA: %i.
-%s %s %s
-
-""" %(filter_purified_info2, c_goa_results, str(goa_stats_dic["pval_thr"]), goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"], filter_only_cooc_info, filter_purified_info, filter_further_info)
-
-            mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.9;">' + "\n"
-            mdtext += "<thead>\n"
-            mdtext += "<tr>\n"
-            mdtext += "<th>GO</th>\n"
-            mdtext += "<th>Term</th>\n"
-            mdtext += "<th>Class</th>\n"
-            mdtext += "<th>p-value</th>\n"
-            mdtext += "<th>[e,p]</th>\n"
-            mdtext += "<th>Depth</th>\n"
-            mdtext += "<th># child</th>\n"
-            mdtext += "<th># genes</th>\n"
-            mdtext += "<th># study</th>\n"
-            mdtext += "<th>% genes</th>\n"
-            mdtext += "</tr>\n"
-            mdtext += "</thead>\n"
-            mdtext += "<tbody>\n"
-
-            for index, row in goa_results_df.iterrows():
-
-                go_id = row['GO']
-                go_term = row['term']
-                go_class = row['class']
-                # go_p = row['p']
-                go_p_corr = row['p_corr']
-                go_enrichment = row['enrichment']
-                go_depth = row['depth']
-                go_n_genes = row['n_genes']
-                go_n_study = row['n_study']
-                go_perc_genes = row['perc_genes']
-                go_n_children = row['n_children']
-
-                if args.goa_filter_purified:
-                    if go_enrichment == "p":
-                        continue
-
-                if args.goa_max_child is not None:
-                    if go_n_children > args.goa_max_child:
-                        continue
-                if args.goa_min_depth is not None:
-                    if go_depth < args.goa_min_depth:
-                        continue
-
-                mdtext += '<tr>' + "\n"
-                mdtext += "<td>" + go_id + "</td>\n"
-                mdtext += "<td>" + go_term + "</td>\n"
-                mdtext += "<td>" + go_class + "</td>\n"
-                mdtext += "<td>" + str(go_p_corr) + "</td>\n"
-                mdtext += "<td>" + go_enrichment + "</td>\n"
-                mdtext += "<td>" + str(go_depth) + "</td>\n"
-                mdtext += "<td>" + str(go_n_children) + "</td>\n"
-                mdtext += "<td>" + str(go_n_genes) + "</td>\n"
-                mdtext += "<td>" + str(go_n_study) + "</td>\n"
-                mdtext += "<td>" + str(go_perc_genes) + "</td>\n"
-                mdtext += '</tr>' + "\n"
-
-            mdtext += '</tbody>' + "\n"
-            mdtext += '</table>' + "\n"
-            
-            # mdtext += "\n&nbsp;\n&nbsp;\n"
-            mdtext += "\nColumn IDs have the following meanings: "
-            mdtext += "**GO** &rarr; gene ontology (GO) ID, "
-            mdtext += "**Term** &rarr; GO term / name, "
-            mdtext += "**Class** &rarr; GO term class (biological_process, molecular_function, or cellular_component), "
-            mdtext += "**p-value** &rarr; multiple testing corrected (BH) p-value, "
-            mdtext += "**[e,p]** &rarr; e: enriched, i.e., GO term with significantly higher concentration, p: purified, GO term with significantly lower concentration), "
-            mdtext += "**Depth** &rarr; depth / level of GO term in GO hierarchy (the higher number, the more specific), "
-            mdtext += "**# child** &rarr; number of GO term children, "
-            mdtext += "**# genes** &rarr; number of genes associated with GO term, "
-            mdtext += "**# study** &rarr; number of genes in study (i.e., target genes), "
-            mdtext += "**% genes** &rarr; percentage of study genes associated with GO term." + "\n"
-            mdtext += "\n&nbsp;\n"
-
-        else:
-
-            if "c_target_genes_goa" in goa_stats_dic:
-
-                mdtext += """
-
-No %s GO terms found given p-value threshold of %s. # of target genes used for GOA: %i. # of background genes used for GOA: %i.
-
-&nbsp;
-
-""" %(filter_purified_info2, str(goa_stats_dic["pval_thr"]), goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"])
-
-            else:
-
-                mdtext += """
-
-No significant GO terms found due to no GO IDs associated with target genes. # of initial target genes (i.e., genes overlapping with --in regions): %i.
-
-&nbsp;
-
-""" %(goa_stats_dic["c_target_genes_pre_filter"])
+            filter_only_cooc_info = "Only target genes are considered which contain regions with motif hits from all specified RBPs (including regex)."
+        mdtext += goa_get_results_md(args, goa_results_df, goa_stats_dic,
+                                      table_intro="GO enrichment analysis results.",
+                                      target_info=filter_only_cooc_info)
 
 
     # Convert mdtext to html.
@@ -41077,25 +41426,6 @@ and respective number of motif hits found in supplied %s regions.
 ## Motif hit GO enrichment analysis results ### {#goa-results}
 
 """
-        c_goa_results = 0
-        if isinstance(goa_results_df, pd.DataFrame) and not goa_results_df.empty:
-            c_goa_results = len(goa_results_df)
-
-        filter_purified_info = "GO terms with significantly higher and lower concentration ([e,p]) in study group are shown."
-        filter_purified_info2 = "significant"
-        if args.goa_filter_purified:
-            filter_purified_info = "Only GO terms with significantly higher concentration in study group are shown."
-            filter_purified_info2 = "significantly enriched"
-            c_goa_results = len(goa_results_df[goa_results_df["enrichment"] == "e"])
-
-        filter_further_info = ""
-        if args.goa_max_child is not None: 
-            filter_further_info += " Only GO terms with <= %i children are shown." %(args.goa_max_child)
-        if args.goa_min_depth is not None:
-            filter_further_info += " Only GO terms with >= %i depth are shown." %(args.goa_min_depth)
-        if filter_further_info:
-            filter_further_info += " Note that additional filters (children + depth) can result in an empty table. For all significant GO terms (i.e., unfiltered results) check *%s* output table." %(goa_results_tsv)
-
         goa_rna_region_info = "genes"
         if args.goa_rna_region == 1:
             goa_rna_region_info = "transcripts"
@@ -41105,114 +41435,13 @@ and respective number of motif hits found in supplied %s regions.
             goa_rna_region_info = "CDS regions"
         elif args.goa_rna_region == 4:
             goa_rna_region_info = "5'UTR regions"
-
-        goa_only_cooc_info = ""
-        if args.goa_cooc_mode == 2:
-            goa_only_cooc_info = " Only target genes with motif hits from any specified RBP (including regex) are considered."
-        elif args.goa_cooc_mode == 3:
-            goa_only_cooc_info = " Only target genes with motif hits from all specified RBPs (including regex) are considered."
-
-
-        if c_goa_results > 0:
-
-            mdtext += """
-**Table:** GO enrichment analysis results for %s with motif hits, taking the corresponding genes for analysis. # of %s GO terms found: %i. Filter p-value threshold (on corrected p-value) = %s. # of target genes used for GOA: %i. # of background genes used for GOA: %i. 
-%s %s %s
-
-""" %(goa_rna_region_info, filter_purified_info2, c_goa_results, str(goa_stats_dic["pval_thr"]), goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"], goa_only_cooc_info, filter_purified_info, filter_further_info)
-
-            mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.9;">' + "\n"
-            mdtext += "<thead>\n"
-            mdtext += "<tr>\n"
-            mdtext += "<th>GO</th>\n"
-            mdtext += "<th>Term</th>\n"
-            mdtext += "<th>Class</th>\n"
-            mdtext += "<th>p-value</th>\n"
-            mdtext += "<th>[e,p]</th>\n"
-            mdtext += "<th>Depth</th>\n"
-            mdtext += "<th># child</th>\n"
-            mdtext += "<th># genes</th>\n"
-            mdtext += "<th># study</th>\n"
-            mdtext += "<th>% genes</th>\n"
-            mdtext += "</tr>\n"
-            mdtext += "</thead>\n"
-            mdtext += "<tbody>\n"
-
-            for index, row in goa_results_df.iterrows():
-
-                go_id = row['GO']
-                go_term = row['term']
-                go_class = row['class']
-                go_p = row['p']
-                go_p_corr = row['p_corr']
-                go_enrichment = row['enrichment']
-                go_depth = row['depth']
-                go_n_genes = row['n_genes']
-                go_n_study = row['n_study']
-                go_perc_genes = row['perc_genes']
-                go_n_children = row['n_children']
-
-                if args.goa_filter_purified:
-                    if go_enrichment == "p":
-                        continue
-                if args.goa_max_child is not None:
-                    if go_n_children > args.goa_max_child:
-                        continue
-                if args.goa_min_depth is not None:
-                    if go_depth < args.goa_min_depth:
-                        continue
-
-                mdtext += '<tr>' + "\n"
-                mdtext += "<td>" + go_id + "</td>\n"
-                mdtext += "<td>" + go_term + "</td>\n"
-                mdtext += "<td>" + go_class + "</td>\n"
-                mdtext += "<td>" + str(go_p_corr) + "</td>\n"
-                mdtext += "<td>" + go_enrichment + "</td>\n"
-                mdtext += "<td>" + str(go_depth) + "</td>\n"
-                mdtext += "<td>" + str(go_n_children) + "</td>\n"
-                mdtext += "<td>" + str(go_n_genes) + "</td>\n"
-                mdtext += "<td>" + str(go_n_study) + "</td>\n"
-                mdtext += "<td>" + str(go_perc_genes) + "</td>\n"
-                mdtext += '</tr>' + "\n"
-
-            mdtext += '</tbody>' + "\n"
-            mdtext += '</table>' + "\n"
-            
-            # mdtext += "\n&nbsp;\n&nbsp;\n"
-            mdtext += "\nColumn IDs have the following meanings: "
-            mdtext += "**GO** &rarr; gene ontology (GO) ID, "
-            mdtext += "**Term** &rarr; GO term / name, "
-            mdtext += "**Class** &rarr; GO term class (biological_process, molecular_function, or cellular_component), "
-            mdtext += "**p-value** &rarr; multiple testing corrected (BH) p-value, "
-            mdtext += "**[e,p]** &rarr; e: enriched, i.e., GO term with significantly higher concentration, p: purified, GO term with significantly lower concentration), "
-            mdtext += "**Depth** &rarr; depth / level of GO term in GO hierarchy (the higher number, the more specific), "
-            mdtext += "**# child** &rarr; number of GO term children, "
-            mdtext += "**# genes** &rarr; number of genes associated with GO term, "
-            mdtext += "**# study** &rarr; number of genes in study (i.e., target genes), "
-            mdtext += "**% genes** &rarr; percentage of study genes associated with GO term." + "\n"
-            mdtext += "\n&nbsp;\n"
-
-        else:
-
-            if "c_target_genes_goa" in goa_stats_dic:
-
-                mdtext += """
-
-No %s GO terms found given p-value threshold of %s. # of target genes used for GOA: %i. # of background genes used for GOA: %i.
-
-&nbsp;
-
-""" %(filter_purified_info2, str(goa_stats_dic["pval_thr"]), goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"])
-
-            else:
-
-                mdtext += """
-
-No significant GO terms found due to no GO IDs associated with target genes. # of initial target genes (i.e., genes overlapping with --in regions): %i.
-
-&nbsp;
-
-""" %(goa_stats_dic["c_target_genes_pre_filter"])
+        goa_only_cooc_info = "Background genes are genes of searched transcripts."
+        if getattr(args, "goa_only_cooc", False):
+            goa_only_cooc_info += " Only target genes with motif hits from all specified RBPs (including regex) are considered (--goa-only-cooc)."
+        mdtext += goa_get_results_md(args, goa_results_df, goa_stats_dic,
+                                      table_intro="GO enrichment analysis results for %s with motif hits, taking the corresponding genes for analysis." %(goa_rna_region_info),
+                                      target_info=goa_only_cooc_info,
+                                      goa_results_tsv=goa_results_tsv)
 
 
     """

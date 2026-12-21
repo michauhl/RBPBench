@@ -91,6 +91,61 @@ def add_single_motif_args(parser):
 
 ################################################################################
 
+def add_goa_stat_args(parser, cooc_bg_info=False):
+    """
+    Add GO enrichment analysis statistics arguments (term size limits, effect
+    size filter, gene length correction, term clustering) to parser.
+
+    cooc_bg_info:
+        If string given, add --goa-cooc-bg option, with string describing
+        which target gene subset the option refers to.
+
+    """
+    parser.add_argument("--goa-min-size",
+                   dest="goa_min_size",
+                   type=int,
+                   metavar='int',
+                   default=10,
+                   help="Minimum number of background genes annotated to a GO term (incl. annotations propagated from child terms) for the term to be tested. Terms outside --goa-min-size / --goa-max-size are removed before multiple testing correction. Set to 0 to disable (default: 10)")
+    parser.add_argument("--goa-max-size",
+                   dest="goa_max_size",
+                   type=int,
+                   metavar='int',
+                   default=500,
+                   help="Maximum number of background genes annotated to a GO term for the term to be tested. Very broad terms are rarely informative and inflate the multiple testing burden. Set to 0 to disable (default: 500)")
+    parser.add_argument("--goa-min-fold",
+                   dest="goa_min_fold",
+                   type=float,
+                   metavar='float',
+                   default=None,
+                   help="Minimum fold enrichment (ratio of observed to expected target genes in GO term) for a significant GO term to be reported. For purified terms, fold enrichment needs to be <= 1 / --goa-min-fold. If --goa-len-corr is set, the length-adjusted fold enrichment is used, e.g. --goa-min-fold 1.5 (default: None)")
+    parser.add_argument("--goa-len-corr",
+                   dest="goa_len_corr",
+                   default=False,
+                   action="store_true",
+                   help="Correct GO enrichment analysis for gene length bias (longer genes have a higher chance to contain binding sites or motif hits). Like GOseq, the probability of a gene to be a target gene is estimated as a function of its length (genomic gene length, or for transcript-based modes the searched transcript region length), and the Wallenius non-central hypergeometric distribution is used instead of Fisher's exact test. Note that expression bias (only expressed genes can be bound) is not corrected for. For this, provide a list of expressed genes via --goa-bg-gene-list (default: False)")
+    parser.add_argument("--goa-cluster-sim",
+                   dest="goa_cluster_sim",
+                   type=float,
+                   metavar='float',
+                   default=0.8,
+                   help="Cluster significant GO terms by overlap of their target genes. Going from most to least significant term, a term joins the cluster of the first more significant cluster representative (same class and direction [e,p]) whose target genes include >= --goa-cluster-sim of the term's target genes (e.g. more specific child terms). Otherwise the term becomes the representative of a new cluster. Set to 0 to disable clustering (default: 0.8)")
+    parser.add_argument("--goa-html-all",
+                   dest="goa_html_all",
+                   default=False,
+                   action="store_true",
+                   help="Show all significant GO terms in HTML report table. By default, only the representative (most significant) term of each GO term cluster is shown (see --goa-cluster-sim). The output .tsv table always contains all significant terms (default: False)")
+    if cooc_bg_info:
+        parser.add_argument("--goa-cooc-bg",
+                       dest="goa_cooc_bg",
+                       type=int,
+                       default=1,
+                       choices=[1, 2],
+                       help="Define background genes when GOA is restricted to target genes with motif hits (%s). 1: use all target genes (i.e., genes before motif hit filtering, restricted to background genes) as background. This tests whether genes with motif hits differ from all target genes. 2: use standard background (all --gtf genes or --goa-bg-gene-list). Since target genes themselves are often strongly enriched for certain GO terms, option 2 mostly reflects the target genes, not the motif hits (default: 1)" %(cooc_bg_info))
+
+
+################################################################################
+
 def setup_argument_parser():
     """Setup argparse parser."""
     # Tool description text.
@@ -810,6 +865,7 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Filter out GOA results labeled as purified (i.e., GO terms with significantly lower concentration) in HTML table (default: False)")
+    add_goa_stat_args(p_s, cooc_bg_info="--goa-cooc-mode 2 or 3")
     p_s.add_argument("--plot-abs-paths",
                    dest="plot_abs_paths",
                    default = False,
@@ -1335,6 +1391,7 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Filter out GOA results labeled as purified (i.e., GO terms with significantly lower concentration) in HTML table (default: False)")
+    add_goa_stat_args(p_b, cooc_bg_info="--goa-only-cooc")
     # Additional annotations.
     p_b.add_argument("--prom-min-tr-len",
                    dest="prom_min_tr_len",
@@ -2802,6 +2859,7 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Filter out GOA results labeled as purified (i.e., GO terms with significantly lower concentration) in HTML table (default: False)")
+    add_goa_stat_args(p_scr, cooc_bg_info="--goa-cooc-mode 2 or 3")
     p_scr.add_argument("--plot-abs-paths",
                    dest="plot_abs_paths",
                    default = False,
@@ -3148,6 +3206,7 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Filter out GOA results labeled as purified (i.e., GO terms with significantly lower concentration) in HTML table (default: False)")
+    add_goa_stat_args(p_smr, cooc_bg_info="--goa-only-cooc")
     p_smr.add_argument("--goa-only-cooc",
                    dest="goa_only_cooc",
                    default = False,
@@ -5221,6 +5280,13 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Filter out GOA results labeled as purified (i.e., GO terms with significantly lower concentration) in HTML table (default: False)")
+    add_goa_stat_args(p_goa)
+    p_goa.add_argument("--goa-len-type",
+                   dest="goa_len_type",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Define gene length used for gene length bias statistics and correction (--goa-len-corr). 1: genomic gene length (suitable for genomic binding sites, e.g. CLIP peaks, which can also lie in introns). 2: length of longest (mature) transcript of gene (suitable for transcript sites or RNA-seq derived gene lists) (default: 1)")
     p_goa.add_argument("--gtf-keep-all-bt",
                    dest="gtf_keep_all_bt",
                    default = False,
@@ -8411,6 +8477,7 @@ def main_search(args):
         
         ei_ol_stats_dic["rbpbench_search"] = exon_intron_ol_stats
 
+        goa_all_target_genes_dic = dict(target_genes_dic)  # Target genes before motif hit filtering.
         # If only target genes with RBP motifs hits for all RBPs should be considered.
         if args.goa_cooc_mode == 2:
             gid2tid_dic = {}
@@ -8477,6 +8544,10 @@ def main_search(args):
             target_genes_dic = new_target_genes_dic
 
             assert target_genes_dic, "no target genes left after filtering by --goa-bg-gene-list. Please provide compatible --in regions + gene list"
+
+        # Use all target genes as background if GOA is restricted to genes with motif hits.
+        if args.goa_cooc_mode in [2, 3] and args.goa_cooc_bg == 1:
+            background_genes_dic = benchlib.goa_set_bound_background(goa_all_target_genes_dic, background_genes_dic)
 
     """
     Get data for mRNA region site occupancy plot.
@@ -8746,7 +8817,9 @@ def main_search(args):
                                                       propagate_counts=propagate_counts,
                                                       stats_dic=goa_stats_dic,
                                                       store_gene_names=True,
-                                                      goa_obo_file=goa_obo_file)
+                                                      goa_obo_file=goa_obo_file,
+                                                      gene_len_dic=benchlib.goa_get_gene_len_dic(gid2gio_dic=gid2gio_dic),
+                                                      **benchlib.goa_get_run_kwargs(args))
 
             print("# of enriched (i.e., with significantly higher concentration) GO terms: %i" %(goa_stats_dic["c_sig_go_terms_e"]))
             print("# of purified (i.e., with significantly lower concentration) GO terms:  %i" %(goa_stats_dic["c_sig_go_terms_p"]))
@@ -11283,6 +11356,18 @@ def main_batch(args):
             print("# genes covered by regions from all datasets: %i" %(len(target_genes_dic)))
             assert target_genes_dic, "no target genes remain for GOA when accepting only genes covered by regions from all datasets"
 
+        # Use genes covered by regions from all datasets as background if GOA is restricted to genes with motif hits.
+        if args.goa_only_cooc and args.goa_cooc_bg == 1:
+            cov_tid2c_dic = {}
+            for internal_id in id2occ_tr_ids_dic:
+                for tid in id2occ_tr_ids_dic[internal_id]:
+                    cov_tid2c_dic[tid] = cov_tid2c_dic.get(tid, 0) + 1
+            cov_genes_dic = {}
+            for tid in cov_tid2c_dic:
+                if cov_tid2c_dic[tid] == len(id2occ_tr_ids_dic) and tid in tr2gid_dic:
+                    cov_genes_dic[tr2gid_dic[tid]] = 1
+            background_genes_dic = benchlib.goa_set_bound_background(cov_genes_dic, background_genes_dic)
+
         # Check if target genes are part of background gene list.
 
         print("Filter target genes by background gene list ... ")
@@ -11345,7 +11430,9 @@ def main_batch(args):
                                                   propagate_counts=propagate_counts,
                                                   stats_dic=goa_stats_dic,
                                                   store_gene_names=True,
-                                                  goa_obo_file=goa_obo_file)
+                                                  goa_obo_file=goa_obo_file,
+                                                  gene_len_dic=benchlib.goa_get_gene_len_dic(gid2gio_dic=gid2gio_dic),
+                                                  **benchlib.goa_get_run_kwargs(args))
 
         print("# of enriched (i.e., with significantly higher concentration) GO terms: %i" %(goa_stats_dic["c_sig_go_terms_e"]))
         print("# of purified (i.e., with significantly lower concentration) GO terms:  %i" %(goa_stats_dic["c_sig_go_terms_p"]))
@@ -17494,17 +17581,18 @@ def main_searchrna(args):
                 target_genes_dic[gene_id] = 1
 
 
+        goa_all_target_genes_dic = dict(target_genes_dic)  # Target genes before motif hit filtering.
         # If only target genes with RBP motifs hits for all RBPs should be considered.
         if args.goa_cooc_mode == 2 or args.goa_cooc_mode == 3:
 
             gid2tid_dic = {}
-            reg2annot_dic = {}
+            goa_reg2annot_dic = {}  # Separate dictionary, as reg2annot_dic is needed for report annotation plots.
             for reg_id in region_rbp_binds_dic:
                 # Region ID has format: ENST00000270722:686-752(+). Extract first part of ID.
                 tr_id = reg_id.split(":")[0]
-                reg2annot_dic[reg_id] = [False, tr_id]
+                goa_reg2annot_dic[reg_id] = [False, tr_id]
             
-            new_target_genes_dic = benchlib.get_target_genes_with_rbp_hits(reg2annot_dic, tr2gid_dic, region_rbp_binds_dic,
+            new_target_genes_dic = benchlib.get_target_genes_with_rbp_hits(goa_reg2annot_dic, tr2gid_dic, region_rbp_binds_dic,
                                                                            gid2tid_dic=gid2tid_dic,
                                                                            goa_cooc_mode=args.goa_cooc_mode)
 
@@ -17558,6 +17646,10 @@ def main_searchrna(args):
 
             assert target_genes_dic, "no target genes left after filtering by --goa-bg-gene-list. Please provide compatible --in regions + gene list"
 
+        # Use all target genes as background if GOA is restricted to genes with motif hits.
+        if args.goa_cooc_mode in [2, 3] and args.goa_cooc_bg == 1:
+            background_genes_dic = benchlib.goa_set_bound_background(goa_all_target_genes_dic, background_genes_dic)
+
 
         print("")
         print("GOA enabled (--goa) ... ")
@@ -17606,7 +17698,9 @@ def main_searchrna(args):
                                                   propagate_counts=propagate_counts,
                                                   stats_dic=goa_stats_dic,
                                                   store_gene_names=True,
-                                                  goa_obo_file=goa_obo_file)
+                                                  goa_obo_file=goa_obo_file,
+                                                  gene_len_dic=benchlib.goa_get_gene_len_dic(gid2gio_dic=gid2gio_dic, use_tr_len=True),
+                                                  **benchlib.goa_get_run_kwargs(args))
 
         print("# of enriched (i.e., with significantly higher concentration) GO terms: %i" %(goa_stats_dic["c_sig_go_terms_e"]))
         print("# of purified (i.e., with significantly lower concentration) GO terms:  %i" %(goa_stats_dic["c_sig_go_terms_p"]))
@@ -19931,6 +20025,8 @@ def main_searchlongrna(args):
 
     """
 
+    goa_all_tr_ids_with_hits_dic = dict(tr_ids_with_hits_dic)  # Transcripts with hits before --goa-only-cooc filtering.
+
     # Further filter tr_ids_with_hits_dic such that only transcript IDs with hits from all specified RBPs are selected for GOA.
     if args.goa_only_cooc:
         print("Filter transcripts by only keeping ones with hits from all specified RBPs ...")
@@ -19971,15 +20067,37 @@ def main_searchlongrna(args):
         target_genes_dic = {}
         background_genes_dic = {}
 
-        # Get background gene IDs.
-        for gene_id in gid2gio_dic:
-            background_genes_dic[gene_id] = gid2gio_dic[gene_id].gene_name
+        # Searched region length per transcript (for gene length bias statistics / correction).
+        goa_tr_len_dic = {}
+        reg_idx_dic = {2: 2, 3: 1, 4: 0}  # 3'UTR, CDS, 5'UTR index in tid2regl_dic lists.
+        for tid in tr_seqs_dic:
+            if args.goa_rna_region in reg_idx_dic and tid2regl_dic:
+                if tid in tid2regl_dic:
+                    goa_tr_len_dic[tid] = tid2regl_dic[tid][reg_idx_dic[args.goa_rna_region]]
+            else:
+                goa_tr_len_dic[tid] = len(tr_seqs_dic[tid])
+
+        # Background genes: genes of searched transcripts (containing searched region).
+        for tid in goa_tr_len_dic:
+            if goa_tr_len_dic[tid] > 0 and tid in tr2gid_dic:
+                gene_id = tr2gid_dic[tid]
+                if gene_id in gid2gio_dic:
+                    background_genes_dic[gene_id] = gid2gio_dic[gene_id].gene_name
+        print("# of background genes (genes of searched transcripts): %i" %(len(background_genes_dic)))
 
         # Get target gene IDs.
         for tid in tr_ids_with_hits_dic:
             if tid in tr2gid_dic:
                 gene_id = tr2gid_dic[tid]
                 target_genes_dic[gene_id] = 1
+
+        # Use genes of transcripts with hits from any RBP as background if --goa-only-cooc.
+        if args.goa_only_cooc and args.goa_cooc_bg == 1:
+            any_hit_genes_dic = {}
+            for tid in goa_all_tr_ids_with_hits_dic:
+                if tid in tr2gid_dic:
+                    any_hit_genes_dic[tr2gid_dic[tid]] = 1
+            background_genes_dic = benchlib.goa_set_bound_background(any_hit_genes_dic, background_genes_dic)
 
         goa_stats_dic["c_target_genes_pre_filter"] = len(target_genes_dic)
         goa_stats_dic["c_background_genes_pre_filter"] = len(background_genes_dic)
@@ -20027,7 +20145,9 @@ def main_searchlongrna(args):
                                                       propagate_counts=propagate_counts,
                                                       stats_dic=goa_stats_dic,
                                                       store_gene_names=True,
-                                                      goa_obo_file=goa_obo_file)
+                                                      goa_obo_file=goa_obo_file,
+                                                      gene_len_dic=benchlib.goa_get_gene_len_dic(tr_len_dic=goa_tr_len_dic, tr2gid_dic=tr2gid_dic),
+                                                      **benchlib.goa_get_run_kwargs(args))
 
             print("# of enriched (i.e., with significantly higher concentration) GO terms: %i" %(goa_stats_dic["c_sig_go_terms_e"]))
             print("# of purified (i.e., with significantly lower concentration) GO terms:  %i" %(goa_stats_dic["c_sig_go_terms_p"]))
@@ -28431,7 +28551,9 @@ def main_goa(args):
                                               propagate_counts=propagate_counts,
                                               stats_dic=goa_stats_dic,
                                               store_gene_names=True,
-                                              goa_obo_file=goa_obo_file)
+                                              goa_obo_file=goa_obo_file,
+                                              gene_len_dic=benchlib.goa_get_gene_len_dic(gid2gio_dic=gid2gio_dic, use_tr_len=(args.goa_len_type == 2)),
+                                              **benchlib.goa_get_run_kwargs(args))
 
     print("# of enriched (i.e., with significantly higher concentration) GO terms: %i" %(goa_stats_dic["c_sig_go_terms_e"]))
     print("# of purified (i.e., with significantly lower concentration) GO terms:  %i" %(goa_stats_dic["c_sig_go_terms_p"]))

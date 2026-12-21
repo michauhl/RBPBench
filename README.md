@@ -2099,6 +2099,49 @@ Some useful options are: `--goa-max-child` (e.g. `--goa-max-child 200` to filter
 `--goa-min-depth` (e.g. `--goa-min-depth 5` minimum depth for significant GO terms), 
 or `--goa-pval` (set GOA p-value threshold).
 
+**Statistics.** By default, GO terms are tested with Fisher's exact test (via goatools, counts propagated 
+to parent terms), followed by Benjamini-Hochberg correction. Only GO terms with 10 to 500 annotated background 
+genes are tested (`--goa-min-size`, `--goa-max-size`, set to 0 to disable). This filter is applied before multiple 
+testing correction, which removes very broad, uninformative terms and reduces the multiple testing burden.
+Besides p-values, the results report effect sizes: fold enrichment (observed / expected number of target genes 
+in a term) and log2 odds ratio with 95% confidence interval. Use `--goa-min-fold` (e.g. `--goa-min-fold 1.5`) 
+to only report terms with a minimum fold enrichment.
+
+**Background genes.** By default, all genes from `--gtf` are used as background. Since only expressed genes 
+can be bound, a list of genes expressed in the respective cell type (`--goa-bg-gene-list`) is usually the better 
+background. If GOA is restricted to genes with motif hits (`rbpbench search --goa-cooc-mode 2/3`, `rbpbench searchrna --goa-cooc-mode 2/3`, 
+`rbpbench batch --goa-only-cooc`, `rbpbench searchlongrna --goa-only-cooc`), all target genes before motif 
+hit filtering are used as background (`--goa-cooc-bg 1`, default). This way GOA tests whether genes with motif 
+hits differ from target genes in general. With the standard background (`--goa-cooc-bg 2`), results mostly 
+reflect the target genes themselves: e.g. for PUM2 eCLIP (K562), 86% of the target genes contain PUM2 motif 
+hits, giving 1,845 significant terms with the standard background, but only 1 with all target genes as background 
+(cytosolic ribosome, depleted, i.e., bound ribosomal protein genes rarely contain PUM2 motifs).
+In `rbpbench searchlongrna`, background genes are the genes of the searched transcripts.
+
+**Gene length bias.** Longer genes have a higher chance to contain binding sites or motif hits, so GO terms 
+associated with long genes can appear enriched irrespective of binding preferences. The HTML report shows 
+the median length of target vs. background genes, and the fraction of genes that are target genes per gene 
+length decile (with a warning for considerable length bias). E.g. for PUM2 eCLIP, target genes are 2.2 times 
+longer than background genes (median), and the fraction of bound genes increases from 0.1% (shortest decile) 
+to 22% (9th decile). `--goa-len-corr` corrects for this bias like GOseq: the probability of a gene to be a target 
+gene is estimated as a function of its length, and the Wallenius non-central hypergeometric distribution is 
+used instead of Fisher's exact test (reporting length-adjusted fold enrichments). Gene length is the genomic 
+gene length for genomic modes (`search`, `batch`), the longest transcript length for `searchrna`, and 
+the searched region length (transcript, 3'UTR, CDS, or 5'UTR) for `searchlongrna`. In `rbpbench goa`, 
+choose via `--goa-len-type`. For PUM2, length correction reduces the number of significant terms by about 
+45%, while the top terms (cell cycle, RNA splicing, mRNA processing, kinetochore) remain.
+
+**Redundancy reduction.** Significant GO terms are often highly redundant (parent / child terms with largely 
+the same target genes). Therefore terms are clustered: going from the most to the least significant term, a term 
+joins the cluster of a more significant representative term (same class and direction) if at least 80% of its 
+target genes are also target genes of the representative (`--goa-cluster-sim`, 0 disables clustering). The HTML table 
+only shows the representative of each cluster (hover over the **# terms** column to see the other terms), use 
+`--goa-html-all` to show all terms. For PUM2, 2,036 significant terms are grouped into 735 clusters. 
+The output .tsv table always contains all significant terms, including cluster assignments.
+
+**Reproducibility.** The HTML report lists the GO release (from the obo file), the gene ID to GO ID mapping file, 
+the number of target genes without GO annotation (not used), and the number of tested terms.
+
 
 #### Most prominent transcript selection
 

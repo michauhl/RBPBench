@@ -182,6 +182,33 @@ rbpbench searchrna --in "${TR_BED}" --genome "${GENOME}" --gtf "${GTF}" \
 check_file searchrna_out/motif_hits.rbpbench_searchrna.bed
 
 
+run_step "GO enrichment analysis (search, batch, searchrna, searchlongrna, goa)"
+# --goa-pval 1 so that the (small) test gene set yields GO terms to report.
+rbpbench search --in "${PUM2_BED}" --genome "${GENOME}" --gtf "${GTF}" --rbps PUM2 --ext 10 \
+    --goa --goa-obo-mode 2 --goa-pval 1 --goa-min-size 2 --goa-len-corr --out search_goa_out
+check_file search_goa_out/goa_results.tsv
+grep -q "GOA settings" search_goa_out/report.rbpbench_search.html || { echo "TEST FAILED: GOA settings missing in search report"; exit 1; }
+head -1 search_goa_out/goa_results.tsv | grep -q "fold_len_adj" || { echo "TEST FAILED: fold_len_adj column missing in goa_results.tsv"; exit 1; }
+head -2 batch_in.txt > batch_goa_in.txt
+rbpbench batch --bed batch_goa_in.txt --genome "${GENOME}" --gtf "${GTF}" --ext 10 \
+    --goa --goa-obo-mode 2 --goa-pval 1 --goa-min-size 0 --goa-max-size 0 --out batch_goa_out
+check_file batch_goa_out/goa_results.tsv
+rbpbench search --in "${PUM2_BED}" --genome "${GENOME}" --gtf "${GTF}" --rbps PUM2 --ext 10 \
+    --goa --goa-obo-mode 2 --goa-pval 1 --goa-min-size 2 --goa-min-fold 1.2 --goa-cooc-mode 2 --out search_goa2_out
+check_file search_goa2_out/goa_results.tsv
+rbpbench searchrna --in "${TR_BED}" --genome "${GENOME}" --gtf "${GTF}" --rbps PUM1 PUM2 RBFOX2 \
+    --goa --goa-obo-mode 2 --goa-pval 1 --goa-min-size 2 --goa-cooc-mode 2 --goa-html-all --out searchrna_goa_out
+check_file searchrna_goa_out/goa_results.tsv
+rbpbench searchlongrna --genome "${GENOME}" --gtf "${GTF}" --rbps PUM2 \
+    --goa --goa-obo-mode 2 --goa-pval 1 --goa-min-size 2 --goa-len-corr --out searchlongrna_goa_out
+check_file searchlongrna_goa_out/goa_results_on_motif_hit_transcripts.tsv
+cut -f1 search_goa_out/target_region_annotations.tsv | tail -n +2 > goa_genes.txt
+rbpbench goa --in goa_genes.txt --gtf "${GTF}" --goa-obo-mode 2 --goa-pval 1 --goa-min-size 2 \
+    --goa-len-corr --goa-len-type 2 --goa-cluster-sim 0 --out goa_out
+check_file goa_out/goa_results.tsv
+check_file goa_out/goa_results.rbpbench_goa.html
+
+
 run_step "rbpbench searchseq"
 bedtools getfasta -fi "${GENOME}" -bed "${RBFOX2_K562_BED}" -s -fo seqs.fa
 rbpbench searchseq --in seqs.fa --rbps PUM1 PUM2 RBFOX2 --out searchseq_out
