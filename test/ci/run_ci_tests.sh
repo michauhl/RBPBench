@@ -191,6 +191,19 @@ rbpbench searchrna --in "${TR_BED}" --genome "${GENOME}" --gtf "${GTF}" \
 check_file searchrna_out/motif_hits.rbpbench_searchrna.bed
 
 
+run_step "searchlongrna mRNA region statistics (densities, rate ratios, landmarks, shuffled background)"
+rbpbench searchlongrna --genome "${GENOME}" --gtf "${GTF}" --rbps PUM2 SLBP --regex TGTA.ATA \
+    --mrna-only --bg-shuffle 1 --mrna-profile-mode 2 --out searchlongrna_mrna_out
+check_file searchlongrna_mrna_out/region_hit_density_stats.tsv
+check_file searchlongrna_mrna_out/mrna_region_rate_ratios.tsv
+check_file searchlongrna_mrna_out/mrna_landmark_profiles.tsv
+check_file searchlongrna_mrna_out/html_motif_plots/mRNA_region_density_plot.PUM2.png
+check_file searchlongrna_mrna_out/html_motif_plots/mRNA_landmark_profiles.PUM2.png
+grep -q "O/E (95% CI)" searchlongrna_mrna_out/motif_plots.rbpbench_searchlongrna.html || { echo "TEST FAILED: O/E column missing in searchlongrna report"; exit 1; }
+rbpbench searchlongrna --genome "${GENOME}" --gtf "${GTF}" --rbps PUM2 --out searchlongrna_tr_out
+check_file searchlongrna_tr_out/region_hit_density_stats.tsv
+
+
 run_step "GO enrichment analysis (search, batch, searchrna, searchlongrna, goa)"
 # --goa-pval 1 so that the (small) test gene set yields GO terms to report.
 rbpbench search --in "${PUM2_BED}" --genome "${GENOME}" --gtf "${GTF}" --rbps PUM2 --ext 10 \

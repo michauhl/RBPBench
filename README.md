@@ -744,13 +744,13 @@ The resulting motif hit coverage profile for `CSTF2_1` (AATAAA) over all mRNAs i
 Number of mRNAs used for plotting: 20,476 mRNAs. Median lengths of mRNA regions: 5'UTR = 127.0, CDS = 1215.0, 3'UTR = 914.0.
 
 By default, all annotated mRNAs are used from the provided GTF file. However, we can also restrict the set of used mRNAs (by supplying our own transcript IDs list via `--tr-list`). Note that we need to specify `--mrna-only`, otherwise we will not get the coverage profile plot. The mode is still useful though, 
-as one can filter the resulting motif hits BED file e.g. by `3'UTR`, to obtain only 3'UTR hits, and use these hit regions as input to `rbpbench searchrna` (transcript region search), or any of the single motif enrichment modes (`rbpbench enmo`, `rbpbench nemo`). As expected, we can clearly make out the strong prevalence of the AATAAA sequence at the end of 3'UTRs. In addition, we can see a smaller peak at the 3'UTR start, which is due to the partial match with the stop codon UAA (i.e., TAA). As the stop codon is not annotated as part of the CDS in GTF files (unlike the start codon), RBPBench currently annotates it as the first three 3'UTR positions.
+as one can filter the resulting motif hits BED file e.g. by `3'UTR`, to obtain only 3'UTR hits, and use these hit regions as input to `rbpbench searchrna` (transcript region search), or any of the single motif enrichment modes (`rbpbench enmo`, `rbpbench nemo`). As expected, we can clearly make out the strong prevalence of the AATAAA sequence at the end of 3'UTRs. In addition, we can see a smaller peak at the 3'UTR start, which is due to the partial match with the stop codon UAA (i.e., TAA). Note that RBPBench includes the stop codon in the CDS, and assigns motif hits to mRNA regions by their center position, so AATAAA hits overlapping a TAA stop codon end up in the first 3'UTR positions.
 
 As an alternative example, let's use DDX3X which can be seen in **Fig. 8d** (if we would hover over its data point) 
 as predominantly 5'UTR binding (followed by CDS). This trend in **Fig. 8d** is based on the DDX3X eCLIP region coverage, but we can also check whether this is true for its motifs:
 
 ```
-rbpbench searchlongrna --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_searchlongrna_mrna_ddx3x_out --rbps DDX3X --mrna-only
+rbpbench searchlongrna --genome hg38.fa --gtf Homo_sapiens.GRCh38.112.gtf.gz --out test_searchlongrna_mrna_ddx3x_out --rbps DDX3X --mrna-only --motif-db 2
 ```
 
 <img src="docs/searchlongrna.ex2.1.png" width="750" />
@@ -765,6 +765,49 @@ We can see that the DDX3X motifs are also found predominantly in 5'UTRs, as well
 **Fig. 15**: DDX3X database motifs together with hit statistics for matched sequences and literature references, produced by `rbpbench searchlongrna`.
 
 We can see that the motifs (identified from eCLIP data), show a preference for GC-rich sequences, underlining DDX3X's role as an RNA helicase resolving RNA structure.
+
+#### Motif hit densities and composition-corrected statistics
+
+Raw motif hit counts and coverage profiles are strongly influenced by region lengths and sequence composition: 
+3'UTRs and CDS are much longer than 5'UTRs, 5'UTRs are GC-rich (~63% GC over all MPT mRNAs), 
+and 3'UTRs are AU-rich (~42% GC). GC-rich motifs (like the DDX3X motifs) are therefore expected to 
+occur more often in 5'UTRs, and AU-rich motifs (e.g. PUM2, ELAVL1) more often in 3'UTRs, 
+even without any biological preference. 
+To account for this, `rbpbench searchlongrna --mrna-only` reports for each RBP (all motifs combined) and motif:
+
+- **Region hit densities**: motif hits per 1,000 nt of 5'UTR, CDS, and 3'UTR sequence (plus whole mRNA), with 95% confidence intervals and percentage of mRNAs with hits (plot + table in the HTML report, all motifs in `region_hit_density_stats.tsv`). Confidence intervals treat transcripts as independent units (delta method on transcript-level hit counts), i.e., the variation of motif hit counts between transcripts is taken into account (results agree with transcript bootstrapping).
+- **Region rate ratios**: density ratios between regions (3'UTR vs CDS, 5'UTR vs CDS, 3'UTR vs 5'UTR) with 95% CI and Benjamini-Hochberg corrected p-values (`mrna_region_rate_ratios.tsv`).
+- **mRNA landmark profiles**: motif hit densities (hits / kb, normalized by the number of mRNA nucleotides covering each bin) around the start codon, stop codon, and transcript 3' end (window `--mrna-lm-ext`, default ±300 nt, bin size `--mrna-lm-bin`, default 10 nt, `mrna_landmark_profiles.tsv`).
+- The motif hit statistics table additionally includes hits / kb, % transcripts with hits, and hits / kb per mRNA region.
+
+Optionally (`--bg-shuffle <n>`), RBPBench also searches `n` shuffled copies of each mRNA region sequence 
+(5'UTR, CDS, and 3'UTR shuffled separately, preserving dinucleotide frequencies by default, `--bg-shuffle-k`) 
+to obtain the motif hit densities expected from sequence composition alone. This adds expected densities and 
+observed / expected ratios (O/E, with 95% CI and corrected p-values) to the tables, expected profiles to the plots, 
+and composition-corrected region rate ratios (ratio of the regions' O/E values). Note that shuffling destroys 
+the codon structure, so CDS expected values also reflect codon constraints (e.g., motifs containing stop codons 
+are depleted in real CDS). Searching the shuffled sequences roughly doubles the motif search time 
+(e.g., 67 sec instead of 42 sec for PUM2 + DDX3X on all 20,476 MPT mRNAs with `--bg-shuffle 1`). 
+For the DDX3X motif of the default database (`DDX3X_2`) on all mRNAs (`--rbps DDX3X --mrna-only --bg-shuffle 1`):
+
+| Region | Hits / kb (95% CI) | Expected hits / kb | O/E (95% CI) |
+| :-: | :-: | :-: | :-: |
+| 5'UTR | 3.17 (3.07&ndash;3.27) | 1.25 | 2.53 (2.43&ndash;2.63) |
+| CDS | 0.91 (0.90&ndash;0.93) | 0.51 | 1.78 (1.74&ndash;1.82) |
+| 3'UTR | 0.37 (0.36&ndash;0.38) | 0.26 | 1.45 (1.41&ndash;1.49) |
+
+The raw 5'UTR vs CDS rate ratio is 3.47 (3.34&ndash;3.60), i.e., 3.5 times more DDX3X motif hits per nt in 5'UTRs than in CDS. 
+Corrected for composition, the ratio drops to 1.42 (1.36&ndash;1.49): most of the 5'UTR preference is explained by the GC-rich 
+5'UTR sequence, but a significant preference remains. In contrast, for PUM2 motifs the composition-corrected 3'UTR vs CDS ratio is 
+1.31 (1.27&ndash;1.34), compared to a raw ratio of 4.11 (4.00&ndash;4.21). 
+For the `CSTF2_1` (AATAAA) example above, the landmark profile shows a ~45-fold higher hit density than expected (~30 vs 0.66 hits / kb) 
+10&ndash;30 nt upstream of the transcript 3' end. 
+By default, occupancy profiles pool motif hits over all mRNAs, so long regions (e.g. long 3'UTRs) contribute more hits. 
+To weight each mRNA equally, set `--mrna-profile-mode 2` (mean per-transcript hit density). 
+
+Note that all statistics refer to the searched transcripts: by default, the most prominent transcript of each gene, 
+independent of its expression. For cell-type specific analyses, provide the expressed transcripts via `--tr-list`. 
+To test whether motifs are enriched in specific transcripts (rather than regions), see `rbpbench sponge`.
 
 
 #### Motif preferences in long genomic regions
@@ -1112,7 +1155,8 @@ Transcript IDs in `--in` (column 1) need to match the `--gtf` transcript IDs. If
 (e.g. `ENST00000450305.2`) but the GTF IDs do not, use `--in-remove-tr-vn` to remove them.
 `rbpbench searchlongrna` similarly allows for RBP motif search in spliced transcripts, but broadens 
 the search to all transcripts (or a user-defined set) of the GTF provided transcriptome (optionally only on mRNAs),
-and e.g. outputs mRNA region preferences of the specified motifs (5'UTR, CDS, 3'UTR coverages).
+and e.g. outputs mRNA region preferences of the specified motifs (5'UTR, CDS, 3'UTR coverages, hit densities, region rate ratios, 
+landmark profiles, optionally corrected for sequence composition via `--bg-shuffle`).
 
 ##### Single motif enrichment search modes
 
