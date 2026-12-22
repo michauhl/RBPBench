@@ -1212,8 +1212,8 @@ The following motif databases can be selected via `--motif-db` (to list all RBPs
 
 | `--motif-db` | Motif database ID | # RBPs | # motifs | Content |
 |---|---|---|---|---|
-| 1 (default) | `human_rbp_motifs_compact` | 302 | 450 | Compact selection of database 2, with at most 2 sequence + 2 structure motifs per RBP, plus the 10 regex motifs of database 2 |
-| 2 | `human_rbp_motifs_comprehensive` | 302 | 831 | Curated human RBP motifs from [catRAPID omics v2.1](https://doi.org/10.1093/nar/gkab393), [CISBP-RNA 2.0](https://pubmed.ncbi.nlm.nih.gov/41160875/), [oRNAment v2](https://pubmed.ncbi.nlm.nih.gov/43010843/), and RNAcompete ([Ray et al. 2013](https://pubmed.ncbi.nlm.nih.gov/23846655/), [Ray et al. 2023](https://pubmed.ncbi.nlm.nih.gov/37002329/)), plus structure motifs (Rfam, HTR-SELEX stem-loops) |
+| 1 (default) | `human_rbp_motifs_compact` | 302 | 452 | Compact selection of database 2, with at most 2 sequence + 2 structure motifs per RBP, plus the 12 regex motifs of database 2 |
+| 2 | `human_rbp_motifs_comprehensive` | 302 | 833 | Curated human RBP motifs from [catRAPID omics v2.1](https://doi.org/10.1093/nar/gkab393), [CISBP-RNA 2.0](https://pubmed.ncbi.nlm.nih.gov/41160875/), [oRNAment v2](https://pubmed.ncbi.nlm.nih.gov/43010843/), and RNAcompete ([Ray et al. 2013](https://pubmed.ncbi.nlm.nih.gov/23846655/), [Ray et al. 2023](https://pubmed.ncbi.nlm.nih.gov/37002329/)), plus structure motifs (Rfam, HTR-SELEX stem-loops) |
 | 11 | `catrapid_omics_v2.1_human_6plus_ext` | 257 | 599 | Previous database 1. Human RBP motifs from [catRAPID omics v2.1](https://doi.org/10.1093/nar/gkab393) |
 | 12 | `catrapid_omics_v2.1_human_6plus_ext_ucrbps` | 279 | 627 | Previous database 2. Database 11 + motifs of unconventional RBPs ([Ray et al. 2023](https://pubmed.ncbi.nlm.nih.gov/37002329/)) + Rfam structure motifs (IRE, SECIS) |
 | 13 | `ray2013_human_rbps_rnacompete` | 80 | 102 | Previous database 3. RNAcompete motifs from [Ray et al. 2013](https://pubmed.ncbi.nlm.nih.gov/23846655/) |
@@ -1232,7 +1232,7 @@ The best motif is always included. The next best one is included if it reports m
 Structure motifs are ranked by their test on HTR-SELEX reads (see [structure motifs](#structure-motifs)). 
 The decision for each motif can be found in `motif_db_check/motif_db_1_selection.tsv`.
 
-**Regex motifs** (databases 1 and 2): both databases contain 10 regex motifs (motif type `regex`, stored in `rbpbench/content/regex_motifs.<motif-db>.tsv`, 
+**Regex motifs** (databases 1 and 2): both databases contain 12 regex motifs (motif type `regex`, stored in `rbpbench/content/regex_motifs.<motif-db>.tsv`, 
 see [regex motifs in motif databases](#regex-motifs-in-motif-databases)): the bipartite IGF2BP1 zipcode element `CGGAC.{10,25}[CA]CA[CT]` 
 and `[CA]CA[CT].{10,25}CGGAC` ([Patel et al. 2012](https://pubmed.ncbi.nlm.nih.gov/22215810/)), the IGF2BP3 multi-element pattern 
 `GGC.{15,25}CA.{7,20}CA.{15,25}GGC.{2,8}[CA]{4}` ([Schneider et al. 2019](https://pubmed.ncbi.nlm.nih.gov/31118463/)), 
@@ -1240,13 +1240,18 @@ the RNAcompete-derived IGF2BP2 and IGF2BP3 regexes `[GCA][AC]A[ATC][AT]CA` and `
 the bipartite QKI response element `ACTAA[CT].{1,20}TAA[CT]` ([Galarneau & Richard 2005](https://pubmed.ncbi.nlm.nih.gov/16041388/)), 
 TDP-43 (TARDBP) UG repeats `(TG){6,}` (at least six repeats, [Buratti & Baralle 2001](https://pubmed.ncbi.nlm.nih.gov/11470789/)), 
 the AU-rich element nonamer `TTATTTATT` for ELAVL1 ([Zubiaga et al. 1995](https://pubmed.ncbi.nlm.nih.gov/7891716/)), 
+the AU-rich element 13-mer `[AT]{2}TTATTTATT[AT]{2}` for ELAVL1 (WWUUAUUUAUUWW, as cited in [Bakheet et al. 2018](https://pubmed.ncbi.nlm.nih.gov/29077946/)), 
 a cluster of three MBNL1 YGCY motifs within ~40 nt `[CT]GC[CT](?:.{0,12}[CT]GC[CT]){2}` (YGCY: [Goers et al. 2010](https://pubmed.ncbi.nlm.nih.gov/20071745/); the cluster rule is our own), 
+two NOVA1 YCAY motifs within 8 nt `[CT]CA[CT].{0,8}[CT]CA[CT]` (YCAY clusters: [Ule et al. 2006](https://pubmed.ncbi.nlm.nih.gov/17065982/); spacing rule derived by us from ENCODE NOVA1 RNA Bind-n-Seq data), 
 and the G-quadruplex (G4) pattern `G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}` (four runs of at least three Gs, loops of 1 to 7 nt). 
 The G4 regex is stored under the pseudo-RBP ID `G4` (select via `--rbps G4`), since it describes a structure which is bound by many different proteins. 
 Note that in a test on ENCODE eCLIP peaks, peaks of known G4-binding RBPs were not enriched in G4 hits, so G4 hits should not be interpreted as evidence for binding of a specific RBP.
 The QKI, TDP-43, ELAVL1, and MBNL1 regexes were selected from a larger set of candidates by testing them on ENCODE eCLIP peaks: 
 in peaks of their RBP, they are 4.5- to 34-fold enriched compared to peaks of other RBPs (matched for region type and G + C content), 
 and more strongly than their single core element, which a sequence motif describes (e.g. QKI: 24-34-fold vs. 11-15-fold for `ACTAAY` alone). 
+The ELAVL1 13-mer (12.4-fold) is more specific than the nonamer (6.5-fold), but finds fewer peaks (its hits are a subset of the nonamer hits). 
+The NOVA1 regex could not be tested this way (no NOVA1 eCLIP data). In NOVA1 RNA Bind-n-Seq, reads with one YCAY are 1.9-fold enriched, 
+reads with two YCAY 7.7-fold (similar for 0 to 8 nt between them), and reads with three or more 23-fold, i.e., NOVA1 binds several YCAY sites cooperatively. 
 Details: `motif_db_check/README.md`.
 
 **Database 2** differs from database 12 in the following points:
@@ -1576,7 +1581,7 @@ and, like structure patterns supplied via `--regex`, get a stem free energy (`st
 In the HTML reports, regex motifs are shown with their regex string instead of a motif plot.
 Note that a regex supplied via `--regex` can be used in addition to database regex motifs.
 A small test database with sequence, structure, and regex motifs can be found in `test/ci/regex_test_db/`.
-Built-in databases 1 and 2 contain 10 regex motifs (see [built-in motif databases](#built-in-motif-databases)).
+Built-in databases 1 and 2 contain 12 regex motifs (see [built-in motif databases](#built-in-motif-databases)).
 
 
 If you have some short sequences or regular expressions (regexes), you can also quickly create a MEME format motif 

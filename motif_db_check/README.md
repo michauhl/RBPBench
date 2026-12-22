@@ -39,6 +39,7 @@ Tests on ENCODE eCLIP peaks (independent of the build): `g4_eclip_test.py`, `reg
 | `g4_eclip_test.py GENOME_FA TRANSCRIPT_REGIONS_DIR PEAKS_DIR OUT_TSV` | Tests whether eCLIP peak windows contain more G-quadruplex pattern hits (and higher G4Hunter scores) than matched control windows. With `--pattern REGEX`, any single regex can be tested. |
 | `regex_eclip_test.py GENOME_FA TRANSCRIPT_REGIONS_DIR PEAKS_DIR PATTERNS_TSV OUT_TSV` | Same test for several regexes at once (patterns from `regex_candidates.tsv`), used to decide which regex motifs go into the databases. |
 | `summarize_regex_eclip_test.py PATTERNS_TSV RESULTS_TSV ...` | Summarizes `regex_eclip_test.py` results for the target RBPs of each pattern, and compares each pattern with its core element. |
+| `rbns_cluster_test.py PULLDOWN_FASTQ INPUT_FASTQ [--core REGEX]` | Tests on RNA Bind-n-Seq reads whether an RBP binds several copies of a short core motif cooperatively: enrichment (pulldown / input) of reads with 0, 1, 2, >= 3 sites, and of reads with 2 sites by gap length. Used to define the NOVA1 regex (no eCLIP data for NOVA1). |
 
 ### The eCLIP tests
 
@@ -73,6 +74,7 @@ peak set, named `<RBP>_<cell line>_...bed` (ENCODE eCLIP, CLIPper IDR or Skipper
 | `regex_candidates.tsv` | Candidate regex motifs with target RBPs, core element to compare with, and source (PubMed ID, or "own" if the spacing / cluster rule was defined here). |
 | `regex_eclip_test.<peaks>.flank<50/100>.tsv` | Regex eCLIP test results (CLIPper IDR / Skipper peaks, 101 / 201 nt windows); `*.cpe_min100.tsv`: CPE patterns with `--min-windows 100` (CPEB4 has < 300 peaks). |
 | `regex_eclip_test.summary.tsv` | Summary for the target RBPs (`summarize_regex_eclip_test.py`): pattern vs. core element O/E, z-score, and rank among all peak sets. |
+| `rbns_cluster_test.NOVA1.txt` | `rbns_cluster_test.py` results for NOVA1 YCAY sites (ENCODE RBNS ENCSR834CED, 5 nM pulldown vs. input, first ~3 million reads each). |
 
 ## Rebuilding the databases
 
@@ -115,6 +117,8 @@ Positive control: Pumilio element `TGTA[ACT]ATA` in PUM2 peaks: O/E 10.6 / 8.8, 
 | TDP-43 `(?:TG){6,}` | PMID 11470789 | TARDBP | 7.0-10.9 (rank 1-2) | 3.7-4.5 | next: EIF4G2 2.6, IGF2BP1 6.2 (Skipper) | added (TARDBP_RE1) |
 | ARE nonamer `TTATTTATT` | PMID 7891716 | ELAVL1 | 6.5 (rank 1) | 1.05 | NCBP2 5.3, NKRF 5.2; HNRNPC 6.3 (Skipper, no ELAVL1 set) | added (ELAVL1_RE1; U-rich binders also enriched) |
 | ARE nonamer `TTATTTA[AT][AT]` | PMID 7969138 | ELAVL1 | 3.3 (rank 3) | 1.05 | | weaker than `TTATTTATT` |
+| ARE 13-mer `[AT]{2}TTATTTATT[AT]{2}` | PMID 29077946 (WWUUAUUUAUUWW, ARED-Plus full text) | ELAVL1 | 12.4 (rank 1) | 6.5 (nonamer) | | added (ELAVL1_RE2; subset of the nonamer hits, 3.2% vs. 5.7% of ELAVL1 peaks) |
+| ARED pattern `[AT]{4}ATTTA[AT]{4}` | PMID 29077946 / 11125104 (WWWW(AUUUA)WWWW) | ELAVL1 | 3.2 (rank 9) | 1.05 | | weaker than the nonamer |
 | ARE nonamers | | KHSRP | 0.6-1.0 | 1.07 | | not enriched in KHSRP peaks |
 | ARE cluster (2 ATTTA within 25 nt) | own | ELAVL1 | 2.0 | 1.05 | | weak |
 | MBNL `[CT]GC[CT]` x3 within ~40 nt | own cluster rule (YGCY: PMID 20071745) | MBNL1 | 4.5 (rank 1) | 1.08 | next: DDX6 1.9 | added (MBNL1_RE1, own cluster rule) |
@@ -123,3 +127,16 @@ Positive control: Pumilio element `TGTA[ACT]ATA` in PUM2 peaks: O/E 10.6 / 8.8, 
 | CELF1 GRE `TGTTTGTTTGT` | PMID 18243120 | CELF1 (no eCLIP data) | - | - | ELAVL1 18.8, HNRNPC 8.9 | cannot be tested for CELF1; enriched in U-rich binder peaks |
 
 201 nt windows give the same picture (lower O/E, same ranks). NOVA (YCAY clusters) and ZFP36 could not be tested (no ENCODE eCLIP peaks).
+
+The ARE 13-mers were added to the candidate table later (December 22, 2026), after the 13-mer patterns were found in the ARED-Plus full text
+(the 2001 ARED abstract does not give the pattern); their rows were appended to the result tables.
+
+### NOVA1 YCAY spacing from RNA Bind-n-Seq
+
+Without NOVA eCLIP data, the YCAY cluster rule was derived from ENCODE NOVA1 RBNS (ENCSR834CED, 20 nt random region) with
+`rbns_cluster_test.py` (`rbns_cluster_test.NOVA1.txt`). Enrichment R (5 nM pulldown / input) of reads with 0 / 1 / 2 / >= 3
+non-overlapping YCAY sites: 0.48 / 1.9 / 7.7 / 23, i.e., several YCAY sites are bound cooperatively. For 2 sites, R is similar
+for gaps of 0 to 8 nt (5.8-9.1), and decreases for larger gaps, partly because sites at read ends are bound less well in general
+(single sites: R 0.7-1.6 at the read ends vs. 2.5 in the middle). Among single sites, UCAU is preferred (R: TCAT 3.0, CCAT 1.6,
+TCAC 1.3, CCAC 0.9). This gave NOVA1_RE1 `[CT]CA[CT].{0,8}[CT]CA[CT]` (2 YCAY within 8 nt). Note that this is an in vitro
+result: 20 nt reads say nothing about clusters spread over larger windows, and the regex has not been tested on CLIP data.

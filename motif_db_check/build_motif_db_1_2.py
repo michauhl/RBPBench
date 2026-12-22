@@ -89,8 +89,13 @@ REGEX_MOTIFS = [
      ">= 6 UG repeats (minimum for TDP-43 binding); eCLIP: O/E 7.0-10.9 vs. peaks of other RBPs ((UG)3: 3.7-4.5)"),
     ("ELAVL1_RE1", "ELAVL1", "UUAUUUAUU", "7891716", "-",
      "ARE nonamer (minimal destabilizing AU-rich element); assigned to ELAVL1 by eCLIP: O/E 6.5, rank 1 of 148 peak sets (AUUUA alone: 1.05); also enriched in peaks of other U-rich binders"),
+    ("ELAVL1_RE2", "ELAVL1", "[AU]{2}UUAUUUAUU[AU]{2}", "29077946", "-",
+     "ARE 13-mer WWUUAUUUAUUWW (proposed minimal functional ARE, as cited in ARED-Plus 29077946); eCLIP: O/E 12.4, rank 1 of 148 peak sets (nonamer UUAUUUAUU: 6.5; ARED pattern WWWWAUUUAWWWW: 3.2); hits are a subset of ELAVL1_RE1 hits"),
     ("MBNL1_RE1", "MBNL1", "[CU]GC[CU](?:.{0,12}[CU]GC[CU]){2}", "20071745", "SELEX",
      "cluster of 3 YGCY motifs within ~40 nt (YGCY: 20071745; cluster rule defined in motif_db_check, not from the paper); eCLIP: O/E 4.5, rank 1 of 148 peak sets (single YGCY: 1.08)"),
+    # Not tested on eCLIP peaks (no ENCODE NOVA1 eCLIP data), spacing derived from ENCODE NOVA1 RBNS (rbns_cluster_test.py).
+    ("NOVA1_RE1", "NOVA1", "[CU]CA[CU].{0,8}[CU]CA[CU]", "17065982;10811881", "RBNS_ENCODE",
+     "2 YCAY motifs within 8 nt (YCAY clusters: 17065982; spacing rule defined in motif_db_check from ENCODE NOVA1 RBNS ENCSR834CED, not from the paper); RBNS (5 nM): reads with 1 YCAY 1.9-fold enriched, 2 YCAY 7.7-fold (similar for 0-8 nt gaps), >= 3 YCAY 23-fold; not tested on CLIP data (no ENCODE NOVA1 eCLIP)"),
     ("G4_RE1", "G4", "G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}[ACGT]{1,7}G{3,}", "-", "-",
      "putative G-quadruplex forming sequence (4 runs of >= 3 G, loops 1-7 nt); pseudo-RBP ID G4, not a protein"),
 ]
