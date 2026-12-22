@@ -133,6 +133,13 @@ check_file batch_out/report.rbpbench_batch.html
 check_file batch_out/rbp_hit_stats.tsv
 check_file batch_out/score_motif_stats.tsv
 grep -q "regex" batch_out/score_motif_stats.tsv || { echo "ERROR: regex length-stratified score test rows missing"; exit 1; }
+head -1 batch_out/score_motif_stats.tsv | grep -q "len_strat_qval" || { echo "ERROR: q-value columns missing in score_motif_stats.tsv"; exit 1; }
+check_file batch_out/regex_rbp_cooc_stats.tsv
+head -1 batch_out/regex_rbp_cooc_stats.tsv | grep -q "log2_or_len_adj" || { echo "ERROR: length-adjusted odds ratio missing in regex_rbp_cooc_stats.tsv"; exit 1; }
+grep -q "Shared regions observed" batch_out/html_report_plots/tr_occ_cooc_heatmap.plotly.html || { echo "ERROR: occupancy O/E missing in similarity heat map"; exit 1; }
+# Report sections ordered by relevance (score motif enrichment before sequence length statistics).
+awk '/id="motif-enrich-stats"/{m=NR} /id="seq-len-stats"/{l=NR} END{exit !(m && l && m < l)}' batch_out/report.rbpbench_batch.html \
+    || { echo "ERROR: unexpected batch report section order"; exit 1; }
 check_file batch_out/dataset_proximity_stats.tsv
 check_file batch_out/html_report_plots/dataset_proximity_heatmap.plotly.html
 # RBP ID not in motif database (motif-independent statistics only).
@@ -143,6 +150,9 @@ rbpbench batch --bed batch_in2.txt --genome "${GENOME}" --gtf "${GTF}" \
 check_file batch_no_motif_out/report.rbpbench_batch.html
 check_file batch_no_motif_out/all_region_annotation_stats.tsv
 check_file batch_no_motif_out/score_motif_stats.tsv
+if cut -f 2 batch_no_motif_out/regex_rbp_cooc_stats.tsv | grep -q "NEWRBP"; then
+    echo "ERROR: RBP ID without motifs found in regex_rbp_cooc_stats.tsv"; exit 1
+fi
 if cut -f 5 batch_no_motif_out/rbp_hit_stats.tsv | grep -q "NEWRBP"; then
     echo "ERROR: RBP ID without motifs found in rbp_hit_stats.tsv"; exit 1
 fi

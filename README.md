@@ -414,30 +414,33 @@ For datasets with RBP names not in the database, motif search is skipped and onl
 
 The output results folder again contains several table files (e.g., the hit statistics files used as inputs to `rbpbench compare`, [details](#hit-statistics-table-files)),
 as well the HTML report file `report.rbpbench_batch.html`, containing various comparative plots and statistics. 
-For the example call above, the following statistics and plots are included in the HTML report file:
+For the example call above, the following statistics and plots are included in the HTML report file 
+(ordered by relevance: main results first, dataset relationships next, sequence statistics and per-dataset plots last):
 
-1. Input datasets sequence length statistics
-2. Input datasets exon-intron overlap statistics
-3. Input datasets exon-intron overlap comparative plot
-4. Input datasets RBP region score motif enrichment statistics
-5. Regular expression motif enrichment statistics
-6. Regular expression RBP motif co-occurrence statistics
-7. Input datasets nucleotide percentages statistics
-8. Input datasets k-mer frequencies comparative plot
-9. Input datasets k-mer variation comparative plot
-10. Input datasets genomic proximity heat map
-11. Input datasets with closest genomic regions
-12. K-mer enrichment compositional preference plot
-13. K-mer enrichment top k-mers per dataset plot
-14. Input datasets occupied transcript regions comparative plot
-15. Input datasets occupied transcript regions similarity heat map
-16. Input datasets occupied 5'UTR regions similarity heat map
-17. Input datasets occupied CDS regions similarity heat map
-18. Input datasets occupied 3'UTR regions similarity heat map
-19. Input datasets occupied intron regions similarity heat map
-20. Input datasets genomic region annotations comparative plot
+1. Input datasets RBP region score motif enrichment statistics
+2. Regular expression motif enrichment statistics
+3. Regular expression RBP motif co-occurrence statistics
+4. Input datasets genomic region annotations comparative plot
+5. Input datasets genomic proximity heat map
+6. Input datasets with closest genomic regions
+7. Input datasets occupied transcript regions comparative plot
+8. Input datasets occupied transcript regions similarity heat map
+9. Input datasets occupied 5'UTR regions similarity heat map
+10. Input datasets occupied CDS regions similarity heat map
+11. Input datasets occupied 3'UTR regions similarity heat map
+12. Input datasets occupied intron regions similarity heat map
+13. K-mer enrichment compositional preference plot
+14. K-mer enrichment top k-mers per dataset plot
+15. Input datasets exon-intron overlap statistics
+16. Input datasets exon-intron overlap comparative plot
+17. Input datasets sequence length statistics
+18. Input datasets nucleotide percentages statistics
+19. Input datasets k-mer frequencies comparative plot
+20. Input datasets k-mer variation comparative plot
 21. Plus a genomic regions annotation plot for each input dataset
 22. Additional region annotation statistics
+
+If GO enrichment analysis is enabled (`--goa`), its results appear after the exon-intron overlap sections.
 
 Detailed explanations can be found in the corresponding table and plot legends in the HTML file. 
 **Fig. 7** shows the 2 plots related to k-mer sequence produced by the above call:
@@ -491,6 +494,10 @@ datasets with similar transcript occupancy profiles.
 to measure the similarity in occupied transcripts between datasets. In addition, the datasets are ordered 
 based on hierarchical clustering, resulting in similar datasets appearing close together on the axes.
 This enables us to identify groups of datasets which have similar occupancy profiles. 
+Since datasets occupying many transcripts get high cosine similarities with most other datasets, the hover box 
+also gives the observed / expected number of shared occupied transcripts (expected: n1 * n2 / N, i.e., independent occupancy) 
+and the log2 odds ratio. As only transcripts occupied by at least one dataset are considered, these values tend to be below 1 (0), 
+so they are best used to compare dataset pairs with each other.
 The plot is done separately for transcript regions, as well as 5'UTR, CDS, 3'UTR, and intron regions.
 **Fig. 8d** gives us the genomic region annotations for each input dataset, using 2D-PCA to 
 reduce dimensions. Moreover, datasets are colored by the highest percentage annotation, allowing 
@@ -1873,6 +1880,15 @@ with the peak score (Spearman -0.11). The plain test showed no effect (p = 0.99,
 (p = 0.025, effect size 0.51). Likewise for QKI (p = 0.11 vs 0.0073). Tables in the HTML reports are sorted by the length-stratified p-value 
 (change via `--wrs-sort 2`). The length-stratified results are output to `rbp_score_motif_stats.tsv` (`rbpbench search`) and 
 `score_motif_stats.tsv` (`rbpbench batch`, RBP motifs and `--regex`).
+
+In `rbpbench batch`, the score motif enrichment tables additionally contain Benjamini-Hochberg corrected q-values over all datasets 
+(plain and length-stratified test), as well as the number of unique motif (or regex) hits per 1000 nt of input regions. Unlike the percentage of 
+hit regions, the latter does not depend on region length, and is thus better suited to compare datasets with different region lengths 
+(e.g. from different peak callers). The regex RBP motif co-occurrence table (`--regex`) gives the log2 odds ratio (with 95% CI), 
+a region length-adjusted log2 odds ratio (Mantel-Haenszel over up to 5 region length quantile strata) with the corresponding 
+Cochran-Mantel-Haenszel test p-value, and q-values of the Fisher's exact test p-values (sorted by p-value, also output to 
+`regex_rbp_cooc_stats.tsv`). E.g., for the ELAVL1 K562 eCLIP peaks and regex `TGTA.ATA`, the log2 odds ratio was 0.04, 
+but -0.52 after length adjustment (neither significant), i.e., the slight co-occurrence is explained by region length.
 
 The test results are output in the [output tables](#hit-statistics-table-files), as well as in the HTML reports.
 The test can also check for significantly lower scores (change via `--wrs-mode`). Moreover, in `rbpbench batch`, 

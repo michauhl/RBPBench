@@ -10049,6 +10049,7 @@ def main_batch(args):
     id2regex_stats_dic = {}  # Store internal ID to regex stats dictionary.
     id2wrs_len_dic = {}  # Store internal ID to region length-stratified score test stats (RBP motifs).
     id2regex_wrs_len_dic = {}  # Store internal ID to region length-stratified score test stats (--regex).
+    id2regex_cooc_st_dic = {}  # Store internal ID to regex vs RBP motif co-occurrence stats (log2 OR, length-adjusted OR, ...).
     # id2kmer_dic = {}  # Store internal ID to k-mer dictionary.
     c_all_hits = 0  # Sum up hits for all RBPs.
     kmer_freqs_ll = []  # For PCA plot.
@@ -10607,6 +10608,8 @@ def main_batch(args):
             id2wrs_len_dic[internal_id]["c_reg"] = len(reg2sc_dic)
             id2wrs_len_dic[internal_id]["wc_pval"] = wc_pval
             id2wrs_len_dic[internal_id]["wc_cl_es"] = wc_cl_es
+            # Unique motif hits per 1000 nt input regions (comparable between datasets with different region lengths).
+            id2wrs_len_dic[internal_id]["hits_per_kb"] = rbp.uniq_motif_hits_cal_1000nt
 
         """
         Motif enrichment test for regex motifs.
@@ -10662,6 +10665,7 @@ def main_batch(args):
             id2regex_wrs_len_dic[internal_id]["c_reg"] = len(reg2sc_dic)
             id2regex_wrs_len_dic[internal_id]["wc_pval"] = wc_pval
             id2regex_wrs_len_dic[internal_id]["wc_cl_es"] = wc_cl_es
+            id2regex_wrs_len_dic[internal_id]["hits_per_kb"] = c_uniq_regex_hits / (called_reg_size / 1000)
 
             if rbp_has_motifs:
 
@@ -10674,6 +10678,15 @@ def main_batch(args):
                                                             max_motif_dist=args.max_motif_dist)
 
                 odds_ratio, p_value = fisher_exact(table, alternative=fisher_alt_hypo)
+
+                # log2 odds ratio (+ 95% CI) and region length-adjusted (Mantel-Haenszel) log2 odds ratio + CMH test.
+                reg_len_dic = {reg_id: benchlib.get_length_from_seq_name(reg_id) for reg_id in region_rbp_binds_dic}
+                cooc_st = benchlib.get_cooc_pair_stats(region_rbp_binds_dic, rid2rbpidx2hcp_dic, [(1, 0)],
+                                                       reg_len_dic=reg_len_dic,
+                                                       max_motif_dist=args.max_motif_dist,
+                                                       alternative=fisher_alt_hypo)[(1, 0)]
+                cooc_st["fisher_pval"] = float(p_value)
+                id2regex_cooc_st_dic[internal_id] = cooc_st
 
                 p_value = benchlib.round_to_n_significant_digits_v2(p_value, 4)
 
@@ -11627,6 +11640,27 @@ def main_batch(args):
         prox_list = benchlib.get_dataset_proximities(id2centers_dic, max_dist=args.prox_dist)
         benchlib.output_dataset_proximities(prox_list, id2infos_dic, prox_stats_out)
 
+    # BH-corrected q-values over datasets (score motif enrichment: plain + length-stratified, regex vs RBP co-occurrence).
+    for len_dic in [id2wrs_len_dic, id2regex_wrs_len_dic]:
+        benchlib.add_bh_qvals_to_dics(len_dic, "wc_pval", "wc_qval")
+        benchlib.add_bh_qvals_to_dics(len_dic, "pval_strat", "qval_strat")
+    benchlib.add_bh_qvals_to_dics(id2regex_cooc_st_dic, "fisher_pval", "fisher_qval")
+
+    # Output regex vs RBP motif co-occurrence statistics.
+    if id2regex_cooc_st_dic:
+        regex_cooc_out = os.path.join(args.out_folder, "regex_rbp_cooc_stats.tsv")
+        f = benchlib.slr_fmt
+        with open(regex_cooc_out, "w") as OUTCOOC:
+            OUTCOOC.write("internal_id\trbp_id\tmethod_id\tdata_id\tregex\tc_regex_and_rbp\tc_not_regex_and_rbp\tc_regex_and_not_rbp\tc_not_regex_and_not_rbp\t")
+            OUTCOOC.write("mean_min_dist\tperc_close_hits\tlog2_or\tlog2_or_ci_low\tlog2_or_ci_high\tlog2_or_len_adj\tcmh_pval\tfisher_pval\tfisher_qval\n")
+            for internal_id, st in id2regex_cooc_st_dic.items():
+                id_infos = id2infos_dic[internal_id]
+                (a, b), (c, d) = st["table"]
+                OUTCOOC.write("%s\t%s\t%s\t%s\t%s\t%i\t%i\t%i\t%i\t" %(internal_id, id_infos[0], id_infos[2], id_infos[1], args.regex, a, b, c, d))
+                OUTCOOC.write("\t".join([f(st["mean_dist"], "%.4g"), f(st["perc_close"], "%.4g"), f(st["log2_or"], "%.4g"),
+                                         f(st["log2_or_ci_low"], "%.4g"), f(st["log2_or_ci_high"], "%.4g"), f(st["log2_or_adj"], "%.4g"),
+                                         f(st["cmh_pval"], "%.4g"), f(st["fisher_pval"], "%.4g"), f(st["fisher_qval"], "%.4g")]) + "\n")
+
     # Output region score vs motif presence statistics (plain + region length-stratified).
     score_len_strat_out = os.path.join(args.out_folder, "score_motif_stats.tsv")
     if id2wrs_len_dic or id2regex_wrs_len_dic:
@@ -11638,7 +11672,10 @@ def main_batch(args):
                 rbp_id, data_id, method_id = id_infos[0], id_infos[1], id_infos[2]
                 score_rows.append([[internal_id, rbp_id, method_id, data_id, hit_type], d["c_hit_reg"],
                                    100 * d["c_hit_reg"] / max(d["c_reg"], 1), d["wc_cl_es"], d["wc_pval"], d])
-        benchlib.output_score_len_strat_tsv(score_rows, score_len_strat_out)
+        benchlib.output_score_len_strat_tsv(score_rows, score_len_strat_out,
+                                            extra_cols=[("wrs_qval", "wc_qval", "%.4g"),
+                                                        ("len_strat_qval", "qval_strat", "%.4g"),
+                                                        ("uniq_hits_per_1000nt", "hits_per_kb", "%.4g")])
 
     print("Create HTML report ... ")
     benchlib.batch_generate_html_report(args, dataset_ids_list, kmer_list,
@@ -11657,6 +11694,7 @@ def main_batch(args):
                                         id2regex_stats_dic=id2regex_stats_dic,
                                         id2wrs_len_dic=id2wrs_len_dic,
                                         id2regex_wrs_len_dic=id2regex_wrs_len_dic,
+                                        id2regex_cooc_st_dic=id2regex_cooc_st_dic,
                                         no_motif_int_ids_dic=no_motif_int_ids_dic,
                                         regex_annot_dic=regex_annot_dic,
                                         id2occ_list_dic=id2occ_list_dic,

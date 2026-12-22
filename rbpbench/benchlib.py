@@ -24267,7 +24267,7 @@ def get_gene_occ_cooc_tables(id2occ_list_dic, id2infos_dic,
 
     for i in range(len_set_list):
         for j in range(len_set_list):
-            gene_cooc_lll[i].append(["-", "-", "-", "-"])
+            gene_cooc_lll[i].append(["-", "-", "-", "-", "-", "-"])
 
     seen_pairs_dic = {}
 
@@ -24325,10 +24325,53 @@ def get_gene_occ_cooc_tables(id2occ_list_dic, id2infos_dic,
                 gene_cooc_lll[i][j][3] = table_str
                 gene_cooc_lll[j][i][3] = table_str
 
+                # Observed / expected shared regions + log2 odds ratio.
+                oe_str, log2_or_str = get_occ_overlap_oe_or_strs(a, b, c, d)
+                gene_cooc_lll[i][j][4] = oe_str
+                gene_cooc_lll[j][i][4] = oe_str
+                gene_cooc_lll[i][j][5] = log2_or_str
+                gene_cooc_lll[j][i][5] = log2_or_str
+
     return df_sim_ordered, gene_cooc_lll
 
 
 ################################################################################
+
+def get_occ_overlap_oe_or_strs(a, b, c, d):
+    """
+    Get observed / expected number of shared occupied regions (expected:
+    n1 * n2 / N, i.e. independent occupancy given the number of regions
+    occupied by each dataset) and log2 odds ratio (0.5 added to each cell)
+    strings from contingency table counts (a: both, b: only 1, c: only 2,
+    d: none). "-" if undefined.
+
+    >>> get_occ_overlap_oe_or_strs(20, 30, 30, 120)
+    ('1.60', '1.41')
+    >>> get_occ_overlap_oe_or_strs(0, 0, 10, 10)
+    ('-', '-')
+
+    """
+    n = a + b + c + d
+    n1 = a + b
+    n2 = a + c
+    if not (0 < n1 < n and 0 < n2 < n):
+        return "-", "-"
+    oe = a * n / (n1 * n2)
+    log2_or = np.log2(((a + 0.5) * (d + 0.5)) / ((b + 0.5) * (c + 0.5)))
+    return "%.2f" %(oe), "%.2f" %(log2_or)
+
+
+################################################################################
+
+OCC_OE_HOVER_INFO = """**5)** Observed / expected number of shared occupied regions (A / (n1 * n2 / N), with n1 = A + B, n2 = A + C, N = A + B + C + D), 
+i.e., how many more (> 1) or fewer (< 1) regions both datasets occupy than expected if they occupied regions independently. 
+Unlike the cosine similarity, this takes the number of occupied regions per dataset into account (datasets occupying many regions 
+get high cosine similarities with most other datasets). 
+**NOTE** that since only regions occupied by at least one input dataset are considered (i.e., D is reduced), O/E values (and log2 odds ratios) 
+tend to be below 1 (below 0) even for independent datasets, so they are best used to compare dataset pairs with each other 
+(higher O/E &rarr; stronger shared occupancy than other pairs).
+**6)** log2 odds ratio of contingency table (0.5 added to each cell, > 0: datasets tend to occupy the same regions)."""
+
 
 def create_gene_occ_cooc_plot_plotly(df_gene_occ, gene_cooc_lll, plot_out,
                                      include_plotlyjs="cdn",
@@ -24351,7 +24394,7 @@ def create_gene_occ_cooc_plot_plotly(df_gene_occ, gene_cooc_lll, plot_out,
     plot = px.imshow(df_gene_occ, color_continuous_scale=color_scale, zmin=zmin, zmax=zmax)
 
     plot.update(data=[{'customdata': gene_cooc_lll,
-                       'hovertemplate': '1) Set1: %{customdata[1]}<br>2) Set2: %{customdata[2]}<br>3) cosine similarity: %{customdata[0]}<br>4) Counts: %{customdata[3]}<extra></extra>'}])
+                       'hovertemplate': '1) Set1: %{customdata[1]}<br>2) Set2: %{customdata[2]}<br>3) cosine similarity: %{customdata[0]}<br>4) Counts: %{customdata[3]}<br>5) Shared regions observed / expected: %{customdata[4]}<br>6) log2 odds ratio: %{customdata[5]}<extra></extra>'}])
     plot.update_layout(plot_bgcolor='white')
     plot.update_layout(
         annotations=[
@@ -27694,6 +27737,7 @@ def batch_generate_html_report(args,
                                id2regex_stats_dic=False,
                                id2wrs_len_dic=None,
                                id2regex_wrs_len_dic=None,
+                               id2regex_cooc_st_dic=None,
                                no_motif_int_ids_dic=None,
                                regex_annot_dic=False,
                                id2occ_list_dic=False,
@@ -27981,6 +28025,9 @@ by RBPBench (%s, rbpbench batch):
     if args.run_goa:
         mdtext += "- [GO enrichment analysis results](#goa-results)\n"
 
+    # Order table of contents (+ sections, see below) by relevance (main results first, sequence QC last).
+    mdtext = reorder_batch_toc_md(mdtext)
+
     # Floating table of contents (based on above table of contents entries).
     toc_style_html = ""
     toc_panel_html = ""
@@ -28009,6 +28056,9 @@ by RBPBench (%s, rbpbench batch):
     dataset_id_format = "rbp_id,method_id,data_id"
     if add_motif_db_info:
         dataset_id_format = "rbp_id,motif_database_id,method_id,data_id"
+
+    # Start of report sections (reordered by relevance at the end).
+    sections_start = len(mdtext)
 
     mdtext += """
 ## Input datasets sequence length statistics ### {#seq-len-stats}
@@ -28370,19 +28420,22 @@ By default, BED genomic regions input file column 5 is used as the score column 
 
 """ %(wrs_mode_info1, wrs_mode_info2, no_motif_info, len_strat_info)
 
-        mdtext += '<table style="max-width: 1100px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
+        mdtext += '<table style="max-width: 1300px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
         mdtext += "<thead>\n"
         mdtext += "<tr>\n"
         mdtext += "<th>Dataset ID</th>\n"
         mdtext += "<th># hit regions</th>\n"
         mdtext += "<th>% hit regions</th>\n"
         mdtext += "<th># motif hits</th>\n"
+        mdtext += '<th style="line-height: 1.2;">Motif hits per kb</th>\n'
         mdtext += "<th>Effect size</th>\n"
         mdtext += "<th>p-value</th>\n"
+        mdtext += "<th>q-value</th>\n"
         if has_len_strat:
             mdtext += '<th style="line-height: 1.2;">Median length hit / no-hit regions</th>\n'
             mdtext += '<th style="line-height: 1.2;">Effect size (length-stratified)</th>\n'
             mdtext += '<th style="line-height: 1.2;">p-value (length-stratified)</th>\n'
+            mdtext += '<th style="line-height: 1.2;">q-value (length-stratified)</th>\n'
         mdtext += "</tr>\n"
         mdtext += "</thead>\n"
         mdtext += "<tbody>\n"
@@ -28413,10 +28466,13 @@ By default, BED genomic regions input file column 5 is used as the score column 
             mdtext += "<td>" + str(c_hit_reg) + "</td>\n"
             mdtext += "<td>%.2f" %(perc_hit_reg) + "</td>\n"
             mdtext += "<td>" + str(c_uniq_motif_hits) + "</td>\n"
+            d = id2wrs_len_dic.get(internal_id, {})
+            mdtext += "<td>%s</td>\n" %(slr_fmt(d.get("hits_per_kb"), "%.2f"))
             mdtext += "<td>" + str(id2motif_enrich_stats_dic[internal_id][4]) + "</td>\n"
-            mdtext += "<td>" + str(wc_pval) + "</td>\n"
+            mdtext += '<td style="white-space: nowrap;">' + str(wc_pval) + "</td>\n"
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt(d.get("wc_qval"), "%.4g"))
             if has_len_strat:
-                mdtext += get_len_strat_cells_md(id2wrs_len_dic.get(internal_id))
+                mdtext += get_len_strat_cells_md(id2wrs_len_dic.get(internal_id), add_q=True)
             mdtext += '</tr>' + "\n"
 
         mdtext += "</tbody>\n"
@@ -28429,10 +28485,12 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += '**# hit regions** &rarr; number of input genomic regions with motif hits (after filtering and optional extension), '
         mdtext += '**% hit regions** &rarr; percentage of motif hit regions over all regions (i.e., how many input regions contain >= 1 RBP motif hit), '
         mdtext += '**# motif hits** &rarr; number of unique motif hits in input regions (removed double counts), '
+        mdtext += '**Motif hits per kb** &rarr; ' + HITS_PER_KB_COL_INFO + ', '
         mdtext += '**Effect size** &rarr; common language effect size calculated from test statistic (entries without hit regions get 0.5), '
-        mdtext += '**p-value** &rarr; Wilcoxon rank-sum test p-value'
+        mdtext += '**p-value** &rarr; Wilcoxon rank-sum test p-value, '
+        mdtext += '**q-value** &rarr; ' + QVAL_COL_INFO
         if has_len_strat:
-            mdtext += ', ' + LEN_STRAT_COL_INFO
+            mdtext += ', ' + LEN_STRAT_COL_INFO + ', ' + LEN_STRAT_QVAL_COL_INFO
         mdtext += '.' + "\n"
         mdtext += "\n&nbsp;\n"
 
@@ -28476,7 +28534,7 @@ By default, BED genomic regions input file column 5 is used as the score column 
         # mdtext += '| Dataset ID  | # regions | # hit regions | % hit regions | # regex hits | p-value |' + " \n"
         # mdtext += '| :-: | :-: | :-: | :-: | :-: | :-: |' + " \n"
 
-        mdtext += '<table style="max-width: 1100px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
+        mdtext += '<table style="max-width: 1300px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
         mdtext += "<thead>\n"
         mdtext += "<tr>\n"
         mdtext += "<th>Dataset ID</th>\n"
@@ -28484,12 +28542,15 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += "<th># hit regions</th>\n"
         mdtext += "<th>% hit regions</th>\n"
         mdtext += "<th># regex hits</th>\n"
+        mdtext += '<th style="line-height: 1.2;">Regex hits per kb</th>\n'
         mdtext += "<th>Effect size</th>\n"
         mdtext += "<th>p-value</th>\n"
+        mdtext += "<th>q-value</th>\n"
         if has_len_strat:
             mdtext += '<th style="line-height: 1.2;">Median length hit / no-hit regions</th>\n'
             mdtext += '<th style="line-height: 1.2;">Effect size (length-stratified)</th>\n'
             mdtext += '<th style="line-height: 1.2;">p-value (length-stratified)</th>\n'
+            mdtext += '<th style="line-height: 1.2;">q-value (length-stratified)</th>\n'
         mdtext += "</tr>\n"
         mdtext += "</thead>\n"
         mdtext += "<tbody>\n"
@@ -28528,10 +28589,13 @@ By default, BED genomic regions input file column 5 is used as the score column 
             mdtext += "<td>%i</td>\n" %(c_regex_hit_reg)
             mdtext += "<td>%s</td>\n" %(perc_hit_reg)
             mdtext += "<td>%i</td>\n" %(c_uniq_regex_hits)
+            d = id2regex_wrs_len_dic.get(internal_id, {})
+            mdtext += "<td>%s</td>\n" %(slr_fmt(d.get("hits_per_kb"), "%.2f"))
             mdtext += "<td>%s</td>\n" %(str(id2regex_stats_dic[internal_id][4]))
-            mdtext += "<td>%s</td>\n" %(str(wc_pval))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(str(wc_pval))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt(d.get("wc_qval"), "%.4g"))
             if has_len_strat:
-                mdtext += get_len_strat_cells_md(id2regex_wrs_len_dic.get(internal_id))
+                mdtext += get_len_strat_cells_md(id2regex_wrs_len_dic.get(internal_id), add_q=True)
             mdtext += "</tr>\n"
 
         mdtext += "</tbody>\n"
@@ -28544,10 +28608,12 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += '**# hit regions** &rarr; number of input genomic regions with regex hits (after filtering and optional extension), '
         mdtext += '**% hit regions** &rarr; percentage of regex hit regions over all regions (i.e., how many input regions contain >= 1 regex motif hit), '
         mdtext += '**# regex hits** &rarr; number of unique regex motif hits in input regions (removed double counts), '
+        mdtext += '**Regex hits per kb** &rarr; ' + HITS_PER_KB_COL_INFO.replace("motif hits", "regex hits") + ', '
         mdtext += '**Effect size** &rarr; common language effect size calculated from test statistic (entries without hit regions get 0.5), '
-        mdtext += '**p-value** &rarr; Wilcoxon rank-sum test p-value'
+        mdtext += '**p-value** &rarr; Wilcoxon rank-sum test p-value, '
+        mdtext += '**q-value** &rarr; ' + QVAL_COL_INFO
         if has_len_strat:
-            mdtext += ', ' + LEN_STRAT_COL_INFO
+            mdtext += ', ' + LEN_STRAT_COL_INFO + ', ' + LEN_STRAT_QVAL_COL_INFO
         mdtext += '.' + "\n"
         mdtext += "\n&nbsp;\n"
 
@@ -28575,6 +28641,12 @@ Fisher's exact test p-value is calculated based on contingency table of co-occur
 counts (i.e., number of genomic regions with/without shared motif hits) 
 between regex and RBP motif(s) for each dataset.
 %s
+As effect size, the log2 odds ratio of the contingency table is given (> 0: regex and RBP motif hits tend to occur in the same regions, < 0: they tend to avoid each other).
+Since longer regions are more likely to contain both regex and RBP motif hits, co-occurrence can partly be due to region length alone.
+Therefore, a region length-adjusted log2 odds ratio (Mantel-Haenszel, over region length quantile strata) is also given, together with the 
+corresponding Cochran-Mantel-Haenszel (CMH) test p-value. If the length-adjusted log2 odds ratio is much closer to 0 than the unadjusted one, 
+the co-occurrence is mostly explained by region length.
+Table sorted by Fisher's exact test p-value.
 %s
 
 """ %(args.regex, fisher_mode_info, no_motif_info)
@@ -28582,19 +28654,31 @@ between regex and RBP motif(s) for each dataset.
         # mdtext += '| Dataset ID  | contingency table | avg min distance | perc close hits |  p-value |' + " \n"
         # mdtext += '| :-: | :-: | :-: | :-: | :-: |' + " \n"
 
-        mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
+        if id2regex_cooc_st_dic is None:
+            id2regex_cooc_st_dic = {}
+
+        mdtext += '<table style="max-width: 1300px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
         mdtext += "<thead>\n"
         mdtext += "<tr>\n"
         mdtext += "<th>Dataset ID</th>\n"
         mdtext += "<th>contingency table</th>\n"
         mdtext += "<th>avg min distance</th>\n"
         mdtext += "<th>% close hits</th>\n"
-        mdtext += "<th>p-value</th>\n"
+        mdtext += '<th style="line-height: 1.2;">log2 odds ratio (95% CI)</th>\n'
+        mdtext += '<th style="line-height: 1.2;">log2 odds ratio (length-adjusted)</th>\n'
+        mdtext += '<th style="line-height: 1.2;">CMH p-value (length-adjusted)</th>\n'
+        mdtext += '<th style="white-space: nowrap;">p-value</th>\n'
+        mdtext += '<th style="white-space: nowrap;">q-value</th>\n'
         mdtext += "</tr>\n"
         mdtext += "</thead>\n"
         mdtext += "<tbody>\n"
 
+        # Sort by Fisher exact test p-value.
+        cooc_pval_dic = {}
         for internal_id in id2regex_cooc_stats_dic:
+            cooc_pval_dic[internal_id] = float(id2regex_stats_dic[internal_id][8])
+
+        for internal_id, _ in sorted(cooc_pval_dic.items(), key=lambda item: item[1]):
             rbp_id = id2infos_dic[internal_id][0]
             data_id = id2infos_dic[internal_id][1]
             method_id = id2infos_dic[internal_id][2]
@@ -28613,10 +28697,18 @@ between regex and RBP motif(s) for each dataset.
 
             mdtext += "<tr>\n"
             mdtext += "<td>%s</td>\n" %(combined_id)
-            mdtext += "<td>%s</td>\n" %(cont_table)
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(cont_table)
             mdtext += "<td>%s</td>\n" %(avg_min_dist)
             mdtext += "<td>%s</td>\n" %(perc_close_hits)
-            mdtext += "<td>%s</td>\n" %(fisher_pval)
+            st = id2regex_cooc_st_dic.get(internal_id, {})
+            or_str = "-"
+            if st.get("log2_or") is not None:
+                or_str = '%.2f<br><span style="font-size: 0.85em;">(%.2f to %.2f)</span>' %(st["log2_or"], st["log2_or_ci_low"], st["log2_or_ci_high"])
+            mdtext += '<td style="line-height: 1.2;">%s</td>\n' %(or_str)
+            mdtext += "<td>%s</td>\n" %(slr_fmt(st.get("log2_or_adj"), "%.2f"))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt(st.get("cmh_pval"), "%.4g"))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(fisher_pval)
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt(st.get("fisher_qval"), "%.4g"))
             mdtext += "</tr>\n"
 
         mdtext += "</tbody>\n"
@@ -28633,16 +28725,20 @@ Column IDs have the following meanings:
 **contingency table** &rarr; contingency table of co-occurrence counts (i.e., number of genomic regions with/without shared regex + RBP motif hits), 
 with format [[A, B], [C, D]], where 
 A: regex AND RBP, 
-B: NOT regex AND RBP
-C: regex AND NOT RBP
+B: NOT regex AND RBP, 
+C: regex AND NOT RBP, 
 D: NOT regex AND NOT RBP. 
 **avg min distance** &rarr; Mean minimum distance of regex and RBP motif hits (mean over all regions containing regex + RBP motif hits).
 **%s close hits** &rarr; Over all regions containing regex and RBP motif hit pairs, percentage of regions where regex + RBP motif hits are within %i nt distance (set via --max-motif-dist).
+**log2 odds ratio (95%s CI)** &rarr; log2 odds ratio of contingency table (0.5 added to each cell) with 95%s confidence interval ("-": undefined, e.g. regex or RBP motif hits in all regions).
+**log2 odds ratio (length-adjusted)** &rarr; Mantel-Haenszel log2 odds ratio over region length quantile strata (up to 5 strata, "-": not available, e.g. too few regions).
+**CMH p-value (length-adjusted)** &rarr; Cochran-Mantel-Haenszel test p-value over region length strata (same alternative hypothesis as Fisher's exact test).
 **p-value** &rarr; Fisher's exact test p-value (calculated based on contingency table).
+**q-value** &rarr; %s.
 
 &nbsp;
 
-""" %(dataset_id_format, perc_sign, args.max_motif_dist)
+""" %(dataset_id_format, perc_sign, args.max_motif_dist, perc_sign, perc_sign, QVAL_COL_INFO)
 
 
     """
@@ -29435,9 +29531,10 @@ Hover box:
 **4)** Counts[]: contingency table of co-occurrence counts (i.e., number of transcript regions covered/not covered by the two datasets), 
 with format [[A, B], [C, D]], where 
 A: dataset 1 AND dataset 2, 
-B: NOT dataset1 AND dataset2,
-C: dataset1 AND NOT dataset2,
+B: dataset1 AND NOT dataset2,
+C: NOT dataset1 AND dataset2,
 D: NOT dataset1 AND NOT dataset2.
+%s
 Transcript regions are labelled 1 or 0 (1 if a genomic region from the dataset overlaps with the transcript region, otherwise 0), 
 resulting in a vector of 1s and 0s for each RBP, which is then used to construct the contigency table.
 Note that only transcript regions covered by regions in any of the input datasets are considered (# of transcript regions: %i).
@@ -29446,7 +29543,7 @@ provided via --tr-list).
 
 &nbsp;
 
-""" %(c_total_number_genes)
+""" %(OCC_OE_HOVER_INFO, c_total_number_genes)
 
         """
         if id2ol_annot_dic is given, create occupied transcript subregion similarity heat maps.
@@ -29547,16 +29644,17 @@ Hover box:
 **4)** Counts[]: contingency table of co-occurrence counts (i.e., number of %s regions covered/not covered by the two datasets), 
 with format [[A, B], [C, D]], where 
 A: dataset 1 AND dataset 2, 
-B: NOT dataset1 AND dataset2,
-C: dataset1 AND NOT dataset2,
+B: dataset1 AND NOT dataset2,
+C: NOT dataset1 AND dataset2,
 D: NOT dataset1 AND NOT dataset2.
+%s
 %s regions are labelled 1 or 0 (1 if a genomic region from the dataset overlaps with the %s region, otherwise 0), 
 resulting in a vector of 1s and 0s for each RBP, which is then used to construct the contigency table.
 Note that only %s regions covered by regions in any of the input datasets are considered (# of %s regions: %i).
 
 &nbsp;
 
-""" %(annot_id, annot_id, annot_id, annot_id, annot_id, annot_id, annot_id, annot_id, annot_id, annot_id, c_total_number_regions)
+""" %(annot_id, annot_id, annot_id, annot_id, annot_id, annot_id, OCC_OE_HOVER_INFO, annot_id, annot_id, annot_id, annot_id, c_total_number_regions)
 
 
 
@@ -29892,6 +29990,9 @@ been removed already.
 
 
 
+
+    # Reorder report sections by relevance (same order as table of contents).
+    mdtext = mdtext[:sections_start] + reorder_batch_sections_md(mdtext[sections_start:])
 
     # Convert mdtext to html.
     md2html = markdown(mdtext, extensions=['attr_list', 'tables'])
@@ -32010,24 +32111,31 @@ def get_score_len_strat_stats(reg2sc_dic, hit_reg_dic,
 
 ################################################################################
 
-def output_score_len_strat_tsv(rows, out_tsv):
+def output_score_len_strat_tsv(rows, out_tsv,
+                               extra_cols=None):
     """
     Output region score vs motif presence statistics (plain + length-
     stratified) to TSV.
     rows: list of (id columns list, c_hit_reg, perc_hit_reg, wc_cl_es,
     wc_pval, len strat stats dic from get_score_len_strat_stats()).
     First row element "header": list of ID column names.
+    extra_cols: optional list of (column name, stats dic key, format)
+    appended as additional columns.
 
     """
+    if extra_cols is None:
+        extra_cols = []
     header_ids = rows[0]
     with open(out_tsv, "w") as OUT:
         OUT.write("\t".join(header_ids) + "\tc_hit_regions\tperc_hit_regions\tmedian_len_hit_regions\tmedian_len_no_hit_regions\tlen_score_spearman\t")
-        OUT.write("wrs_cl_es\twrs_pval\tlen_strat_cl_es\tlen_strat_pval\tc_len_strata\n")
+        OUT.write("wrs_cl_es\twrs_pval\tlen_strat_cl_es\tlen_strat_pval\tc_len_strata")
+        OUT.write("".join("\t" + c[0] for c in extra_cols) + "\n")
         for ids, c_hit, perc_hit, cl, pval, d in rows[1:]:
-            OUT.write("\t".join(ids) + "\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(c_hit, slr_fmt(perc_hit, "%.3f"),
+            OUT.write("\t".join(ids) + "\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s" %(c_hit, slr_fmt(perc_hit, "%.3f"),
                       slr_fmt(d["med_len_hit"], "%g"), slr_fmt(d["med_len_nohit"], "%g"), slr_fmt(d["len_rho"], "%.4f"),
                       str(cl), str(pval), slr_fmt(d["cl_strat"], "%.4f"), slr_fmt(d["pval_strat"], "%.4g"),
                       slr_fmt(d["n_strata"], "%i")))
+            OUT.write("".join("\t" + slr_fmt(d.get(key), fmt) for _, key, fmt in extra_cols) + "\n")
 
 
 ################################################################################
@@ -32036,19 +32144,29 @@ LEN_STRAT_INTERP_INFO = 'Interpretation: if the length-stratified p-value is low
 
 LEN_STRAT_COL_INFO = '**Median length hit / no-hit regions** &rarr; median length of regions with / without hits, **Effect size (length-stratified)** &rarr; pooled within-stratum common language effect size, **p-value (length-stratified)** &rarr; van Elteren test p-value ("-": not available, e.g. no hit regions)'
 
+QVAL_COL_INFO = 'Benjamini-Hochberg corrected p-value (over all datasets in the table, "-": not available)'
 
-def get_len_strat_cells_md(d):
+LEN_STRAT_QVAL_COL_INFO = '**q-value (length-stratified)** &rarr; Benjamini-Hochberg corrected length-stratified p-value (over all datasets in the table)'
+
+HITS_PER_KB_COL_INFO = 'number of unique motif hits per 1000 nt of input regions. Unlike % hit regions, this does not depend on region length, so it is better suited for comparing datasets with different region lengths (e.g. from different peak callers or --ext settings)'
+
+
+def get_len_strat_cells_md(d, add_q=False):
     """
-    Length-stratified table cells (median lengths, effect size, p-value).
+    Length-stratified table cells (median lengths, effect size, p-value,
+    + BH q-value (d["qval_strat"]) if add_q).
 
-    >>> get_len_strat_cells_md(None).count("<td>")
-    3
+    >>> get_len_strat_cells_md(None).count("<td>"), get_len_strat_cells_md(None, add_q=True).count("<td>")
+    (3, 4)
 
     """
     if d is None:
-        return "<td>-</td>\n<td>-</td>\n<td>-</td>\n"
-    return "<td>%s / %s</td>\n<td>%s</td>\n<td>%s</td>\n" %(slr_fmt(d["med_len_hit"], "%g"), slr_fmt(d["med_len_nohit"], "%g"),
-                                                          slr_fmt(d["cl_strat"], "%.4f"), slr_fmt(d["pval_strat"], "%.4g"))
+        return "<td>-</td>\n" * (4 if add_q else 3)
+    cells = "<td>%s / %s</td>\n<td>%s</td>\n<td>%s</td>\n" %(slr_fmt(d["med_len_hit"], "%g"), slr_fmt(d["med_len_nohit"], "%g"),
+                                                           slr_fmt(d["cl_strat"], "%.4f"), slr_fmt(d["pval_strat"], "%.4g"))
+    if add_q:
+        cells += "<td>%s</td>\n" %(slr_fmt(d.get("qval_strat"), "%.4g"))
+    return cells
 
 
 ################################################################################
@@ -32080,6 +32198,115 @@ quantile strata (up to 5 strata): van Elteren test (stratified Wilcoxon rank-sum
     else:
         info = "Regions have (almost) all the same length, so no length-stratified test is reported."
     return info, has_strat
+
+
+################################################################################
+
+def add_bh_qvals_to_dics(stats_dics, pkey, qkey):
+    """
+    Add BH-corrected q-values (qkey) for p-values (pkey) to dictionaries
+    (stats_dics: dictionary id -> stats dictionary, or list of stats
+    dictionaries). Dictionaries without p-value (None) get None.
+
+    >>> d = {"a": {"p": 0.01}, "b": {"p": 0.04}, "c": {"p": None}}
+    >>> add_bh_qvals_to_dics(d, "p", "q")
+    >>> d["a"]["q"], d["b"]["q"], d["c"]["q"]
+    (0.02, 0.04, None)
+
+    """
+    recs = list(stats_dics.values()) if isinstance(stats_dics, dict) else list(stats_dics)
+    for d in recs:
+        p = d.get(pkey)
+        d["_p_tmp"] = None if p is None or p == "-" else float(p)
+    srna_add_qvals(recs, "_p_tmp", qkey)
+    for d in recs:
+        del d["_p_tmp"]
+
+
+################################################################################
+
+"""
+Batch HTML report section order (by relevance): main results first,
+dataset relationships next, sequence QC + per-dataset plots last.
+Anchor ID (prefix) -> rank.
+
+"""
+
+BATCH_SECTION_ORDER = ["motif-enrich-stats", "regex-enrich-stats", "regex-rbp-cooc-stats",
+                       "annot-comp-plot", "prox-heat-map", "prox-pairs",
+                       "occ-comp-plot", "cooc-heat-map",
+                       "kmer-enr-comp-plot", "kmer-enr-topk-plot",
+                       "ei-ol-stats", "ei-ol-plot", "goa-results",
+                       "seq-len-stats", "nt-perc-stats", "kmer-comp-plot", "seq-var-plot",
+                       "annot-plot", "add-annot-stats"]
+
+
+def batch_section_rank(anchor):
+    """
+    Get batch report section rank from section anchor ID (unknown IDs go
+    last).
+
+    >>> batch_section_rank("motif-enrich-stats"), batch_section_rank("cooc-heat-map-3utr"), batch_section_rank("annot-plot-12")
+    (0, 7, 17)
+    >>> batch_section_rank("new-section")
+    19
+
+    """
+    if anchor in BATCH_SECTION_ORDER:
+        return BATCH_SECTION_ORDER.index(anchor)
+    for prefix in ["cooc-heat-map", "annot-plot"]:
+        if anchor.startswith(prefix + "-"):
+            return BATCH_SECTION_ORDER.index(prefix)
+    return len(BATCH_SECTION_ORDER)
+
+
+def reorder_batch_toc_md(mdtext):
+    """
+    Reorder table of contents entries ("- [...](#anchor)" lines) by
+    batch_section_rank() (stable, i.e. order within same rank kept).
+
+    >>> md = "Intro:\\n\\n- [A](#seq-len-stats)\\n- [B](#annot-plot-0)\\n- [C](#motif-enrich-stats)\\n"
+    >>> reorder_batch_toc_md(md)
+    'Intro:\\n\\n- [C](#motif-enrich-stats)\\n- [A](#seq-len-stats)\\n- [B](#annot-plot-0)\\n'
+
+    """
+    lines = mdtext.split("\n")
+    toc_idx = [i for i, l in enumerate(lines) if re.match(r"^- \[.*\]\(#[\w-]+\)\s*$", l)]
+    if not toc_idx:
+        return mdtext
+    def rank(l):
+        return batch_section_rank(re.search(r"\(#([\w-]+)\)\s*$", l).group(1))
+    toc_lines = sorted([lines[i] for i in toc_idx], key=rank)
+    for i, l in zip(toc_idx, toc_lines):
+        lines[i] = l
+    return "\n".join(lines)
+
+
+def reorder_batch_sections_md(body_md):
+    """
+    Reorder batch report sections (each starting with a line
+    "## title ### {#anchor}") by batch_section_rank() (stable). Text before
+    the first section header is kept at the start.
+
+    >>> md = "pre\\n## S1 ### {#seq-len-stats}\\ns1 text\\n## S2 ### {#motif-enrich-stats}\\ns2 text\\n"
+    >>> reorder_batch_sections_md(md)
+    'pre\\n## S2 ### {#motif-enrich-stats}\\ns2 text\\n## S1 ### {#seq-len-stats}\\ns1 text\\n'
+
+    """
+    hdr_re = re.compile(r"^## [^\n]*\{#([\w-]+)\}[ \t]*$", re.MULTILINE)
+    starts = [m.start() for m in hdr_re.finditer(body_md)]
+    if not starts:
+        return body_md
+    chunks = []
+    for k, s in enumerate(starts):
+        e = starts[k + 1] if k + 1 < len(starts) else len(body_md)
+        chunks.append(body_md[s:e])
+    def rank(chunk):
+        return batch_section_rank(hdr_re.match(chunk).group(1))
+    chunks = sorted(chunks, key=rank)
+    # Make sure each chunk ends with newline (header must start a line).
+    chunks = [c if c.endswith("\n") else c + "\n" for c in chunks]
+    return body_md[:starts[0]] + "".join(chunks)
 
 
 ################################################################################
