@@ -870,6 +870,24 @@ and 3'UTRs (O/E 0.77 and 0.64). Searching the shuffled copies increased the run 
 To test for motif enrichment in specific regions (e.g. genes) rather than annotations, see `rbpbench sponge`.
 
 
+#### searchrna site statistics
+
+`rbpbench searchrna` reports statistics on where the input transcript sites (e.g. CLIP-seq peaks mapped to transcripts) are located, 
+and on the motif content of the sites. All motif statistics are on RBP level (all motifs of an RBP combined), for single-motif 
+enrichment statistics use `rbpbench enmo`. Site positions are defined by the site center. The HTML report contains:
+
+- **Site density per transcript region**: sites / kb per 5'UTR, CDS, 3'UTR, and ncRNA biotype of the bound transcripts (transcripts with &ge; 1 site), with 95% CIs (transcript-level delta method), and O/E ratios against uniform site placement on the same transcripts (50 random placements per site, same length). Rate ratios compare mRNA regions on the same transcripts (`site_region_density_stats.tsv`, `site_region_rate_ratios.tsv`). Since densities are calculated on bound transcripts only, short ncRNAs (e.g. miRNAs) get high densities by construction, and their O/E is 1 by construction (one region per transcript).
+- **mRNA metagene and landmark profiles**: site center distribution along scaled 5'UTR, CDS, 3'UTR, and site densities around start codon, stop codon, and transcript 3' end (`--mrna-lm-ext`, `--mrna-lm-bin`, `site_landmark_profiles.tsv`), with expected profiles under uniform placement.
+- **RBP motif enrichment in sites vs background**: % sites with motif hits and hits / kb compared to matched background windows (same transcript, same length, window center in the same region type, no overlap with sites, `--site-bg-mode 1`), or to k-mer shuffled site sequences (`--site-bg-mode 2`, `--site-bg-k`). O/E ratios with CIs from site-level delta method (`site_motif_enrichment_stats.tsv`).
+- **Site score vs motif presence**: Wilcoxon rank-sum test of site scores (BED column 5 by default) between sites with and without motif hits, plus a site length-stratified version (van Elteren test over up to 5 length quantile strata, pooled within-stratum effect size). Longer sites contain more motif hits, and site length is often correlated with the site score, so the plain test can be biased. E.g., for ELAVL1 eCLIP peaks (K562, 3,299 sites on transcripts), motif sites were longer (median 73 vs 48 nt), and length was negatively correlated with the peak score (Spearman -0.14). The plain test showed no effect (p = 0.79, effect size 0.49), the length-stratified test a significant one (p = 0.0099, effect size 0.53). The length-stratified test is skipped if (almost) all sites have the same length (`site_score_motif_stats.tsv`). The test p-values also go to `rbp_hit_stats.tsv`.
+- **Motif position within sites**: are motif hits closer to the site centers than expected under uniform placement inside the same sites? The normalized hit center distance to the site center is compared with its expectation given site and hit length, which accounts for the edge effect (`site_motif_centrality_stats.tsv`). E.g., for PUM2 eCLIP sites, PUM2 motif hits were more central than expected (O/E 0.90, 95% CI 0.89&ndash;0.92).
+- **Motif hit rates per site region**: % sites with motif hits (Wilson CI) and hits / kb site sequence (length-adjusted) per site region (5'UTR, CDS, 3'UTR, ncRNA), chi-square test across regions (`site_region_motif_rates.tsv`). This replaces the region annotation counts plot.
+- **Site scores per region**: score distributions per site region with Kruskal-Wallis test (`site_region_score_stats.tsv`).
+
+The site statistics can be disabled via `--disable-site-stats`. For 5,058 PUM2 eCLIP sites and 4 RBPs, they added about 1 sec to the run time (42 vs 43 sec), 
+(the background windows are searched for motifs as well).
+
+
 
 
 ### Additional modes

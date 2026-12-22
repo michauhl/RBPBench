@@ -189,6 +189,15 @@ run_step "rbpbench searchrna"
 rbpbench searchrna --in "${TR_BED}" --genome "${GENOME}" --gtf "${GTF}" \
     --rbps PUM1 PUM2 RBFOX2 --out searchrna_out
 check_file searchrna_out/motif_hits.rbpbench_searchrna.bed
+check_file searchrna_out/site_region_density_stats.tsv
+check_file searchrna_out/site_motif_enrichment_stats.tsv
+check_file searchrna_out/site_score_motif_stats.tsv
+check_file searchrna_out/site_motif_centrality_stats.tsv
+check_file searchrna_out/site_region_motif_rates.tsv
+grep -q "site-motif-enr" searchrna_out/report.rbpbench_searchrna.html || { echo "TEST FAILED: site statistics missing in searchrna report"; exit 1; }
+rbpbench searchrna --in "${TR_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps PUM2 --regex TGTA.ATA --site-bg-mode 2 --out searchrna_shuf_out
+check_file searchrna_shuf_out/site_motif_enrichment_stats.tsv
 
 
 run_step "searchlong annotation statistics (densities, rate ratios, intron classes, landmarks, shuffled background)"

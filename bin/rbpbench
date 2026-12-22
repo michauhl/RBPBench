@@ -2389,6 +2389,12 @@ def setup_argument_parser():
                    metavar='str',
                    default="0",
                    help="Up- and downstream extension of --in transcript sites in nucleotides (nt). Set e.g. --ext 30 for 30 nt on both sides, or --ext 20,10 for different up- and downstream extension. Note that complete extension might not always be possible, e.g. for sites on short transcripts or sites at transcript ends (default: 0)")
+    p_scr.add_argument("--wrs-mode",
+                   dest="wrs_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Defines Wilcoxon rank-sum test alternative hypothesis for testing whether sites with motif hits have significantly different scores (site statistics). 1: test for higher (greater) scores, 2: test for lower (less) scores (default: 1)")
     p_scr.add_argument("--fisher-mode",
                    dest="fisher_mode",
                    type=int,
@@ -2892,6 +2898,35 @@ def setup_argument_parser():
                    action = "store_true",
                    help = "Filter out GOA results labeled as purified (i.e., GO terms with significantly lower concentration) in HTML table (default: False)")
     add_goa_stat_args(p_scr, cooc_bg_info="--goa-cooc-mode 2 or 3")
+    p_scr.add_argument("--disable-site-stats",
+                   dest="disable_site_stats",
+                   default = False,
+                   action = "store_true",
+                   help = "Disable site statistics in HTML report and site_*.tsv output files (site densities per transcript region, mRNA metagene + landmark profiles, RBP motif enrichment in sites vs background, site score vs motif presence, motif position within sites, motif hit rates and site scores per site region) (default: False)")
+    p_scr.add_argument("--site-bg-mode",
+                   dest="site_bg_mode",
+                   type=int,
+                   default=1,
+                   choices=[0, 1, 2],
+                   help="Background for RBP motif enrichment in sites (site statistics). 1: matched background windows (same transcript, same length, window center in same region type as site center, no overlap with sites), 2: k-mer shuffled site sequences (see --site-bg-k), 0: no motif enrichment statistics (default: 1)")
+    p_scr.add_argument("--site-bg-k",
+                   dest="site_bg_k",
+                   type=int,
+                   metavar='int',
+                   default=2,
+                   help = "k-mer size preserved when shuffling site sequences for --site-bg-mode 2 (default: 2)")
+    p_scr.add_argument("--mrna-lm-ext",
+                   dest="mrna_lm_ext",
+                   type=int,
+                   metavar='int',
+                   default=300,
+                   help = "Window size (+- nt) for site mRNA landmark profiles (site statistics), i.e., site densities around start codon, stop codon, and transcript 3' end (default: 300)")
+    p_scr.add_argument("--mrna-lm-bin",
+                   dest="mrna_lm_bin",
+                   type=int,
+                   metavar='int',
+                   default=10,
+                   help = "Bin size (nt) for site mRNA landmark profiles (default: 10)")
     p_scr.add_argument("--plot-abs-paths",
                    dest="plot_abs_paths",
                    default = False,
@@ -16087,6 +16122,10 @@ def main_searchrna(args):
     assert os.path.exists(args.in_gtf), "--gtf file \"%s\" not found" % (args.in_gtf)
     assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
     assert benchlib.boundary_check(args.min_motif_dist, 0, 1000), "set --min-motif-dist expected to be >= 0 and <= 1000"
+    assert args.mrna_lm_bin > 0, "set --mrna-lm-bin expected to be > 0"
+    assert args.mrna_lm_ext >= args.mrna_lm_bin, "set --mrna-lm-ext expected to be >= --mrna-lm-bin"
+    assert args.mrna_lm_ext % args.mrna_lm_bin == 0, "set --mrna-lm-ext expected to be a multiple of --mrna-lm-bin"
+    assert args.site_bg_k >= 1, "set --site-bg-k expected to be >= 1"
 
     if args.run_goa:
         if args.goa_obo_mode == 3:
@@ -17096,108 +17135,22 @@ def main_searchrna(args):
 
 
     """
-    ====================================
-    RUN SEQUENCE MOTIF SEARCH WITH FIMO.
-    ====================================
-    
+    ===================================================
+    RUN SEQUENCE (FIMO) + STRUCTURE (CMSEARCH) MOTIF SEARCH.
+    ===================================================
+
     """
-    fimo_hits_list = []
-    call_dic = {}
 
     if seq_rbps_dic:
-
-        """
-        Print motifs to file.
-
-        """
-
+        # Print motifs to file.
         print("Output motifs to MEME TXT ... ")
         out_str, c_added_motifs = benchlib.blocks_to_meme_txt_string(seq_motif_blocks_dic, loaded_motif_ids_dic)
-
         benchlib.output_string_to_file(out_str, seq_motifs_meme)
 
-
-        """
-        Run FIMO on sequences + motifs.
-
-        """
-
-        print("Run FIMO ... ")
-        benchlib.run_fast_fimo(filtered_sites_fa, seq_motifs_meme, fimo_res_tsv,
-                    pval_thr=args.fimo_pval,
-                    nt_freqs_file=fimo_freqs_file,
-                    call_dic=call_dic,
-                    params=fimo_params,
-                    error_check=False)
-
-        """
-        Read in FIMO hits.
-
-        """
-
-        assert os.path.exists(fimo_res_tsv), "FIMO output file fimo.tsv %s does not exist! There must have been an error while running FIMO (invalid motif file provided?)" %(fimo_res_tsv)
-
-        print("Read in FIMO results ... ")
-        fimo_hits_list = benchlib.read_in_fimo_results(fimo_res_tsv,
-                                                       only_best_hits=args.greatest_hits)
-
-        c_fimo_hits = len(fimo_hits_list)
-        print("# of FIMO motif hits:", c_fimo_hits)
-
-        # Database regex motifs (motif type "regex").
-        if regex_motifs_dic:
-            db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, out_seqs_dic, args)
-            print("# of database regex motif hits:", len(db_regex_hits_list))
-            fimo_hits_list += db_regex_hits_list
-
-        """
-        If --regex is set, search for regex hits in sequences (stored in out_seqs_dic).
-
-        """
-        if args.regex:
-
-            step_size_one = False
-            if args.regex_search_mode == 1:
-                step_size_one = True
-            elif args.regex_search_mode == 2:
-                step_size_one = False
-            else:
-                assert False, "invalid --regex-search-mode %i set" %(args.regex_search_mode)
-
-            print("Run search for --regex \"%s\" ... " %(regex))
-            regex_hits_list = benchlib.get_regex_hits(regex, regex_id, out_seqs_dic,
-                                                      step_size_one=step_size_one,
-                                                      regex_type=regex_type,
-                                                      regex_spacer_min=args.regex_spacer_min,
-                                                      regex_spacer_max=args.regex_spacer_max,
-                                                      regex_min_gc=args.regex_min_gc,
-                                                      regex_max_gu=args.regex_max_gu,
-                                                      regex_allow_overlaps=args.regex_allow_overlaps,
-                                                      regex_maximal_stems=args.regex_maximal_stems,
-                                                      use_motif_regex_id=args.motif_regex_id)
-
-            c_regex_hits = len(regex_hits_list)
-            print("# of regex hits:", c_regex_hits)
-
-            # Add regex hits to fimo_hits_list.
-            fimo_hits_list += regex_hits_list
-
-
-    """
-    =========================================
-    RUN STRUCTURE MOTIF SEARCH WITH CMSEARCH.
-    =========================================
-
-    """
-    cmsearch_hits_list = []
-
+    cmsh_params = ""
     if str_rbps_dic:
-        
         print("Output covariance models to .cm ... ")
         benchlib.output_cm_blocks_to_file(str_motif_blocks_dic, loaded_motif_ids_dic, str_motifs_cm)
-
-        # Run cmsearch.
-        print("Run cmsearch ... ")
         cmsh_mode = ""
         if args.cmsearch_mode == 1:
             cmsh_mode = "--default"
@@ -17209,17 +17162,84 @@ def main_searchrna(args):
             assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
         cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
 
-        benchlib.run_cmsearch(filtered_sites_fa, str_motifs_cm, cmsearch_res_txt,
-                        error_check=False,
-                        call_dic=call_dic,
-                        params=cmsh_params) # or add --anytrunc and remove --g
-        # Read in hits.
-        print("Read in cmsearch results ... ")
-        cmsearch_hits_list, c_cms_hits = benchlib.read_in_cmsearch_results(cmsearch_res_txt,
-                                                                           only_best_hits=args.greatest_hits,
-                                                                           check=True)
+    def run_motif_search(seqs_fa, seqs_dic, fimo_out_tsv, cmsearch_out_txt,
+                         seqs_info="",
+                         run_call_dic=None):
+        """
+        Search sequence motifs (FIMO, database regex motifs, --regex) and
+        structure motifs (cmsearch) in seqs_fa / seqs_dic (FASTA header
+        format tr_id:s-e(+), hit coordinates on transcripts).
+        Return FIMO (incl. regex) hits list and cmsearch hits list.
 
-        print("# of cmsearch motif hits:", c_cms_hits)
+        """
+        fimo_hits = []
+        cmsearch_hits = []
+
+        if seq_rbps_dic:
+
+            print("Run FIMO%s ... " %(seqs_info))
+            benchlib.run_fast_fimo(seqs_fa, seq_motifs_meme, fimo_out_tsv,
+                        pval_thr=args.fimo_pval,
+                        nt_freqs_file=fimo_freqs_file,
+                        call_dic=run_call_dic,
+                        params=fimo_params,
+                        error_check=False)
+
+            assert os.path.exists(fimo_out_tsv), "FIMO output file fimo.tsv %s does not exist! There must have been an error while running FIMO (invalid motif file provided?)" %(fimo_out_tsv)
+
+            print("Read in FIMO results ... ")
+            fimo_hits = benchlib.read_in_fimo_results(fimo_out_tsv,
+                                                      only_best_hits=args.greatest_hits)
+            print("# of FIMO motif hits%s:" %(seqs_info), len(fimo_hits))
+
+            # Database regex motifs (motif type "regex").
+            if regex_motifs_dic:
+                db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, seqs_dic, args)
+                print("# of database regex motif hits%s:" %(seqs_info), len(db_regex_hits_list))
+                fimo_hits += db_regex_hits_list
+
+            # If --regex is set, search for regex hits in sequences.
+            if args.regex:
+                step_size_one = False
+                if args.regex_search_mode == 1:
+                    step_size_one = True
+                elif args.regex_search_mode == 2:
+                    step_size_one = False
+                else:
+                    assert False, "invalid --regex-search-mode %i set" %(args.regex_search_mode)
+
+                print("Run search for --regex \"%s\"%s ... " %(regex, seqs_info))
+                regex_hits_list = benchlib.get_regex_hits(regex, regex_id, seqs_dic,
+                                                          step_size_one=step_size_one,
+                                                          regex_type=regex_type,
+                                                          regex_spacer_min=args.regex_spacer_min,
+                                                          regex_spacer_max=args.regex_spacer_max,
+                                                          regex_min_gc=args.regex_min_gc,
+                                                          regex_max_gu=args.regex_max_gu,
+                                                          regex_allow_overlaps=args.regex_allow_overlaps,
+                                                          regex_maximal_stems=args.regex_maximal_stems,
+                                                          use_motif_regex_id=args.motif_regex_id)
+                print("# of regex hits%s:" %(seqs_info), len(regex_hits_list))
+                fimo_hits += regex_hits_list
+
+        if str_rbps_dic:
+            print("Run cmsearch%s ... " %(seqs_info))
+            benchlib.run_cmsearch(seqs_fa, str_motifs_cm, cmsearch_out_txt,
+                            error_check=False,
+                            call_dic=run_call_dic,
+                            params=cmsh_params) # or add --anytrunc and remove --g
+            print("Read in cmsearch results ... ")
+            cmsearch_hits, c_cms_hits = benchlib.read_in_cmsearch_results(cmsearch_out_txt,
+                                                                          only_best_hits=args.greatest_hits,
+                                                                          check=True)
+            print("# of cmsearch motif hits%s:" %(seqs_info), c_cms_hits)
+
+        return fimo_hits, cmsearch_hits
+
+    call_dic = {}
+    fimo_hits_list, cmsearch_hits_list = run_motif_search(filtered_sites_fa, out_seqs_dic,
+                                                          fimo_res_tsv, cmsearch_res_txt,
+                                                          run_call_dic=call_dic)
 
 
     """
@@ -17396,6 +17416,180 @@ def main_searchrna(args):
 
     # print(search_rbps_dic["AGGF1"].__dict__)
     print("# --in regions for motif search:", c_regions)
+
+
+    """
+    Site statistics (RBP level, i.e. all motifs of an RBP combined):
+    site densities per transcript region (+ O/E vs uniform placement),
+    mRNA metagene + landmark profiles, motif enrichment in sites vs matched
+    background, site score vs motif presence (+ length-stratified),
+    motif position within sites, motif hit rates per site region,
+    site scores per region.
+
+    """
+
+    srna_stats_dic = False
+
+    if not args.disable_site_stats:
+
+        print("Calculate site statistics ... ")
+        srna_n_mc = 50  # Random site placements per site for expected site positions.
+        srna_seed = 1
+
+        sites_dic = {sid: benchlib.srna_parse_site_id(sid) for sid in out_seqs_dic}
+        bound_tids_dic = {sites_dic[sid][0]: 1 for sid in sites_dic}
+        tid2segs_dic = benchlib.srna_read_tr_segments(rna_regions_bed, bound_tids_dic)
+        site_ids = sorted(sid for sid in sites_dic if sites_dic[sid][0] in tid2segs_dic)
+        site_len_dic = {sid: sites_dic[sid][2] - sites_dic[sid][1] for sid in site_ids}
+        site_reg_dic = {}
+        for sid in site_ids:
+            tid, s, e = sites_dic[sid]
+            site_reg_dic[sid] = benchlib.srna_get_label(tid2segs_dic[tid], benchlib.srna_site_center(s, e))
+        bound_tids = sorted(set(sites_dic[sid][0] for sid in site_ids))
+        tid2segs_dic = {tid: tid2segs_dic[tid] for tid in bound_tids}
+
+        # Region labels: mRNA regions (if bound mRNAs) + ncRNA labels (sorted by # sites).
+        all_labels = set(l for tid in tid2segs_dic for l, _, _ in tid2segs_dic[tid])
+        label_c_dic = {}
+        for sid in site_ids:
+            label_c_dic[site_reg_dic[sid]] = label_c_dic.get(site_reg_dic[sid], 0) + 1
+        dens_labels = []
+        if all_labels & set(benchlib.SLR_MRNA_REGIONS):
+            dens_labels = list(benchlib.SLR_MRNA_REGIONS)
+        dens_labels += sorted(all_labels - set(benchlib.SLR_MRNA_REGIONS), key=lambda l: (-label_c_dic.get(l, 0), l))
+
+        # Observed + expected (uniform random placement on same transcript) site counts.
+        mc_centers = benchlib.srna_random_site_centers([sites_dic[sid] for sid in site_ids], tr_seq_len_dic,
+                                                       n_copies=srna_n_mc, seed=srna_seed)
+        seg_obs = benchlib.SrnaSegCounts(tid2segs_dic, dens_labels)
+        seg_exp = benchlib.SrnaSegCounts(tid2segs_dic, dens_labels, n_copies=srna_n_mc)
+        for sid in site_ids:
+            tid, s, e = sites_dic[sid]
+            seg_obs.add_hit(["sites"], tid, benchlib.srna_site_center(s, e) + 1)
+        for tid, cp in mc_centers:
+            seg_exp.add_hit(["sites"], tid, cp)
+        dens_stats = benchlib.slr_region_stats(seg_obs, ["sites"], exp_stats=seg_exp)
+
+        srna_stats_dic = {"c_sites": len(site_ids), "c_bound_tr": len(bound_tids), "n_mc": srna_n_mc,
+                          "dens_stats": dens_stats, "dens_labels": dens_labels, "wrs_mode": args.wrs_mode}
+
+        # mRNA metagene + landmark profiles.
+        mrna_tids = [tid for tid in bound_tids if tid in tid2regl_dic and tid2regl_dic[tid][1] > 0]
+        if mrna_tids:
+            m_regl_dic = {tid: tid2regl_dic[tid] for tid in mrna_tids}
+            u5_norm, cds_norm, u3_norm, _ = benchlib.get_mrna_reg_norm_len(m_regl_dic, mrna_norm_mode=1)
+            # Scale regions to 300 bins in total (proportional to median region lengths).
+            med_sum = max(u5_norm + cds_norm + u3_norm, 1)
+            norm_lens = [max(5, round(300 * l / med_sum)) for l in [u5_norm, cds_norm, u3_norm]]
+            m_kwargs = {"norm_lens": norm_lens, "profile_mode": 1,
+                        "lm_ext": args.mrna_lm_ext, "lm_bin": args.mrna_lm_bin}
+            m_obs = benchlib.SlrHitStats(m_regl_dic, **m_kwargs)
+            m_exp = benchlib.SlrHitStats(m_regl_dic, n_copies=srna_n_mc, **m_kwargs)
+            c_mrna_sites = 0
+            for sid in site_ids:
+                tid, s, e = sites_dic[sid]
+                if tid in m_regl_dic:
+                    m_obs.add_hit(["sites"], tid, benchlib.srna_site_center(s, e) + 1)
+                    c_mrna_sites += 1
+            for tid, cp in mc_centers:
+                if tid in m_regl_dic:
+                    m_exp.add_hit(["sites"], tid, cp)
+            lm_prof, lm_bin_starts, lm_cov = benchlib.slr_landmark_profiles(m_obs, ["sites"], exp_stats=m_exp)
+            reg_names = benchlib.SLR_MRNA_REGIONS
+            srna_stats_dic["occ_dic"] = {"Sites": {reg_names[r]: list(m_obs.occ["sites"][r]) for r in range(3)}}
+            srna_stats_dic["exp_occ_dic"] = {"Sites": {reg_names[r]: list(m_exp.occ["sites"][r]) for r in range(3)}}
+            srna_stats_dic["lm_prof"] = lm_prof
+            srna_stats_dic["lm_bin_starts"] = lm_bin_starts
+            srna_stats_dic["lm_cov"] = lm_cov
+            srna_stats_dic["lm_bin"] = args.mrna_lm_bin
+            srna_stats_dic["lm_ext"] = args.mrna_lm_ext
+            srna_stats_dic["norm_lens"] = norm_lens
+            srna_stats_dic["median_lens"] = [u5_norm, cds_norm, u3_norm]
+            srna_stats_dic["c_bound_mrna"] = len(mrna_tids)
+            srna_stats_dic["c_mrna_sites"] = c_mrna_sites
+
+        # Unique motif hits per RBP and site (site-relative coordinates).
+        site_hits_dic = benchlib.srna_get_rbp_site_hits([fimo_hits_list, cmsearch_hits_list], id2name_dic)
+        rbp_ids = sorted(search_rbps_dic)
+
+        # Motif enrichment in sites vs matched background.
+        if args.site_bg_mode in [1, 2]:
+            bg_seqs_dic = {}
+            pairs_list = []
+            if args.site_bg_mode == 1:
+                print("Get matched background windows for sites ... ")
+                bg_win_dic = benchlib.srna_get_bg_windows({sid: sites_dic[sid] for sid in site_ids},
+                                                         tr_seq_len_dic, tid2segs_dic, seed=srna_seed)
+                for sid in site_ids:
+                    if sid in bg_win_dic:
+                        tid, bs, be = bg_win_dic[sid]
+                        bid = "%s:%i-%i(+)" %(tid, bs, be)
+                        bg_seqs_dic[bid] = tr_seqs_dic[tid][bs:be].upper().replace("U", "T")
+                        pairs_list.append((sid, bid, be - bs))
+                srna_stats_dic["bg_mode_str"] = "transcript_windows"
+                srna_stats_dic["bg_mode_info"] = "matched background windows (same transcript, same length, window center in same region type as site center, no overlap with sites or other background windows)"
+            else:
+                print("Shuffle site sequences (k = %i) ... " %(args.site_bg_k))
+                shuf_dic = benchlib.slr_get_shuffled_seqs({sid: out_seqs_dic[sid] for sid in site_ids}, args.out_folder,
+                                                          n_copies=1, kmer_size=args.site_bg_k, seed=srna_seed)
+                for sid in site_ids:
+                    bg_seqs_dic[sid] = shuf_dic[sid + "__shuf1"]
+                    pairs_list.append((sid, sid, site_len_dic[sid]))
+                srna_stats_dic["bg_mode_str"] = "shuffled_k%i" %(args.site_bg_k)
+                srna_stats_dic["bg_mode_info"] = "%i-mer shuffled site sequences (same length and %i-mer composition, so only motif presence beyond the sequence composition counts)" %(args.site_bg_k, args.site_bg_k)
+
+            print("# site / background pairs:", len(pairs_list))
+            if pairs_list:
+                bg_fa = os.path.join(args.out_folder, "site_bg_seqs.tmp.fa")
+                with open(bg_fa, "w") as OUTBG:
+                    for bid in bg_seqs_dic:
+                        OUTBG.write(">%s\n%s\n" %(bid, bg_seqs_dic[bid]))
+                bg_fimo_tsv = os.path.join(args.out_folder, "fimo_results.site_bg.tmp.tsv")
+                bg_cms_txt = os.path.join(args.out_folder, "cmsearch_results.site_bg.tmp.txt")
+                bg_fimo_hits, bg_cms_hits = run_motif_search(bg_fa, bg_seqs_dic, bg_fimo_tsv, bg_cms_txt,
+                                                             seqs_info=" (site background)")
+                bg_hits_dic = benchlib.srna_get_rbp_site_hits([bg_fimo_hits, bg_cms_hits], id2name_dic)
+                srna_stats_dic["enr_stats"] = benchlib.srna_motif_enrichment_stats(rbp_ids, site_hits_dic, bg_hits_dic, pairs_list)
+                for f in [bg_fa, bg_fimo_tsv, bg_cms_txt, bg_fa + ".fai"]:
+                    if os.path.exists(f):
+                        os.remove(f)
+
+        # Site score vs motif presence (Wilcoxon rank-sum + length-stratified).
+        if all(sid in reg2sc_dic for sid in site_ids):
+            score_stats, len_rho = benchlib.srna_score_motif_stats(rbp_ids, site_ids, site_hits_dic, reg2sc_dic,
+                                                                   site_len_dic, wrs_mode=args.wrs_mode)
+            srna_stats_dic["score_stats"] = score_stats
+            srna_stats_dic["len_rho"] = len_rho
+            srna_stats_dic["len_strat"] = any(d["cl_strat"] is not None for d in score_stats)
+            for d in score_stats:
+                search_rbps_dic[d["rbp_id"]].wc_pval = benchlib.round_to_n_significant_digits_v2(d["pval"], 4)
+                search_rbps_dic[d["rbp_id"]].wc_cl_es = round(d["cl"], 4)
+        else:
+            print("WARNING: no scores for some sites, skip site score vs motif presence statistics ... ")
+
+        # Motif position within sites.
+        srna_stats_dic["cent_stats"] = benchlib.srna_motif_centrality_stats(rbp_ids, site_hits_dic, site_len_dic)
+
+        # Motif hit rates + scores per site region (ncRNA labels grouped).
+        site_grp_dic = {sid: benchlib.srna_group_label(site_reg_dic[sid]) for sid in site_ids}
+        site_regions = [r for r in benchlib.SLR_MRNA_REGIONS + [benchlib.SRNA_NCRNA_LABEL] if r in site_grp_dic.values()]
+        srna_stats_dic["site_regions"] = site_regions
+        srna_stats_dic["rate_stats"] = benchlib.srna_region_motif_rates(rbp_ids, site_ids, site_grp_dic, site_len_dic,
+                                                                        site_hits_dic, site_regions)
+        if "score_stats" in srna_stats_dic:
+            reg_sc_stats, reg_sc_pval = benchlib.srna_region_score_stats(site_ids, site_grp_dic, reg2sc_dic,
+                                                                         site_len_dic, site_regions)
+            srna_stats_dic["reg_sc_stats"] = reg_sc_stats
+            srna_stats_dic["reg_sc_pval"] = reg_sc_pval
+
+        srna_tsv_files = benchlib.srna_output_stats_tsvs(srna_stats_dic, args.out_folder)
+
+        # Colors for site region labels (labels without annotation color: gray).
+        srna_annot2color_dic = dict(annot2color_dic)
+        for label in dens_labels + site_regions:
+            if label not in srna_annot2color_dic:
+                srna_annot2color_dic[label] = "#999999"
+        srna_stats_dic["annot2color_dic"] = srna_annot2color_dic
     # print("Called genomic region size:     ", called_reg_size)
     # print("Effective genomic region size:  ", eff_reg_size)
 
@@ -18514,6 +18708,7 @@ def main_searchrna(args):
                                     reg_annot_fn=reg_annot_fn,
                                     reg2seq_dic=out_seqs_dic,
                                     disable_motif_enrich_table=True,
+                                    srna_stats_dic=srna_stats_dic,
                                     plots_subfolder=plots_subfolder)
 
 

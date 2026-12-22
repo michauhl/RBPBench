@@ -30444,7 +30444,7 @@ def slr_log_ratio_ci(infl, n, log_r, z=1.96):
     if n < SLR_MIN_CLUSTERS:
         return None, None, None, None
     se = float(np.sqrt(n / (n - 1) * np.sum(infl ** 2)))
-    if not se > 0:
+    if not se > 1e-9:  # Degenerate (e.g. observed = expected by construction, only rounding noise).
         return None, None, None, None
     r = np.exp(log_r)
     pval = float(2 * norm.sf(abs(log_r) / se))
@@ -31179,6 +31179,9 @@ def create_mrna_region_density_plot(rbp_id, key_list, region_stats_dic,
                                     annot2color_dic, plot_out,
                                     has_exp=False,
                                     reg_names=None,
+                                    xlabel="Motif hits per kb",
+                                    exp_label="Expected (shuffled)",
+                                    cap_x=True,
                                     plot_pdf=False):
     """
     Plot motif hit densities (hits per kb, 95% CI) per mRNA region (5'UTR,
@@ -31219,15 +31222,16 @@ def create_mrna_region_density_plot(rbp_id, key_list, region_stats_dic,
             if has_exp and d["exp_density"] is not None:
                 ax.plot([d["exp_density"]], [y], marker="D", markersize=6, color="#191919",
                         markeredgecolor="white", markeredgewidth=0.8, linestyle="none", zorder=5,
-                        label="Expected (shuffled)" if not exp_plotted else None)
+                        label=exp_label if not exp_plotted else None)
                 exp_plotted = True
                 max_x = max(max_x, d["exp_density"])
 
     ax.set_yticks(y_ticks)
     ax.set_yticklabels(y_labels)
-    ax.set_xlabel("Motif hits per kb")
+    ax.set_xlabel(xlabel)
     # Cap x-axis (very wide CIs, e.g. of short annotations, would hide the bars).
-    max_x = min(max_x, 2 * max_dens) if max_dens > 0 else max_x
+    if cap_x:
+        max_x = min(max_x, 2 * max_dens) if max_dens > 0 else max_x
     ax.set_xlim(0, max_x * 1.05 if max_x > 0 else 1)
     ax.set_ylim(-0.6, n_keys - 0.4)
     ax.xaxis.grid(True, color="lightgray", linewidth=0.7)
@@ -31236,7 +31240,7 @@ def create_mrna_region_density_plot(rbp_id, key_list, region_stats_dic,
     for sp in ["top", "right"]:
         ax.spines[sp].set_visible(False)
     handles, labels = ax.get_legend_handles_labels()
-    order = [labels.index(l) for l in list(reg_names) + ["Expected (shuffled)"] if l in labels]
+    order = [labels.index(l) for l in list(reg_names) + [exp_label] if l in labels]
     ax.legend([handles[i] for i in order], [labels[i] for i in order],
               bbox_to_anchor=(1.01, 1), loc="upper left", frameon=False)
 
@@ -31250,6 +31254,8 @@ def create_mrna_region_density_plot(rbp_id, key_list, region_stats_dic,
 
 def create_mrna_landmark_plot(prof, bin_starts, bin_size, plot_out,
                               landmarks=None,
+                              ylabel="Motif hits per kb",
+                              exp_label="Expected (shuffled)",
                               plot_pdf=False):
     """
     Plot mRNA landmark profiles (hits per kb around start codon, stop codon,
@@ -31276,7 +31282,7 @@ def create_mrna_landmark_plot(prof, bin_starts, bin_size, plot_out,
         if prof["exp"] is not None:
             exp = prof["exp"][lm_idx]
             ok_e = ~np.isnan(exp)
-            ax.plot(x[ok_e], exp[ok_e], color="#666666", linewidth=2, linestyle="--", label="Expected (shuffled)", zorder=2)
+            ax.plot(x[ok_e], exp[ok_e], color="#666666", linewidth=2, linestyle="--", label=exp_label, zorder=2)
             if ok_e.any():
                 max_y = max(max_y, np.nanmax(exp))
         ax.axvline(0, color="#999999", linewidth=1, linestyle=":", zorder=1)
@@ -31288,7 +31294,7 @@ def create_mrna_landmark_plot(prof, bin_starts, bin_size, plot_out,
             ax.set_xlim(bin_starts[0], 0)
         elif lm_side == "down":
             ax.set_xlim(0, bin_starts[-1] + bin_size)
-    axs[0].set_ylabel("Motif hits per kb")
+    axs[0].set_ylabel(ylabel)
     axs[0].set_ylim(0, max_y * 1.08 if max_y > 0 else 1)
     if prof["exp"] is not None:
         axs[-1].legend(loc="upper left", bbox_to_anchor=(1.02, 1), frameon=False)
@@ -31423,6 +31429,1186 @@ def create_mrna_region_occ_plot(motif_ids_list, mrna_reg_occ_dic,
 
     plt.savefig(plot_out, dpi=110, bbox_inches='tight')  # 110
     plt.close()
+
+
+################################################################################
+
+# rbpbench searchrna site statistics (RBP level, i.e. all motifs of an RBP combined).
+
+# Label for grouped ncRNA site regions (site motif rates, site scores per region).
+SRNA_NCRNA_LABEL = "ncRNA"
+
+# Minimum number of sites in a region to include it in per-region tests.
+SRNA_MIN_REG_SITES = 5
+
+
+def srna_parse_site_id(site_id):
+    """
+    Parse transcript site ID (format: tr_id:s-e(+), s 0-based) into
+    (tr_id, s, e).
+
+    >>> srna_parse_site_id("ENST01:10-20(+)")
+    ('ENST01', 10, 20)
+    >>> srna_parse_site_id("ENST01.2:0-5(+)")
+    ('ENST01.2', 0, 5)
+
+    """
+    m = re.search(r"^(.+):(\d+)-(\d+)\(([+-])\)$", site_id)
+    assert m, "invalid site ID format \"%s\" (expected tr_id:s-e(+))" %(site_id)
+    return m.group(1), int(m.group(2)), int(m.group(3))
+
+
+################################################################################
+
+def srna_site_center(s, e):
+    """
+    0-based center position of 0-based site [s, e) (left of the two middle
+    positions for even lengths).
+
+    >>> srna_site_center(0, 10)
+    4
+    >>> srna_site_center(10, 11)
+    10
+    >>> srna_site_center(10, 13)
+    11
+
+    """
+    return s + (e - s - 1) // 2
+
+
+################################################################################
+
+def srna_read_tr_segments(rna_regions_bed, tids_dic):
+    """
+    Read transcript region segments from RNA regions BED (see
+    output_rna_regions_to_bed(), column 4 format: tr_id;label) for
+    transcripts in tids_dic.
+    Return dictionary tr_id -> [(label, s, e), ...] (0-based, sorted).
+
+    >>> bed = "test_data/test.rna_regions.tmp.bed"
+    >>> with open(bed, "w") as f: _ = f.write("T1\\t0\\t20\\tT1;5'UTR\\t0\\t+\\nT1\\t20\\t80\\tT1;CDS\\t0\\t+\\nT2\\t0\\t30\\tT2;lncRNA\\t0\\t+\\n")
+    >>> srna_read_tr_segments(bed, {"T1": 1})
+    {'T1': [("5'UTR", 0, 20), ('CDS', 20, 80)]}
+
+    """
+    tid2segs_dic = {}
+    with open(rna_regions_bed) as f:
+        for line in f:
+            cols = line.strip().split("\t")
+            if len(cols) < 4:
+                continue
+            tid = cols[0]
+            if tid not in tids_dic:
+                continue
+            label = cols[3].split(";", 1)[1]
+            tid2segs_dic.setdefault(tid, []).append((label, int(cols[1]), int(cols[2])))
+    for tid in tid2segs_dic:
+        tid2segs_dic[tid].sort(key=lambda x: x[1])
+    return tid2segs_dic
+
+
+################################################################################
+
+def srna_get_label(segs, p):
+    """
+    Get segment label for 0-based position p (None if outside segments).
+
+    >>> segs = [("5'UTR", 0, 20), ("CDS", 20, 80)]
+    >>> srna_get_label(segs, 19), srna_get_label(segs, 20), srna_get_label(segs, 80)
+    ("5'UTR", 'CDS', None)
+
+    """
+    for label, s, e in segs:
+        if s <= p < e:
+            return label
+    return None
+
+
+################################################################################
+
+def srna_group_label(label):
+    """
+    Group site region label (mRNA regions stay, ncRNA labels -> ncRNA).
+
+    >>> srna_group_label("CDS"), srna_group_label("lncRNA")
+    ('CDS', 'ncRNA')
+
+    """
+    if label in SLR_MRNA_REGIONS:
+        return label
+    return SRNA_NCRNA_LABEL
+
+
+################################################################################
+
+class SrnaSegCounts:
+    """
+    Collect site (center) counts per transcript and transcript region label
+    (5'UTR, CDS, 3'UTR, ncRNA biotype labels). Compatible with
+    slr_region_stats() (densities per label + O/E, rate ratios between
+    mRNA regions).
+
+    >>> segs = {"T1": [("5'UTR", 0, 20), ("CDS", 20, 80), ("3'UTR", 80, 100)], "T2": [("lncRNA", 0, 50)]}
+    >>> o = SrnaSegCounts(segs, ["5'UTR", "CDS", "3'UTR", "lncRNA"])
+    >>> o.add_hit(["sites"], "T1", 85)
+    >>> o.add_hit(["sites"], "T2", 10)
+    >>> o.get_counts("sites").tolist()
+    [[0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+    >>> o.L.tolist()
+    [[20.0, 60.0, 20.0, 0.0], [0.0, 0.0, 0.0, 50.0]]
+    >>> o.pairs
+    [(2, 1), (0, 1), (2, 0)]
+
+    """
+
+    def __init__(self, tid2segs_dic, labels,
+                 n_copies=1):
+        self.tids = list(tid2segs_dic)
+        self.tid2idx = {tid: i for i, tid in enumerate(self.tids)}
+        self.segs = [tid2segs_dic[tid] for tid in self.tids]
+        self.reg_names = list(labels)
+        self.n_reg = len(labels)
+        self.label2idx = {l: i for i, l in enumerate(labels)}
+        self.L = np.zeros((len(self.tids), self.n_reg))
+        for tidx, segs in enumerate(self.segs):
+            for label, s, e in segs:
+                if label in self.label2idx:
+                    self.L[tidx][self.label2idx[label]] += e - s
+        self.is_mrna = False
+        self.all_name = "all transcripts"
+        self.pairs = SLR_REGION_PAIRS if self.reg_names[:3] == SLR_MRNA_REGIONS else []
+        self.weight = 1.0 / n_copies
+        self.counts = {}
+
+    def add_hit(self, keys, tid, center_pos):
+        """
+        Add site with 1-based center position center_pos on transcript tid.
+        """
+        tidx = self.tid2idx[tid]
+        label = srna_get_label(self.segs[tidx], center_pos - 1)
+        if label not in self.label2idx:
+            return
+        r = self.label2idx[label]
+        for key in keys:
+            arr = self.counts.setdefault(key, {}).setdefault(tidx, np.zeros(self.n_reg))
+            arr[r] += self.weight
+
+    def get_counts(self, key):
+        c = np.zeros(self.L.shape)
+        for tidx, arr in self.counts.get(key, {}).items():
+            c[tidx] = arr
+        return c
+
+
+################################################################################
+
+def srna_random_site_centers(sites_list, tr_len_dic,
+                             n_copies=50,
+                             seed=1):
+    """
+    Get random site placements (uniform on same transcript, same site
+    length, site fully inside transcript) as expected site positions.
+    sites_list: [(tr_id, s, e), ...] (0-based).
+    Return list of (tr_id, 1-based center position).
+
+    >>> r = srna_random_site_centers([("T1", 0, 10)], {"T1": 10}, n_copies=3)
+    >>> r
+    [('T1', 5), ('T1', 5), ('T1', 5)]
+
+    """
+    rng = np.random.default_rng(seed)
+    centers = []
+    for tid, s, e in sites_list:
+        l = e - s
+        tr_len = tr_len_dic[tid]
+        starts = rng.integers(0, tr_len - l + 1, n_copies)
+        for bs in starts:
+            centers.append((tid, int(srna_site_center(bs, bs + l)) + 1))
+    return centers
+
+
+################################################################################
+
+def srna_get_bg_windows(sites_dic, tr_len_dic, tid2segs_dic,
+                        max_tries=200,
+                        seed=1):
+    """
+    Get matched background window for each site: same transcript, same
+    length, window center in same region type (5'UTR, CDS, 3'UTR, ncRNA
+    label), no overlap with any site or other background window.
+    sites_dic: site_id -> (tr_id, s, e) (0-based).
+    Return dictionary site_id -> (tr_id, bg_s, bg_e) (sites without
+    suitable window are missing).
+
+    >>> segs = {"T1": [("CDS", 0, 100)]}
+    >>> bg = srna_get_bg_windows({"s1": ("T1", 0, 10)}, {"T1": 100}, segs)
+    >>> tid, s, e = bg["s1"]
+    >>> tid, e - s, s >= 10
+    ('T1', 10, True)
+    >>> srna_get_bg_windows({"s1": ("T1", 0, 60)}, {"T1": 100}, segs)
+    {}
+
+    """
+    rng = np.random.default_rng(seed)
+    occ_dic = {}
+    for site_id, (tid, s, e) in sites_dic.items():
+        occ_dic.setdefault(tid, []).append((s, e))
+    bg_dic = {}
+    for site_id in sorted(sites_dic):
+        tid, s, e = sites_dic[site_id]
+        l = e - s
+        tr_len = tr_len_dic[tid]
+        segs = tid2segs_dic[tid]
+        label = srna_get_label(segs, srna_site_center(s, e))
+        if label is None or tr_len - l <= 0:
+            continue
+        # Valid window start ranges (window center inside a segment with same label).
+        off = (l - 1) // 2
+        ranges = []
+        for seg_label, seg_s, seg_e in segs:
+            if seg_label != label:
+                continue
+            lo = max(seg_s - off, 0)
+            hi = min(seg_e - 1 - off, tr_len - l)
+            if hi >= lo:
+                ranges.append((lo, hi))
+        if not ranges:
+            continue
+        sizes = np.array([hi - lo + 1 for lo, hi in ranges], dtype=float)
+        rng_idx = rng.choice(len(ranges), size=max_tries, p=sizes / sizes.sum())
+        for i in rng_idx:
+            lo, hi = ranges[i]
+            bs = int(rng.integers(lo, hi + 1))
+            be = bs + l
+            if any(bs < oe and be > os for os, oe in occ_dic[tid]):
+                continue
+            bg_dic[site_id] = (tid, bs, be)
+            occ_dic[tid].append((bs, be))
+            break
+    return bg_dic
+
+
+################################################################################
+
+def srna_get_rbp_site_hits(hits_lists, id2name_dic):
+    """
+    Get unique motif hits per RBP and site (hit coordinates relative to
+    site, 1-based, from transcript hit coordinates and site ID).
+    Return dictionary rbp_id -> site_id -> sorted list of (s, e, motif_id).
+
+    >>> class H:
+    ...     def __init__(self, m, n, s, e): self.motif_id, self.seq_name, self.start, self.end = m, n, s, e
+    >>> hits = [H("m1", "T1:100-150(+)", 111, 118), H("m1", "T1:100-150(+)", 111, 118), H("m2", "T1:100-150(+)", 101, 106)]
+    >>> srna_get_rbp_site_hits([hits], {"m1": "R", "m2": "R"})
+    {'R': {'T1:100-150(+)': [(1, 6, 'm2'), (11, 18, 'm1')]}}
+
+    """
+    hits_dic = {}
+    for hits_list in hits_lists:
+        for h in hits_list:
+            rbp_id = id2name_dic[h.motif_id]
+            _, site_s, _ = srna_parse_site_id(h.seq_name)
+            hit = (h.start - site_s, h.end - site_s, h.motif_id)
+            hits_dic.setdefault(rbp_id, {}).setdefault(h.seq_name, set()).add(hit)
+    for rbp_id in hits_dic:
+        for site_id in hits_dic[rbp_id]:
+            hits_dic[rbp_id][site_id] = sorted(hits_dic[rbp_id][site_id])
+    return hits_dic
+
+
+################################################################################
+
+def srna_ratio_stats(c, b):
+    """
+    Ratio of sums sum(c) / sum(b) over paired clusters (e.g. sites and
+    matched background windows of same length) with 95% CI and p-value
+    (delta method, pairs = clusters).
+    Return (ratio, ci_low, ci_high, p-value) (Nones if not defined).
+
+    >>> r, lo, hi, p = srna_ratio_stats(np.array([2, 1, 2, 1, 2, 2.]), np.array([1, 0, 1, 1, 0, 1.]))
+    >>> round(r, 2), p < 0.05
+    (2.5, True)
+    >>> srna_ratio_stats(np.array([1, 1.]), np.array([0, 0.]))
+    (None, None, None, None)
+
+    """
+    c_sum = c.sum()
+    b_sum = b.sum()
+    if b_sum <= 0:
+        return None, None, None, None
+    if c_sum <= 0:
+        return 0.0, None, None, None
+    r = float(c_sum / b_sum)
+    infl = c / c_sum - b / b_sum
+    _, lo, hi, p = slr_log_ratio_ci(infl, len(c), np.log(r))
+    return r, lo, hi, p
+
+
+################################################################################
+
+def srna_add_qvals(recs, pkey, qkey):
+    """
+    Add BH-corrected q-values (qkey) for p-values (pkey) to list of dicts.
+
+    """
+    idx = [i for i, d in enumerate(recs) if d.get(pkey) is not None]
+    for d in recs:
+        d[qkey] = None
+    if idx:
+        qvals = false_discovery_control([min(max(recs[i][pkey], 0.0), 1.0) for i in idx], method="bh")
+        for i, q in zip(idx, qvals):
+            recs[i][qkey] = float(q)
+
+
+################################################################################
+
+def srna_motif_enrichment_stats(rbp_ids, site_hits_dic, bg_hits_dic, pairs_list):
+    """
+    RBP motif enrichment in sites vs matched background (paired, same
+    length). pairs_list: [(site_id, bg_id, length), ...].
+    site_hits_dic / bg_hits_dic: rbp_id -> seq_id -> unique hits list.
+    Return list of dicts (one per RBP).
+
+    """
+    lens = np.array([l for _, _, l in pairs_list], dtype=float)
+    len_sum = lens.sum()
+    res = []
+    for rbp_id in rbp_ids:
+        s_hits = site_hits_dic.get(rbp_id, {})
+        b_hits = bg_hits_dic.get(rbp_id, {})
+        c = np.array([len(s_hits.get(sid, [])) for sid, _, _ in pairs_list], dtype=float)
+        b = np.array([len(b_hits.get(bid, [])) for _, bid, _ in pairs_list], dtype=float)
+        d = {"rbp_id": rbp_id, "c_pairs": len(pairs_list),
+             "perc_sites": 100 * float((c > 0).mean()) if len(c) else None,
+             "perc_bg": 100 * float((b > 0).mean()) if len(b) else None,
+             "dens_sites": 1000 * float(c.sum()) / len_sum if len_sum else None,
+             "dens_bg": 1000 * float(b.sum()) / len_sum if len_sum else None,
+             "c_hits_sites": float(c.sum()), "c_hits_bg": float(b.sum())}
+        d["perc_oe"], d["perc_oe_lo"], d["perc_oe_hi"], d["perc_oe_pval"] = srna_ratio_stats((c > 0).astype(float), (b > 0).astype(float))
+        d["oe"], d["oe_lo"], d["oe_hi"], d["oe_pval"] = srna_ratio_stats(c, b)
+        res.append(d)
+    srna_add_qvals(res, "oe_pval", "oe_qval")
+    srna_add_qvals(res, "perc_oe_pval", "perc_oe_qval")
+    return res
+
+
+################################################################################
+
+def srna_len_strat_wrs(hit_flags, scores, lengths,
+                       n_strata=5,
+                       alternative="greater"):
+    """
+    Length-stratified comparison of site scores between sites with and
+    without motif hits: sites are split into site length quantile strata,
+    van Elteren test (stratified Wilcoxon rank-sum test, stratum weights
+    1 / (n + 1)) and pooled within-stratum common language effect size
+    (probability that a motif site has a higher score than a non-motif site
+    of similar length, ties count half).
+    Return dictionary (None if all site lengths identical or test not
+    possible).
+
+    >>> rng = np.random.default_rng(1)
+    >>> lens = np.repeat([20, 40, 60, 80, 100], 40)
+    >>> flags = rng.random(200) < lens / 120
+    >>> sc = lens + rng.normal(0, 5, 200)
+    >>> r = srna_len_strat_wrs(flags, sc, lens)
+    >>> r["n_strata"], r["cl"] < 0.65, r["pval"] > 0.01
+    (5, True, True)
+    >>> srna_len_strat_wrs(flags, sc, np.full(200, 50)) is None
+    True
+    >>> srna_len_strat_wrs(flags, sc, np.array([50] * 199 + [49])) is None
+    True
+
+    """
+    from scipy.stats import rankdata
+    hit_flags = np.asarray(hit_flags, dtype=bool)
+    scores = np.asarray(scores, dtype=float)
+    lengths = np.asarray(lengths, dtype=float)
+    if len(np.unique(lengths)) < 2:
+        return None
+    edges = np.unique(np.quantile(lengths, np.linspace(0, 1, n_strata + 1)))
+    if len(edges) < 3:  # < 2 length strata (e.g. almost all sites with same length).
+        return None
+    strata = np.searchsorted(edges[1:-1], lengths, side="right")
+    t_sum = 0.0
+    e_sum = 0.0
+    v_sum = 0.0
+    u_sum = 0.0
+    n10_sum = 0.0
+    c_strata = 0
+    for st in np.unique(strata):
+        sel = strata == st
+        x = scores[sel]
+        f = hit_flags[sel]
+        n1 = int(f.sum())
+        n0 = int((~f).sum())
+        if n1 == 0 or n0 == 0:
+            continue
+        n = n1 + n0
+        ranks = rankdata(x)
+        w_rank = ranks[f].sum()
+        _, t = np.unique(x, return_counts=True)
+        var = n1 * n0 / 12.0 * ((n + 1) - (t ** 3 - t).sum() / (n * (n - 1)))
+        w = 1.0 / (n + 1)
+        t_sum += w * w_rank
+        e_sum += w * n1 * (n + 1) / 2.0
+        v_sum += w * w * var
+        u_sum += w_rank - n1 * (n1 + 1) / 2.0
+        n10_sum += n1 * n0
+        c_strata += 1
+    if c_strata == 0 or n10_sum == 0:
+        return None
+    pval = 1.0
+    if v_sum > 0:
+        z = (t_sum - e_sum) / np.sqrt(v_sum)
+        if alternative == "greater":
+            pval = float(norm.sf(z))
+        elif alternative == "less":
+            pval = float(norm.cdf(z))
+        else:
+            pval = float(2 * norm.sf(abs(z)))
+    return {"n_strata": c_strata, "cl": float(u_sum / n10_sum), "pval": pval}
+
+
+################################################################################
+
+def srna_score_motif_stats(rbp_ids, site_ids, site_hits_dic, reg2sc_dic, site_len_dic,
+                           wrs_mode=1):
+    """
+    Site score vs motif presence: Wilcoxon rank-sum test + common language
+    effect size (CL ES), plus site length-stratified version (van Elteren
+    test, pooled within-stratum CL ES) and Spearman correlation of site
+    length with site score.
+    Return (list of dicts, one per RBP; spearman rho length vs score).
+
+    """
+    from scipy.stats import spearmanr
+    alternative = "greater" if wrs_mode == 1 else "less"
+    scores = np.array([reg2sc_dic[sid] for sid in site_ids], dtype=float)
+    lengths = np.array([site_len_dic[sid] for sid in site_ids], dtype=float)
+    len_rho = None
+    if len(np.unique(lengths)) > 1 and len(np.unique(scores)) > 1:
+        len_rho = float(spearmanr(lengths, scores)[0])
+    res = []
+    for rbp_id in rbp_ids:
+        s_hits = site_hits_dic.get(rbp_id, {})
+        flags = np.array([sid in s_hits for sid in site_ids], dtype=bool)
+        d = {"rbp_id": rbp_id, "c_hit_sites": int(flags.sum()), "perc_hit_sites": 100 * float(flags.mean()),
+             "med_len_hit": float(np.median(lengths[flags])) if flags.any() else None,
+             "med_len_nohit": float(np.median(lengths[~flags])) if (~flags).any() else None,
+             "cl": 0.5, "pval": 1.0, "cl_strat": None, "pval_strat": None, "n_strata": None}
+        if flags.any() and (~flags).any():
+            stat, pval = mann_whitney_u_test(scores[flags], scores[~flags], alternative=alternative)
+            d["pval"] = float(pval)
+            d["cl"] = float(stat / (flags.sum() * (~flags).sum()))
+            st = srna_len_strat_wrs(flags, scores, lengths, alternative=alternative)
+            if st is not None:
+                d["cl_strat"], d["pval_strat"], d["n_strata"] = st["cl"], st["pval"], st["n_strata"]
+        res.append(d)
+    return res, len_rho
+
+
+################################################################################
+
+def srna_motif_centrality_stats(rbp_ids, site_hits_dic, site_len_dic,
+                                n_bins=20):
+    """
+    Motif hit position within sites. For each hit (center c, length m) in
+    a site of length L, the normalized distance to the site center
+    u = |c - (L + 1) / 2| / ((L - m) / 2) is compared with its expectation
+    under uniform hit placement inside the site (same L, m; accounts for
+    the edge effect that longer motifs can not be placed near site ends).
+    O/E < 1: hits closer to site centers than expected. CI + p-value from
+    site-level (cluster) delta method.
+    Profiles: observed / expected hit center distribution over n_bins
+    relative site position bins (0 = site 5' end, 1 = site 3' end).
+    Return dictionary rbp_id -> stats dictionary.
+
+    >>> hits = {"R": {"s%i" %(i): [(5, 6, "m")] for i in range(10)}}
+    >>> lens = {"s%i" %(i): 10 for i in range(10)}
+    >>> r = srna_motif_centrality_stats(["R"], hits, lens, n_bins=10)
+    >>> r["R"]["c_hits"], round(r["R"]["oe"], 3), int(r["R"]["obs_prof"].argmax())
+    (10, 0.0, 5)
+    >>> round(float(r["R"]["exp_prof"].sum()), 6)
+    1.0
+
+    """
+    stats_dic = {}
+    bin_edges = np.linspace(0, 1, n_bins + 1)
+    for rbp_id in rbp_ids:
+        s_hits = site_hits_dic.get(rbp_id, {})
+        obs_prof = np.zeros(n_bins)
+        exp_prof = np.zeros(n_bins)
+        u_list = []
+        e_list = []
+        c_hits = 0
+        for site_id, hits in s_hits.items():
+            L = site_len_dic[site_id]
+            u_site = 0.0
+            e_site = 0.0
+            for s, e, _ in hits:
+                m = e - s + 1
+                if m >= L or s < 1 or e > L:
+                    continue
+                c = (s + e) / 2.0
+                k = L - m + 1  # possible hit start positions.
+                cs = np.arange(1, k + 1) + (m - 1) / 2.0  # possible hit centers.
+                half = (L - m) / 2.0
+                u_site += abs(c - (L + 1) / 2.0) / half
+                e_site += float(np.mean(np.abs(cs - (L + 1) / 2.0)) / half)
+                rel = (c - 0.5) / L
+                obs_prof[min(int(rel * n_bins), n_bins - 1)] += 1
+                rel_e = (cs - 0.5) / L
+                exp_prof += np.histogram(rel_e, bins=bin_edges)[0] / k
+                c_hits += 1
+            if e_site > 0:
+                u_list.append(u_site)
+                e_list.append(e_site)
+        d = {"c_hits": c_hits, "c_sites": len(u_list), "mean_u": None, "mean_u_exp": None,
+             "oe": None, "oe_lo": None, "oe_hi": None, "oe_pval": None,
+             "obs_prof": obs_prof / c_hits if c_hits else obs_prof,
+             "exp_prof": exp_prof / c_hits if c_hits else exp_prof}
+        if c_hits:
+            u = np.array(u_list)
+            ue = np.array(e_list)
+            d["mean_u"] = float(u.sum() / c_hits)
+            d["mean_u_exp"] = float(ue.sum() / c_hits)
+            d["oe"], d["oe_lo"], d["oe_hi"], d["oe_pval"] = srna_ratio_stats(u, ue)
+        stats_dic[rbp_id] = d
+    recs = [stats_dic[r] for r in rbp_ids]
+    srna_add_qvals(recs, "oe_pval", "oe_qval")
+    return stats_dic
+
+
+################################################################################
+
+def srna_wilson_ci(k, n, z=1.96):
+    """
+    Wilson score 95% CI for proportion k / n (in %).
+
+    >>> lo, hi = srna_wilson_ci(5, 10)
+    >>> round(lo, 1), round(hi, 1)
+    (23.7, 76.3)
+
+    """
+    if n == 0:
+        return None, None
+    p = k / n
+    den = 1 + z * z / n
+    center = (p + z * z / (2 * n)) / den
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return float(100 * max(0.0, center - half)), float(100 * min(1.0, center + half))
+
+
+################################################################################
+
+def srna_region_motif_rates(rbp_ids, site_ids, site_reg_dic, site_len_dic, site_hits_dic,
+                            regions):
+    """
+    Motif hit rates per site region (site center region, ncRNA labels
+    grouped): % sites with motif hits (Wilson CI), motif hits per kb site
+    sequence (site-level cluster CI, i.e. length-adjusted), chi-square test
+    of % sites with motif hits across regions (regions with >=
+    SRNA_MIN_REG_SITES sites).
+    Return dictionary rbp_id -> {"regions": {region: dic}, "all": dic,
+    "pval": ..., "qval": ...}.
+
+    """
+    from scipy.stats import chi2_contingency
+    reg2sids = {reg: [sid for sid in site_ids if site_reg_dic[sid] == reg] for reg in regions}
+    res = {}
+    for rbp_id in rbp_ids:
+        s_hits = site_hits_dic.get(rbp_id, {})
+
+        def get_stats(sids):
+            n = len(sids)
+            d = {"c_sites": n, "c_hit_sites": 0, "perc": None, "perc_lo": None, "perc_hi": None,
+                 "dens": None, "dens_lo": None, "dens_hi": None, "med_len": None}
+            if not n:
+                return d
+            c = np.array([len(s_hits.get(sid, [])) for sid in sids], dtype=float)
+            l = np.array([site_len_dic[sid] for sid in sids], dtype=float)
+            k = int((c > 0).sum())
+            d["c_hit_sites"] = k
+            d["perc"] = 100 * k / n
+            d["perc_lo"], d["perc_hi"] = srna_wilson_ci(k, n)
+            d["med_len"] = float(np.median(l))
+            d["dens"] = 1000 * float(c.sum() / l.sum())
+            if c.sum() > 0:
+                infl = (c - (c.sum() / l.sum()) * l) / c.sum()
+                se, lo, hi, _ = slr_log_ratio_ci(infl, n, np.log(d["dens"]))
+                if se is not None:
+                    d["dens_lo"], d["dens_hi"] = lo, hi
+            return d
+
+        reg_dic = {reg: get_stats(reg2sids[reg]) for reg in regions}
+        all_dic = get_stats(site_ids)
+        pval = None
+        tab = [[reg_dic[r]["c_hit_sites"], reg_dic[r]["c_sites"] - reg_dic[r]["c_hit_sites"]]
+               for r in regions if reg_dic[r]["c_sites"] >= SRNA_MIN_REG_SITES]
+        if len(tab) > 1:
+            tab = np.array(tab)
+            if tab[:, 0].sum() > 0 and tab[:, 1].sum() > 0:
+                pval = float(chi2_contingency(tab)[1])
+        res[rbp_id] = {"regions": reg_dic, "all": all_dic, "pval": pval}
+    recs = [res[r] for r in rbp_ids]
+    srna_add_qvals(recs, "pval", "qval")
+    return res
+
+
+################################################################################
+
+def srna_region_score_stats(site_ids, site_reg_dic, reg2sc_dic, site_len_dic, regions):
+    """
+    Site scores per site region: n, median score, median site length,
+    Kruskal-Wallis test across regions with >= SRNA_MIN_REG_SITES sites.
+    Return (dictionary region -> dic, Kruskal-Wallis p-value or None).
+
+    """
+    from scipy.stats import kruskal
+    reg_dic = {}
+    groups = []
+    for reg in regions:
+        sids = [sid for sid in site_ids if site_reg_dic[sid] == reg]
+        sc = [reg2sc_dic[sid] for sid in sids]
+        reg_dic[reg] = {"c_sites": len(sids), "scores": sc,
+                        "med_sc": float(np.median(sc)) if sc else None,
+                        "med_len": float(np.median([site_len_dic[sid] for sid in sids])) if sids else None}
+        if len(sc) >= SRNA_MIN_REG_SITES:
+            groups.append(sc)
+    pval = None
+    if len(groups) > 1 and len(set(v for g in groups for v in g)) > 1:
+        pval = float(kruskal(*groups)[1])
+    return reg_dic, pval
+
+
+################################################################################
+
+def create_srna_centrality_plot(cent_dic, rbp_ids, plot_out,
+                                max_panels=12,
+                                plot_pdf=False):
+    """
+    Plot motif hit center distribution within sites (observed solid,
+    expected under uniform placement dashed), one panel per RBP.
+
+    """
+    rbp_ids = rbp_ids[:max_panels]
+    n = len(rbp_ids)
+    ncols = min(4, n)
+    nrows = (n + ncols - 1) // ncols
+    fig, axs = plt.subplots(nrows=nrows, ncols=ncols, sharex=True, squeeze=False,
+                            figsize=(3.1 * ncols, 2.5 * nrows + 0.35))
+    for i in range(nrows * ncols):
+        ax = axs[i // ncols][i % ncols]
+        if i >= n:
+            ax.axis("off")
+            continue
+        d = cent_dic[rbp_ids[i]]
+        nb = len(d["obs_prof"])
+        x = (np.arange(nb) + 0.5) / nb
+        ax.plot(x, 100 * d["obs_prof"], color="#257de0", linewidth=2, label="Observed", zorder=3)
+        ax.plot(x, 100 * d["exp_prof"], color="#666666", linewidth=2, linestyle="--", label="Expected (uniform)", zorder=2)
+        ax.set_title("%s (%i hits)" %(rbp_ids[i], d["c_hits"]), fontsize=10, color="#191919")
+        ax.set_ylim(bottom=0)
+        ax.grid(axis="y", color="lightgray", linewidth=0.7, zorder=0)
+        for sp in ["top", "right"]:
+            ax.spines[sp].set_visible(False)
+        if i % ncols == 0:
+            ax.set_ylabel("% of motif hits")
+        if i // ncols == nrows - 1 or i + ncols >= n:
+            ax.set_xlabel("Relative position in site")
+            ax.xaxis.set_tick_params(labelbottom=True)
+    handles, labels = axs[0][0].get_legend_handles_labels()
+    plt.tight_layout(rect=(0, 0, 1, 1 - 0.35 / (2.5 * nrows + 0.35)))
+    fig.legend(handles, labels, loc="upper center", ncol=2, frameon=False,
+               bbox_to_anchor=(0.5, 1.0))
+    if plot_pdf and plot_out.endswith('.png'):
+        plt.savefig(plot_out[:-4] + '.pdf', dpi=110, bbox_inches='tight')
+    plt.savefig(plot_out, dpi=110, bbox_inches='tight')
+    plt.close()
+
+
+################################################################################
+
+def create_srna_score_violin_plot(reg_sc_dic, regions, annot2color_dic, plot_out,
+                                  plot_pdf=False):
+    """
+    Violin plot of site scores per site region.
+
+    """
+    regs = [r for r in regions if len(reg_sc_dic[r]["scores"]) >= 2]
+    fig, ax = plt.subplots(figsize=(1.6 * len(regs) + 2.5, 3.6))
+    data = [reg_sc_dic[r]["scores"] for r in regs]
+    if regs:
+        parts = ax.violinplot(data, showmedians=True, showextrema=False)
+        for body, r in zip(parts["bodies"], regs):
+            body.set_facecolor(annot2color_dic.get(r, "#999999"))
+            body.set_edgecolor("#191919")
+            body.set_linewidth(0.8)
+            body.set_alpha(0.9)
+        parts["cmedians"].set_color("#191919")
+        parts["cmedians"].set_linewidth(2)
+    ax.set_xticks(range(1, len(regs) + 1))
+    ax.set_xticklabels(["%s\n(n=%i)" %(r, reg_sc_dic[r]["c_sites"]) for r in regs])
+    ax.set_ylabel("Site score")
+    ax.grid(axis="y", color="lightgray", linewidth=0.7)
+    ax.set_axisbelow(True)
+    for sp in ["top", "right"]:
+        ax.spines[sp].set_visible(False)
+    if plot_pdf and plot_out.endswith('.png'):
+        plt.savefig(plot_out[:-4] + '.pdf', dpi=110, bbox_inches='tight')
+    plt.savefig(plot_out, dpi=110, bbox_inches='tight')
+    plt.close()
+
+
+################################################################################
+
+def srna_output_stats_tsvs(srna_stats_dic, out_folder):
+    """
+    Output searchrna site statistics TSV files.
+
+    """
+    ss = srna_stats_dic
+    out_files = []
+    # Site densities per region.
+    reg_tsv = os.path.join(out_folder, "site_region_density_stats.tsv")
+    ratio_tsv = os.path.join(out_folder, "site_region_rate_ratios.tsv") if ss["dens_stats"]["sites"]["ratios"] else None
+    slr_output_stats_tsv(ss["dens_stats"], {"sites": ("-", "-")}, reg_tsv, ratio_tsv,
+                         has_exp=True)
+    out_files += [reg_tsv] + ([ratio_tsv] if ratio_tsv else [])
+    # Landmark profiles.
+    if ss.get("lm_prof") is not None:
+        lm_tsv = os.path.join(out_folder, "site_landmark_profiles.tsv")
+        slr_output_landmark_tsv(ss["lm_prof"], ss["lm_bin_starts"], ss["lm_bin"], ss["lm_cov"],
+                                {"sites": ("-", "-")}, lm_tsv)
+        out_files.append(lm_tsv)
+    # Motif enrichment vs background.
+    if ss.get("enr_stats"):
+        enr_tsv = os.path.join(out_folder, "site_motif_enrichment_stats.tsv")
+        with open(enr_tsv, "w") as OUT:
+            OUT.write("rbp_id\tbackground\tc_site_bg_pairs\tperc_sites_with_hits\tperc_bg_with_hits\tperc_o_e\tperc_o_e_ci_low\tperc_o_e_ci_high\tperc_o_e_pval\tperc_o_e_qval\t")
+            OUT.write("c_hits_sites\tc_hits_bg\thits_per_kb_sites\thits_per_kb_bg\to_e\to_e_ci_low\to_e_ci_high\to_e_pval\to_e_qval\n")
+            for d in ss["enr_stats"]:
+                OUT.write("%s\t%s\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t" %(d["rbp_id"], ss["bg_mode_str"], d["c_pairs"],
+                          slr_fmt(d["perc_sites"], "%.3f"), slr_fmt(d["perc_bg"], "%.3f"), slr_fmt(d["perc_oe"], "%.5g"),
+                          slr_fmt(d["perc_oe_lo"], "%.5g"), slr_fmt(d["perc_oe_hi"], "%.5g"),
+                          slr_fmt(d["perc_oe_pval"], "%.4g"), slr_fmt(d["perc_oe_qval"], "%.4g")))
+                OUT.write("%g\t%g\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(d["c_hits_sites"], d["c_hits_bg"],
+                          slr_fmt(d["dens_sites"], "%.5g"), slr_fmt(d["dens_bg"], "%.5g"), slr_fmt(d["oe"], "%.5g"),
+                          slr_fmt(d["oe_lo"], "%.5g"), slr_fmt(d["oe_hi"], "%.5g"),
+                          slr_fmt(d["oe_pval"], "%.4g"), slr_fmt(d["oe_qval"], "%.4g")))
+        out_files.append(enr_tsv)
+    # Site score vs motif presence.
+    if ss.get("score_stats"):
+        sc_tsv = os.path.join(out_folder, "site_score_motif_stats.tsv")
+        with open(sc_tsv, "w") as OUT:
+            OUT.write("rbp_id\tc_hit_sites\tperc_hit_sites\tmedian_len_hit_sites\tmedian_len_no_hit_sites\twrs_cl_es\twrs_pval\tlen_strat_cl_es\tlen_strat_pval\tc_len_strata\n")
+            for d in ss["score_stats"]:
+                OUT.write("%s\t%i\t%.3f\t%s\t%s\t%.4f\t%.4g\t%s\t%s\t%s\n" %(d["rbp_id"], d["c_hit_sites"], d["perc_hit_sites"],
+                          slr_fmt(d["med_len_hit"], "%g"), slr_fmt(d["med_len_nohit"], "%g"), d["cl"], d["pval"],
+                          slr_fmt(d["cl_strat"], "%.4f"), slr_fmt(d["pval_strat"], "%.4g"), slr_fmt(d["n_strata"], "%i")))
+        out_files.append(sc_tsv)
+    # Motif centrality.
+    if ss.get("cent_stats"):
+        cent_tsv = os.path.join(out_folder, "site_motif_centrality_stats.tsv")
+        with open(cent_tsv, "w") as OUT:
+            OUT.write("rbp_id\tc_hits\tc_sites\tmean_norm_center_dist\texp_mean_norm_center_dist\to_e\to_e_ci_low\to_e_ci_high\to_e_pval\to_e_qval\tobs_profile\texp_profile\n")
+            for rbp_id, d in ss["cent_stats"].items():
+                OUT.write("%s\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(rbp_id, d["c_hits"], d["c_sites"],
+                          slr_fmt(d["mean_u"], "%.4f"), slr_fmt(d["mean_u_exp"], "%.4f"), slr_fmt(d["oe"], "%.5g"),
+                          slr_fmt(d["oe_lo"], "%.5g"), slr_fmt(d["oe_hi"], "%.5g"),
+                          slr_fmt(d["oe_pval"], "%.4g"), slr_fmt(d["oe_qval"], "%.4g"),
+                          ",".join("%.5f" %(v) for v in d["obs_prof"]), ",".join("%.5f" %(v) for v in d["exp_prof"])))
+        out_files.append(cent_tsv)
+    # Motif rates per site region.
+    if ss.get("rate_stats"):
+        rate_tsv = os.path.join(out_folder, "site_region_motif_rates.tsv")
+        with open(rate_tsv, "w") as OUT:
+            OUT.write("rbp_id\tsite_region\tc_sites\tc_hit_sites\tperc_hit_sites\tperc_ci_low\tperc_ci_high\thits_per_kb\thits_per_kb_ci_low\thits_per_kb_ci_high\tmedian_site_len\tchi2_pval\tchi2_qval\n")
+            for rbp_id, rd in ss["rate_stats"].items():
+                for reg in ss["site_regions"] + ["all"]:
+                    d = rd["all"] if reg == "all" else rd["regions"][reg]
+                    OUT.write("%s\t%s\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(rbp_id, reg, d["c_sites"], d["c_hit_sites"],
+                              slr_fmt(d["perc"], "%.3f"), slr_fmt(d["perc_lo"], "%.3f"), slr_fmt(d["perc_hi"], "%.3f"),
+                              slr_fmt(d["dens"], "%.5g"), slr_fmt(d["dens_lo"], "%.5g"), slr_fmt(d["dens_hi"], "%.5g"),
+                              slr_fmt(d["med_len"], "%g"), slr_fmt(rd["pval"], "%.4g"), slr_fmt(rd["qval"], "%.4g")))
+        out_files.append(rate_tsv)
+    # Scores per region.
+    if ss.get("reg_sc_stats"):
+        rsc_tsv = os.path.join(out_folder, "site_region_score_stats.tsv")
+        with open(rsc_tsv, "w") as OUT:
+            OUT.write("site_region\tc_sites\tmedian_score\tmedian_site_len\tkruskal_pval\n")
+            for reg in ss["site_regions"]:
+                d = ss["reg_sc_stats"][reg]
+                OUT.write("%s\t%i\t%s\t%s\t%s\n" %(reg, d["c_sites"], slr_fmt(d["med_sc"], "%.5g"),
+                          slr_fmt(d["med_len"], "%g"), slr_fmt(ss["reg_sc_pval"], "%.4g")))
+        out_files.append(rsc_tsv)
+    return out_files
+
+
+################################################################################
+
+def srna_get_toc_md(srna_stats_dic):
+    """
+    TOC entries for searchrna site statistics.
+
+    """
+    ss = srna_stats_dic
+    md = "- [Site density per transcript region](#site-dens-stats)\n"
+    if ss.get("occ_dic"):
+        md += "- [Site mRNA metagene and landmark profiles](#site-mrna-prof)\n"
+    if ss.get("enr_stats"):
+        md += "- [RBP motif enrichment in sites vs background](#site-motif-enr)\n"
+    if ss.get("score_stats"):
+        md += "- [Site score vs motif presence](#site-score-motif)\n"
+    if ss.get("cent_stats"):
+        md += "- [Motif position within sites](#site-motif-cent)\n"
+    if ss.get("rate_stats"):
+        md += "- [Motif hit rates per site region](#site-reg-rates)\n"
+    if ss.get("reg_sc_stats"):
+        md += "- [Site scores per region](#site-reg-scores)\n"
+    return md
+
+
+################################################################################
+
+def srna_get_stats_md(srna_stats_dic, annot2color_dic, plots_out_folder, plots_folder,
+                      plot_pdf=False,
+                      table_style='<table style="max-width: 1100px; width: 100%; border-collapse: collapse; line-height: 0.8;">'):
+    """
+    Create searchrna site statistics markdown (+ plots).
+
+    """
+    ss = srna_stats_dic
+    fmt_p = slr_fmt_pval
+    mdtext = ""
+    c_sites = ss["c_sites"]
+
+    """
+    1) Site densities per transcript region.
+
+    """
+    dens = ss["dens_stats"]["sites"]
+    reg_names = ss["dens_labels"]
+    # Plot mRNA regions + ncRNA labels with enough bound transcripts.
+    reg2ctr = {d["region"]: d["c_tr"] for d in dens["regions"]}
+    # Plot mRNA regions (if bound mRNAs), otherwise ncRNA labels with enough bound transcripts
+    # (short ncRNAs like miRNAs get high densities on bound transcripts, see table).
+    plot_regs = [r for r in reg_names if r in SLR_MRNA_REGIONS]
+    if not plot_regs:
+        plot_regs = [r for r in reg_names if reg2ctr[r] >= SLR_MIN_CLUSTERS] or reg_names[:1]
+    plot_fn = "site_region_density_plot.png"
+    create_mrna_region_density_plot("sites", [("sites", "Sites")], ss["dens_stats"], annot2color_dic,
+                                    os.path.join(plots_out_folder, plot_fn),
+                                    has_exp=True, reg_names=plot_regs,
+                                    xlabel="Sites per kb",
+                                    exp_label="Expected (uniform)",
+                                    plot_pdf=plot_pdf)
+    mdtext += """
+## Site density per transcript region ### {#site-dens-stats}
+
+**Table:** Site densities (sites per kb) per transcript region of the %i bound transcripts (transcripts with >= 1 site),
+using the site center position to assign each site (# sites = %i) to a region.
+The expected number of sites per region assumes uniform site placement on the same transcript
+(%i random placements of each site, same site length, site fully inside transcript), so it conditions
+on which transcripts are bound and how many sites they have. O/E > 1: region is preferred
+(more sites than expected given its length on the bound transcripts).
+95%% CIs and p-values are from a transcript-level (cluster) delta method, q-values are BH-corrected.
+
+""" %(ss["c_bound_tr"], c_sites, ss["n_mc"])
+    mdtext += table_style + "\n<thead>\n<tr>\n"
+    for h in ["Region", "# transcripts", "Region length (nt)", "# sites", "Sites per kb (95% CI)", "% transcripts with sites",
+              "Expected sites", "O/E (95% CI)", "p-value", "q-value"]:
+        mdtext += "<th>%s</th>\n" %(h)
+    mdtext += "</tr>\n</thead>\n<tbody>\n"
+    for d in dens["regions"]:
+        mdtext += "<tr>\n"
+        mdtext += "<td>%s</td>\n<td>%i</td>\n<td>%i</td>\n<td>%s</td>\n" %(d["region"], d["c_tr"], d["reg_len"], slr_fmt(d["c_hits"], "%g"))
+        mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt_ci(d["density"], d["density_lo"], d["density_hi"], "%.3f"))
+        mdtext += "<td>%s</td>\n<td>%s</td>\n" %(slr_fmt(d["perc_tr_hits"], "%.1f"), slr_fmt(d["exp_hits"], "%.1f"))
+        mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt_ci(d["oe"], d["oe_lo"], d["oe_hi"]))
+        mdtext += '<td style="white-space: nowrap;">%s</td>\n<td style="white-space: nowrap;">%s</td>\n' %(fmt_p(d["oe_pval"]), fmt_p(d["oe_qval"]))
+        mdtext += "</tr>\n"
+    mdtext += "</tbody>\n</table>\n\n"
+    mdtext += "Regions with < %i transcripts get no CI / p-value. " %(SLR_MIN_CLUSTERS)
+    if len(reg_names) > 1:
+        mdtext += "The last row (%s) covers all regions combined (O/E = 1 by construction). " %(ss["dens_stats"]["sites"]["regions"][-1]["region"])
+    mdtext += "ncRNA transcripts consist of one region, so their O/E is also 1 by construction (compare sites per kb instead). "
+    mdtext += "**NOTE** that densities are calculated over bound transcripts only, so short transcripts (e.g. miRNA, snRNA, tRNA) "
+    mdtext += "get high densities by construction (each bound transcript has >= 1 site), "
+    mdtext += "while mRNA region densities and O/E compare regions within the same bound mRNAs.\n\n&nbsp;\n\n"
+
+    if dens["ratios"]:
+        mdtext += """
+**Table:** Site density rate ratios between mRNA regions (on the same bound transcripts).
+Rate ratio > 1: higher site density in the first region. 95% CIs and p-values from transcript-level delta method.
+
+"""
+        mdtext += table_style + "\n<thead>\n<tr>\n"
+        for h in ["Regions", "Rate ratio (95% CI)", "p-value", "q-value"]:
+            mdtext += "<th>%s</th>\n" %(h)
+        mdtext += "</tr>\n</thead>\n<tbody>\n"
+        for d in dens["ratios"]:
+            mdtext += "<tr>\n<td>%s / %s</td>\n" %(d["region_a"], d["region_b"])
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt_ci(d["rr"], d["rr_lo"], d["rr_hi"]))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n<td style="white-space: nowrap;">%s</td>\n</tr>\n' %(fmt_p(d["rr_pval"]), fmt_p(d["rr_qval"]))
+        mdtext += "</tbody>\n</table>\n\n&nbsp;\n\n"
+
+    mdtext += '<img src="' + os.path.join(plots_folder, plot_fn) + '" alt="Site region density plot" title="Site region density plot" />\n'
+    mdtext += """
+**Figure:** Site densities (sites per kb, 95%% CI) per transcript region of bound transcripts
+(see table above, %s shown). Black diamonds: expected density under uniform
+site placement on the same transcripts.
+
+&nbsp;
+
+""" %("mRNA regions" if plot_regs[0] in SLR_MRNA_REGIONS else "ncRNA regions with >= %i bound transcripts" %(SLR_MIN_CLUSTERS))
+
+    """
+    2) mRNA metagene + landmark profiles.
+
+    """
+    if ss.get("occ_dic"):
+        occ_fn = "site_mrna_metagene_plot.png"
+        create_mrna_region_occ_plot(["Sites"], ss["occ_dic"], annot2color_dic,
+                                    os.path.join(plots_out_folder, occ_fn),
+                                    exp_occ_dic=ss["exp_occ_dic"],
+                                    plot_pdf=plot_pdf)
+        lm_fn = "site_mrna_landmark_plot.png"
+        create_mrna_landmark_plot(ss["lm_prof"]["sites"], ss["lm_bin_starts"], ss["lm_bin"],
+                                  os.path.join(plots_out_folder, lm_fn),
+                                  ylabel="Sites per kb",
+                                  exp_label="Expected (uniform)",
+                                  plot_pdf=plot_pdf)
+        mdtext += """
+## Site mRNA metagene and landmark profiles ### {#site-mrna-prof}
+
+"""
+        mdtext += '<img src="' + os.path.join(plots_folder, occ_fn) + '" alt="Site mRNA metagene plot" title="Site mRNA metagene plot" />\n'
+        mdtext += """
+**Figure:** mRNA metagene profile of site center positions on bound mRNAs (# mRNAs = %i, # sites = %i).
+5'UTR, CDS, and 3'UTR are scaled to %s bins (proportional to their median lengths over the bound mRNAs: %s nt), y-axis: # sites per bin.
+Dashed line: expected profile under uniform site placement on the same transcripts (smoothed).
+
+&nbsp;
+
+""" %(ss["c_bound_mrna"], ss["c_mrna_sites"], ", ".join(str(n) for n in ss["norm_lens"]),
+      ", ".join("%g" %(n) for n in ss["median_lens"]))
+        mdtext += '<img src="' + os.path.join(plots_folder, lm_fn) + '" alt="Site mRNA landmark plot" title="Site mRNA landmark plot" />\n'
+        mdtext += """
+**Figure:** Site densities (site centers per kb, %i nt bins) around start codon, stop codon (stop codon is part of the CDS),
+and transcript 3' end on bound mRNAs (+- %i nt). Densities are normalized by the number of transcript nucleotides
+covering each bin (so short UTRs do not produce artificial drops).
+Dashed line: expected density under uniform site placement on the same transcripts.
+
+&nbsp;
+
+""" %(ss["lm_bin"], ss["lm_ext"])
+
+    """
+    3) Motif enrichment vs background.
+
+    """
+    if ss.get("enr_stats"):
+        mdtext += """
+## RBP motif enrichment in sites vs background ### {#site-motif-enr}
+
+**Table:** RBP motif enrichment (all motifs of an RBP combined) in sites compared to %s
+(# site / background pairs = %i out of %i sites).
+%%sites / %%bg: percentage of sites / background sequences with >= 1 motif hit.
+Hits per kb: unique motif hits per kb of site / background sequence.
+O/E: ratio of sites over background (for %% with hits and hits per kb), 95%% CIs and p-values from
+site-level (pair = cluster) delta method, q-values BH-corrected over RBPs. Table sorted by hits O/E p-value.
+For motif-level enrichment statistics (single motifs) see rbpbench enmo.
+
+""" %(ss["bg_mode_info"], ss["enr_stats"][0]["c_pairs"] if ss["enr_stats"] else 0, c_sites)
+        mdtext += table_style + "\n<thead>\n<tr>\n"
+        for h in ["RBP ID", "% sites", "% bg", "% O/E (95% CI)", "Hits per kb sites", "Hits per kb bg",
+                  "Hits O/E (95% CI)", "p-value", "q-value"]:
+            mdtext += "<th>%s</th>\n" %(h)
+        mdtext += "</tr>\n</thead>\n<tbody>\n"
+        for d in sorted(ss["enr_stats"], key=lambda x: (x["oe_pval"] if x["oe_pval"] is not None else 2, x["rbp_id"])):
+            mdtext += "<tr>\n<td>%s</td>\n<td>%s</td>\n<td>%s</td>\n" %(d["rbp_id"], slr_fmt(d["perc_sites"], "%.1f"), slr_fmt(d["perc_bg"], "%.1f"))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt_ci(d["perc_oe"], d["perc_oe_lo"], d["perc_oe_hi"]))
+            mdtext += "<td>%s</td>\n<td>%s</td>\n" %(slr_fmt(d["dens_sites"], "%.3f"), slr_fmt(d["dens_bg"], "%.3f"))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt_ci(d["oe"], d["oe_lo"], d["oe_hi"]))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n<td style="white-space: nowrap;">%s</td>\n</tr>\n' %(fmt_p(d["oe_pval"]), fmt_p(d["oe_qval"]))
+        mdtext += "</tbody>\n</table>\n\n&nbsp;\n\n"
+
+    """
+    4) Site score vs motif presence.
+
+    """
+    if ss.get("score_stats"):
+        alt_info = "higher" if ss["wrs_mode"] == 1 else "lower"
+        len_info = "Site lengths are (almost) all identical, so no length-stratified test is reported."
+        if ss["len_strat"]:
+            len_info = """Since longer sites are more likely to contain motif hits and site length can be correlated with
+the site score (here Spearman correlation of site length and score: %s), the plain test can be biased.
+The length-stratified columns therefore compare sites with and without motif hits only within
+site length quantile strata (up to 5 strata): van Elteren test (stratified Wilcoxon rank-sum test) and
+pooled within-stratum CL ES (probability that a motif site has a higher score than a non-motif site of similar length).""" %(slr_fmt(ss["len_rho"], "%.3f"))
+        mdtext += """
+## Site score vs motif presence ### {#site-score-motif}
+
+**Table:** Do sites with motif hits of an RBP have %s scores than sites without (# sites = %i)?
+One-sided Wilcoxon rank-sum test (--wrs-mode) with common language effect size (CL ES, probability that a randomly
+chosen motif site has a higher score than a randomly chosen non-motif site, ties count half, 0.5 = no effect).
+%s
+If all site scores are identical, p-values are meaningless (1.0).
+Table sorted by (length-stratified) p-value.
+
+""" %(alt_info, c_sites, len_info)
+        mdtext += table_style + "\n<thead>\n<tr>\n"
+        hdr = ["RBP ID", "# hit sites", "% hit sites", "Median length hit / no-hit sites", "CL ES", "p-value"]
+        if ss["len_strat"]:
+            hdr += ["CL ES (length-stratified)", "p-value (length-stratified)"]
+        for h in hdr:
+            mdtext += "<th>%s</th>\n" %(h)
+        mdtext += "</tr>\n</thead>\n<tbody>\n"
+        sort_key = "pval_strat" if ss["len_strat"] else "pval"
+        for d in sorted(ss["score_stats"], key=lambda x: (x[sort_key] if x[sort_key] is not None else 2, x["rbp_id"])):
+            mdtext += "<tr>\n<td>%s</td>\n<td>%i</td>\n<td>%.1f</td>\n" %(d["rbp_id"], d["c_hit_sites"], d["perc_hit_sites"])
+            mdtext += '<td>%s / %s</td>\n<td>%.3f</td>\n<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt(d["med_len_hit"], "%g"), slr_fmt(d["med_len_nohit"], "%g"),
+                                                                         d["cl"], fmt_p(d["pval"]))
+            if ss["len_strat"]:
+                mdtext += '<td>%s</td>\n<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt(d["cl_strat"], "%.3f"), fmt_p(d["pval_strat"]))
+            mdtext += "</tr>\n"
+        mdtext += "</tbody>\n</table>\n\n&nbsp;\n\n"
+
+    """
+    5) Motif centrality.
+
+    """
+    if ss.get("cent_stats"):
+        cent = ss["cent_stats"]
+        rbp_sorted = sorted(cent, key=lambda r: (cent[r]["oe_pval"] if cent[r]["oe_pval"] is not None else 2, r))
+        mdtext += """
+## Motif position within sites ### {#site-motif-cent}
+
+**Table:** Are RBP motif hits located closer to site centers than expected? For each motif hit, the distance of the hit center
+to the site center is normalized by the maximum possible distance given site and hit length (0 = hit centered,
+1 = hit at site end), and compared with its expectation under uniform hit placement inside the same site
+(this accounts for the edge effect, i.e., motif hits can not be centered close to site ends).
+O/E < 1: hits are closer to site centers than expected (RBP motif likely positioned at the binding site center),
+O/E > 1: hits closer to site ends. 95% CIs and p-values from site-level (cluster) delta method, q-values BH-corrected over RBPs.
+Hits as long as the site are not informative and therefore skipped.
+
+"""
+        mdtext += table_style + "\n<thead>\n<tr>\n"
+        for h in ["RBP ID", "# hits", "# sites", "Mean norm. center distance", "Expected", "O/E (95% CI)", "p-value", "q-value"]:
+            mdtext += "<th>%s</th>\n" %(h)
+        mdtext += "</tr>\n</thead>\n<tbody>\n"
+        for rbp_id in rbp_sorted:
+            d = cent[rbp_id]
+            mdtext += "<tr>\n<td>%s</td>\n<td>%i</td>\n<td>%i</td>\n<td>%s</td>\n<td>%s</td>\n" %(rbp_id, d["c_hits"], d["c_sites"],
+                      slr_fmt(d["mean_u"], "%.3f"), slr_fmt(d["mean_u_exp"], "%.3f"))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt_ci(d["oe"], d["oe_lo"], d["oe_hi"]))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n<td style="white-space: nowrap;">%s</td>\n</tr>\n' %(fmt_p(d["oe_pval"]), fmt_p(d["oe_qval"]))
+        mdtext += "</tbody>\n</table>\n\n&nbsp;\n\n"
+        plot_rbps = [r for r in rbp_sorted if cent[r]["c_hits"] > 0]
+        if plot_rbps:
+            cent_fn = "site_motif_centrality_plot.png"
+            create_srna_centrality_plot(cent, plot_rbps, os.path.join(plots_out_folder, cent_fn),
+                                        plot_pdf=plot_pdf)
+            mdtext += '<img src="' + os.path.join(plots_folder, cent_fn) + '" alt="Motif position within sites plot" title="Motif position within sites plot" />\n'
+            more = ""
+            if len(plot_rbps) > 12:
+                more = "Only the 12 RBPs with the lowest p-values are shown (all RBPs in site_motif_centrality_stats.tsv). "
+            mdtext += """
+**Figure:** Distribution of motif hit center positions along sites (relative position, 0 = site 5' end, 1 = site 3' end)
+per RBP (solid line), compared to the expected distribution under uniform hit placement inside the same sites (dashed line).
+%s
+
+&nbsp;
+
+""" %(more)
+
+    """
+    6) Motif hit rates per site region.
+
+    """
+    if ss.get("rate_stats"):
+        rates = ss["rate_stats"]
+        regs = ss["site_regions"]
+        rate_fn = "site_region_motif_rates_plot.png"
+        rate_plot_dic = {}
+        for rbp_id in rates:
+            reg_list = []
+            for reg in regs:
+                d = rates[rbp_id]["regions"][reg]
+                reg_list.append({"region": reg, "density": d["perc"], "density_lo": d["perc_lo"],
+                                 "density_hi": d["perc_hi"], "exp_density": rates[rbp_id]["all"]["perc"]})
+            rate_plot_dic[rbp_id] = {"regions": reg_list}
+        rbp_order = sorted(rates)
+        create_mrna_region_density_plot("rates", [(r, r) for r in rbp_order], rate_plot_dic, annot2color_dic,
+                                        os.path.join(plots_out_folder, rate_fn),
+                                        has_exp=True, reg_names=regs,
+                                        xlabel="% sites with motif hits",
+                                        exp_label="All sites",
+                                        cap_x=False,
+                                        plot_pdf=plot_pdf)
+        mdtext += """
+## Motif hit rates per site region ### {#site-reg-rates}
+
+**Table:** RBP motif hit rates per site region (site center region; ncRNA = all non-mRNA transcript regions).
+For each RBP and region: %% sites with >= 1 motif hit (Wilson 95%% CI), and motif hits per kb site sequence
+(95%% CI from site-level delta method). Since longer sites are more likely to contain motif hits, hits per kb is the
+length-adjusted rate (median site lengths per region given in header). p-value: chi-square test of %% sites with motif hits across
+regions (regions with >= %i sites), q-values BH-corrected over RBPs.
+
+""" %(SRNA_MIN_REG_SITES)
+        first = rates[rbp_order[0]]["regions"] if rbp_order else {}
+        mdtext += table_style.replace("line-height: 0.8;", "line-height: 1.25;") + "\n<thead>\n<tr>\n<th>RBP ID</th>\n"
+        for reg in regs:
+            med = first[reg]["med_len"] if reg in first else None
+            mdtext += "<th>%s (n = %i, median length %s)<br>%% sites / hits per kb</th>\n" %(reg, first[reg]["c_sites"] if reg in first else 0, slr_fmt(med, "%g"))
+        mdtext += "<th>p-value</th>\n<th>q-value</th>\n</tr>\n</thead>\n<tbody>\n"
+        for rbp_id in rbp_order:
+            mdtext += "<tr>\n<td>%s</td>\n" %(rbp_id)
+            for reg in regs:
+                d = rates[rbp_id]["regions"][reg]
+                mdtext += '<td style="white-space: nowrap;">%s<br>%s</td>\n' %(slr_fmt_ci(d["perc"], d["perc_lo"], d["perc_hi"], "%.1f"),
+                                                                                slr_fmt_ci(d["dens"], d["dens_lo"], d["dens_hi"], "%.2f"))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n<td style="white-space: nowrap;">%s</td>\n</tr>\n' %(fmt_p(rates[rbp_id]["pval"]), fmt_p(rates[rbp_id]["qval"]))
+        mdtext += "</tbody>\n</table>\n\n&nbsp;\n\n"
+        mdtext += '<img src="' + os.path.join(plots_folder, rate_fn) + '" alt="Site region motif rates plot" title="Site region motif rates plot" />\n'
+        mdtext += """
+**Figure:** % sites with >= 1 motif hit per site region for each RBP (Wilson 95% CI). Black diamonds: % over all sites.
+Note that regions with longer sites tend to show higher rates (see hits per kb in table above for length-adjusted rates).
+
+&nbsp;
+
+"""
+
+    """
+    7) Site scores per region.
+
+    """
+    if ss.get("reg_sc_stats"):
+        vio_fn = "site_region_score_plot.png"
+        create_srna_score_violin_plot(ss["reg_sc_stats"], ss["site_regions"], annot2color_dic,
+                                      os.path.join(plots_out_folder, vio_fn),
+                                      plot_pdf=plot_pdf)
+        med_info = ", ".join("%s: %s (median length %s)" %(r, slr_fmt(ss["reg_sc_stats"][r]["med_sc"], "%.3g"),
+                                                          slr_fmt(ss["reg_sc_stats"][r]["med_len"], "%g"))
+                             for r in ss["site_regions"] if ss["reg_sc_stats"][r]["c_sites"])
+        mdtext += """
+## Site scores per region ### {#site-reg-scores}
+
+"""
+        mdtext += '<img src="' + os.path.join(plots_folder, vio_fn) + '" alt="Site region score plot" title="Site region score plot" />\n'
+        mdtext += """
+**Figure:** Site score distributions per site region (site center region, ncRNA = all non-mRNA transcript regions,
+horizontal line = median). Median scores: %s.
+Kruskal-Wallis test across regions (regions with >= %i sites): p-value = %s.
+A low p-value means site scores (e.g. CLIP peak signal) differ between regions.
+
+&nbsp;
+
+""" %(med_info, SRNA_MIN_REG_SITES, fmt_p(ss["reg_sc_pval"]))
+
+    return mdtext
 
 
 ################################################################################
@@ -36386,6 +37572,7 @@ def search_generate_html_report(args,
                                 reg_annot_fn="region_annotation_runs.tsv",
                                 plots_subfolder="html_report_plots",
                                 reg2rep_dic=None,
+                                srna_stats_dic=False,
                                 float_toc=True):
     """
     Create additional hit statistics for selected RBPs, 
@@ -36525,7 +37712,9 @@ by RBPBench (%s, rbpbench %s):
     mdtext += "\n"
 
     # Additional plot if GTF annotations given.
-    if reg2annot_dic:
+    if srna_stats_dic:
+        mdtext += srna_get_toc_md(srna_stats_dic)
+    elif reg2annot_dic:
         mdtext += "- [Region annotations per RBP](#annot-rbp-plot)\n"
 
     # Upset plot.
@@ -36805,7 +37994,14 @@ COOC_HOVER_INFO
     if args.disable_all_reg_bar:
         add_all_reg_bar = False
 
-    if reg2annot_dic:
+    if srna_stats_dic:
+
+        # searchrna site statistics (replace region annotations per RBP counts plot).
+        mdtext += srna_get_stats_md(srna_stats_dic, srna_stats_dic["annot2color_dic"],
+                                    plots_out_folder, plots_folder,
+                                    plot_pdf=args.plot_pdf)
+
+    elif reg2annot_dic:
 
         annot_stacked_bars_plot =  "annotation_stacked_bars_plot.png"
         annot_stacked_bars_plot_out = os.path.join(plots_out_folder, annot_stacked_bars_plot)
