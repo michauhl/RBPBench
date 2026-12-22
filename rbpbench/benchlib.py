@@ -27692,6 +27692,8 @@ def batch_generate_html_report(args,
                                id2hk_gene_stats_dic=False,
                                id2motif_enrich_stats_dic=False,
                                id2regex_stats_dic=False,
+                               id2wrs_len_dic=None,
+                               id2regex_wrs_len_dic=None,
                                no_motif_int_ids_dic=None,
                                regex_annot_dic=False,
                                id2occ_list_dic=False,
@@ -28332,7 +28334,19 @@ No plot generated since < 4 datasets were provided.
         wrs_mode_info1 = "Wilcoxon rank-sum test alternative hypothesis is set to 'less', i.e., low p-values mean hit-containing regions have significantly lower scores."
         wrs_mode_info2 = "lower"
 
+    if id2wrs_len_dic is None:
+        id2wrs_len_dic = {}
+    if id2regex_wrs_len_dic is None:
+        id2regex_wrs_len_dic = {}
+    wrs_sort = getattr(args, "wrs_sort", 1)
+
     if id2motif_enrich_stats_dic:
+
+        len_strat_info, has_len_strat = get_len_strat_md([id2wrs_len_dic.get(i) for i in id2motif_enrich_stats_dic],
+                                                         wrs_sort=wrs_sort,
+                                                         wrs_mode=args.wrs_mode)
+        if not id2wrs_len_dic:
+            len_strat_info = ""
 
         mdtext += """
 ## Input datasets region score motif enrichment statistics ### {#motif-enrich-stats}
@@ -28352,8 +28366,9 @@ Effect size range: 0 to 1. 0.5 &rarr; no effect, > 0.5 &rarr; hit region scores 
 < 0.5 &rarr; hit region scores tend to be lower (e.g., 0.75 &rarr; in 75%% of hit / non-hit region pairs, the hit region has the higher score).
 By default, BED genomic regions input file column 5 is used as the score column (change with --bed-score-col).
 %s
+%s
 
-""" %(wrs_mode_info1, wrs_mode_info2, no_motif_info)
+""" %(wrs_mode_info1, wrs_mode_info2, no_motif_info, len_strat_info)
 
         mdtext += '<table style="max-width: 1100px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
         mdtext += "<thead>\n"
@@ -28364,6 +28379,10 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += "<th># motif hits</th>\n"
         mdtext += "<th>Effect size</th>\n"
         mdtext += "<th>p-value</th>\n"
+        if has_len_strat:
+            mdtext += '<th style="line-height: 1.2;">Median length hit / no-hit regions</th>\n'
+            mdtext += '<th style="line-height: 1.2;">Effect size (length-stratified)</th>\n'
+            mdtext += '<th style="line-height: 1.2;">p-value (length-stratified)</th>\n'
         mdtext += "</tr>\n"
         mdtext += "</thead>\n"
         mdtext += "<tbody>\n"
@@ -28372,8 +28391,12 @@ By default, BED genomic regions input file column 5 is used as the score column 
         for internal_id in id2motif_enrich_stats_dic:
             wc_pval = id2motif_enrich_stats_dic[internal_id][3]
             pval_dic[internal_id] = wc_pval
+            d = id2wrs_len_dic.get(internal_id)
+            if has_len_strat and wrs_sort == 1 and d is not None and d["pval_strat"] is not None:
+                pval_dic[internal_id] = d["pval_strat"]
 
-        for internal_id, wc_pval in sorted(pval_dic.items(), key=lambda item: item[1], reverse=False):
+        for internal_id, _ in sorted(pval_dic.items(), key=lambda item: item[1], reverse=False):
+            wc_pval = id2motif_enrich_stats_dic[internal_id][3]
 
             rbp_id = id2infos_dic[internal_id][0]
             data_id = id2infos_dic[internal_id][1]
@@ -28392,6 +28415,8 @@ By default, BED genomic regions input file column 5 is used as the score column 
             mdtext += "<td>" + str(c_uniq_motif_hits) + "</td>\n"
             mdtext += "<td>" + str(id2motif_enrich_stats_dic[internal_id][4]) + "</td>\n"
             mdtext += "<td>" + str(wc_pval) + "</td>\n"
+            if has_len_strat:
+                mdtext += get_len_strat_cells_md(id2wrs_len_dic.get(internal_id))
             mdtext += '</tr>' + "\n"
 
         mdtext += "</tbody>\n"
@@ -28405,7 +28430,10 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += '**% hit regions** &rarr; percentage of motif hit regions over all regions (i.e., how many input regions contain >= 1 RBP motif hit), '
         mdtext += '**# motif hits** &rarr; number of unique motif hits in input regions (removed double counts), '
         mdtext += '**Effect size** &rarr; common language effect size calculated from test statistic (entries without hit regions get 0.5), '
-        mdtext += '**p-value** &rarr; Wilcoxon rank-sum test p-value.' + "\n"
+        mdtext += '**p-value** &rarr; Wilcoxon rank-sum test p-value'
+        if has_len_strat:
+            mdtext += ', ' + LEN_STRAT_COL_INFO
+        mdtext += '.' + "\n"
         mdtext += "\n&nbsp;\n"
 
 
@@ -28418,6 +28446,12 @@ By default, BED genomic regions input file column 5 is used as the score column 
     """
 
     if id2regex_stats_dic:
+
+        len_strat_info, has_len_strat = get_len_strat_md([id2regex_wrs_len_dic.get(i) for i in id2regex_stats_dic],
+                                                         wrs_sort=wrs_sort,
+                                                         wrs_mode=args.wrs_mode)
+        if not id2regex_wrs_len_dic:
+            len_strat_info = ""
 
         mdtext += """
 ## Regular expression region score motif enrichment statistics ### {#regex-enrich-stats}
@@ -28435,8 +28469,9 @@ i.e., the probability that a randomly chosen hit region has a higher score than 
 Effect size range: 0 to 1. 0.5 &rarr; no effect, > 0.5 &rarr; hit region scores tend to be higher, 
 < 0.5 &rarr; hit region scores tend to be lower (e.g., 0.75 &rarr; in 75%% of hit / non-hit region pairs, the hit region has the higher score).
 By default, BED genomic regions input file column 5 is used as the score column (change with --bed-score-col).
+%s
 
-""" %(args.regex, wrs_mode_info1, wrs_mode_info2)
+""" %(args.regex, wrs_mode_info1, wrs_mode_info2, len_strat_info)
 
         # mdtext += '| Dataset ID  | # regions | # hit regions | % hit regions | # regex hits | p-value |' + " \n"
         # mdtext += '| :-: | :-: | :-: | :-: | :-: | :-: |' + " \n"
@@ -28451,11 +28486,23 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += "<th># regex hits</th>\n"
         mdtext += "<th>Effect size</th>\n"
         mdtext += "<th>p-value</th>\n"
+        if has_len_strat:
+            mdtext += '<th style="line-height: 1.2;">Median length hit / no-hit regions</th>\n'
+            mdtext += '<th style="line-height: 1.2;">Effect size (length-stratified)</th>\n'
+            mdtext += '<th style="line-height: 1.2;">p-value (length-stratified)</th>\n'
         mdtext += "</tr>\n"
         mdtext += "</thead>\n"
         mdtext += "<tbody>\n"
 
+        # Sort by (length-stratified) p-value.
+        regex_pval_dic = {}
         for internal_id in id2regex_stats_dic:
+            regex_pval_dic[internal_id] = float(id2regex_stats_dic[internal_id][3])
+            d = id2regex_wrs_len_dic.get(internal_id)
+            if has_len_strat and wrs_sort == 1 and d is not None and d["pval_strat"] is not None:
+                regex_pval_dic[internal_id] = d["pval_strat"]
+
+        for internal_id, _ in sorted(regex_pval_dic.items(), key=lambda item: item[1]):
             rbp_id = id2infos_dic[internal_id][0]
             data_id = id2infos_dic[internal_id][1]
             method_id = id2infos_dic[internal_id][2]
@@ -28483,6 +28530,8 @@ By default, BED genomic regions input file column 5 is used as the score column 
             mdtext += "<td>%i</td>\n" %(c_uniq_regex_hits)
             mdtext += "<td>%s</td>\n" %(str(id2regex_stats_dic[internal_id][4]))
             mdtext += "<td>%s</td>\n" %(str(wc_pval))
+            if has_len_strat:
+                mdtext += get_len_strat_cells_md(id2regex_wrs_len_dic.get(internal_id))
             mdtext += "</tr>\n"
 
         mdtext += "</tbody>\n"
@@ -28496,7 +28545,10 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += '**% hit regions** &rarr; percentage of regex hit regions over all regions (i.e., how many input regions contain >= 1 regex motif hit), '
         mdtext += '**# regex hits** &rarr; number of unique regex motif hits in input regions (removed double counts), '
         mdtext += '**Effect size** &rarr; common language effect size calculated from test statistic (entries without hit regions get 0.5), '
-        mdtext += '**p-value** &rarr; Wilcoxon rank-sum test p-value.' + "\n"
+        mdtext += '**p-value** &rarr; Wilcoxon rank-sum test p-value'
+        if has_len_strat:
+            mdtext += ', ' + LEN_STRAT_COL_INFO
+        mdtext += '.' + "\n"
         mdtext += "\n&nbsp;\n"
 
 
@@ -31910,6 +31962,128 @@ def srna_score_motif_stats(rbp_ids, site_ids, site_hits_dic, reg2sc_dic, site_le
 
 ################################################################################
 
+def get_score_len_strat_stats(reg2sc_dic, hit_reg_dic,
+                              wrs_mode=1):
+    """
+    Site length-stratified comparison of region scores between regions
+    with and without motif hits (see srna_len_strat_wrs()), for genomic /
+    transcript regions with IDs in format chr:s-e(+) (length from ID).
+    hit_reg_dic: region IDs with >= 1 motif hit.
+    Return dictionary with median lengths of hit / no-hit regions,
+    Spearman correlation of region length with score, and stratified
+    effect size + p-value (None if not available, e.g. all regions same
+    length).
+
+    >>> sc = {"chr1:0-%i(+)" %(l): l / 10 for l in range(20, 220, 2)}
+    >>> hits = {r: 1 for r in sc if get_length_from_seq_name(r) % 4 == 0}
+    >>> d = get_score_len_strat_stats(sc, hits)
+    >>> d["n_strata"], d["len_rho"] > 0.99, d["med_len_hit"]
+    (5, True, 118.0)
+    >>> get_score_len_strat_stats({"chr1:0-10(+)": 1.0, "chr1:5-15(+)": 2.0}, {"chr1:0-10(+)": 1})["cl_strat"] is None
+    True
+
+    """
+    from scipy.stats import spearmanr
+    reg_ids = list(reg2sc_dic)
+    d = {"med_len_hit": None, "med_len_nohit": None, "len_rho": None,
+         "cl_strat": None, "pval_strat": None, "n_strata": None}
+    if not reg_ids:
+        return d
+    lengths = np.array([get_length_from_seq_name(r) for r in reg_ids], dtype=float)
+    scores = np.array([reg2sc_dic[r] for r in reg_ids], dtype=float)
+    flags = np.array([r in hit_reg_dic for r in reg_ids], dtype=bool)
+    if flags.any():
+        d["med_len_hit"] = float(np.median(lengths[flags]))
+    if (~flags).any():
+        d["med_len_nohit"] = float(np.median(lengths[~flags]))
+    if len(np.unique(lengths)) > 1 and len(np.unique(scores)) > 1:
+        d["len_rho"] = float(spearmanr(lengths, scores)[0])
+    if flags.any() and (~flags).any():
+        alternative = "greater" if wrs_mode == 1 else "less"
+        st = srna_len_strat_wrs(flags, scores, lengths, alternative=alternative)
+        if st is not None:
+            d["cl_strat"] = round(st["cl"], 4)
+            d["pval_strat"] = round_to_n_significant_digits_v2(st["pval"], 4)
+            d["n_strata"] = st["n_strata"]
+    return d
+
+
+################################################################################
+
+def output_score_len_strat_tsv(rows, out_tsv):
+    """
+    Output region score vs motif presence statistics (plain + length-
+    stratified) to TSV.
+    rows: list of (id columns list, c_hit_reg, perc_hit_reg, wc_cl_es,
+    wc_pval, len strat stats dic from get_score_len_strat_stats()).
+    First row element "header": list of ID column names.
+
+    """
+    header_ids = rows[0]
+    with open(out_tsv, "w") as OUT:
+        OUT.write("\t".join(header_ids) + "\tc_hit_regions\tperc_hit_regions\tmedian_len_hit_regions\tmedian_len_no_hit_regions\tlen_score_spearman\t")
+        OUT.write("wrs_cl_es\twrs_pval\tlen_strat_cl_es\tlen_strat_pval\tc_len_strata\n")
+        for ids, c_hit, perc_hit, cl, pval, d in rows[1:]:
+            OUT.write("\t".join(ids) + "\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(c_hit, slr_fmt(perc_hit, "%.3f"),
+                      slr_fmt(d["med_len_hit"], "%g"), slr_fmt(d["med_len_nohit"], "%g"), slr_fmt(d["len_rho"], "%.4f"),
+                      str(cl), str(pval), slr_fmt(d["cl_strat"], "%.4f"), slr_fmt(d["pval_strat"], "%.4g"),
+                      slr_fmt(d["n_strata"], "%i")))
+
+
+################################################################################
+
+LEN_STRAT_INTERP_INFO = 'Interpretation: if the length-stratified p-value is lower than the plain one, region length masked the effect (e.g. motif-containing regions are longer, and longer regions tend to have lower scores), i.e., among regions of similar length, motif-containing regions do have %s scores. If it is clearly higher, the plain result is at least partly explained by region length (e.g. motif-containing regions are longer, and longer regions tend to have higher scores).'
+
+LEN_STRAT_COL_INFO = '**Median length hit / no-hit regions** &rarr; median length of regions with / without hits, **Effect size (length-stratified)** &rarr; pooled within-stratum common language effect size, **p-value (length-stratified)** &rarr; van Elteren test p-value ("-": not available, e.g. no hit regions)'
+
+
+def get_len_strat_cells_md(d):
+    """
+    Length-stratified table cells (median lengths, effect size, p-value).
+
+    >>> get_len_strat_cells_md(None).count("<td>")
+    3
+
+    """
+    if d is None:
+        return "<td>-</td>\n<td>-</td>\n<td>-</td>\n"
+    return "<td>%s / %s</td>\n<td>%s</td>\n<td>%s</td>\n" %(slr_fmt(d["med_len_hit"], "%g"), slr_fmt(d["med_len_nohit"], "%g"),
+                                                          slr_fmt(d["cl_strat"], "%.4f"), slr_fmt(d["pval_strat"], "%.4g"))
+
+
+################################################################################
+
+def get_len_strat_md(len_stats_list, wrs_sort=1,
+                     wrs_mode=1):
+    """
+    Get markdown text explaining length-stratified test columns (for
+    region score motif enrichment tables), given list of length strat
+    stats dictionaries (one per table row). Return (info text, has
+    stratified stats).
+
+    """
+    alt_str = "higher" if wrs_mode == 1 else "lower"
+    has_strat = any(d is not None and d["cl_strat"] is not None for d in len_stats_list)
+    rhos = [d["len_rho"] for d in len_stats_list if d is not None and d["len_rho"] is not None]
+    rho_info = ""
+    if len(set(round(r, 6) for r in rhos)) == 1:
+        rho_info = " (here Spearman correlation of region length and score: %.3f)" %(rhos[0])
+    if has_strat:
+        sort_info = "Table sorted by length-stratified p-value (change via --wrs-sort)."
+        if wrs_sort == 2:
+            sort_info = "Table sorted by p-value."
+        info = """Since longer regions are more likely to contain motif hits and region length can be correlated with the score%s,
+the plain test can be biased. The **length-stratified** columns compare regions with and without hits only within region length
+quantile strata (up to 5 strata): van Elteren test (stratified Wilcoxon rank-sum test) and pooled within-stratum effect size
+(probability that a hit region has a higher score than a non-hit region of similar length).
+%s %s""" %(rho_info, LEN_STRAT_INTERP_INFO %(alt_str), sort_info)
+    else:
+        info = "Regions have (almost) all the same length, so no length-stratified test is reported."
+    return info, has_strat
+
+
+################################################################################
+
 def srna_motif_centrality_stats(rbp_ids, site_hits_dic, site_len_dic,
                                 n_bins=20):
     """
@@ -32447,7 +32621,8 @@ For motif-level enrichment statistics (single motifs) see rbpbench enmo.
 the site score (here Spearman correlation of site length and score: %s), the plain test can be biased.
 The length-stratified columns therefore compare sites with and without motif hits only within
 site length quantile strata (up to 5 strata): van Elteren test (stratified Wilcoxon rank-sum test) and
-pooled within-stratum CL ES (probability that a motif site has a higher score than a non-motif site of similar length).""" %(slr_fmt(ss["len_rho"], "%.3f"))
+pooled within-stratum CL ES (probability that a motif site has a higher score than a non-motif site of similar length).
+%s""" %(slr_fmt(ss["len_rho"], "%.3f"), LEN_STRAT_INTERP_INFO %(alt_info))
         mdtext += """
 ## Site score vs motif presence ### {#site-score-motif}
 
@@ -37573,6 +37748,7 @@ def search_generate_html_report(args,
                                 plots_subfolder="html_report_plots",
                                 reg2rep_dic=None,
                                 srna_stats_dic=False,
+                                wrs_len_stats_dic=None,
                                 float_toc=True):
     """
     Create additional hit statistics for selected RBPs, 
@@ -37788,6 +37964,16 @@ by RBPBench (%s, rbpbench %s):
 
     if not disable_motif_enrich_table:
 
+        # Length-stratified test infos.
+        if wrs_len_stats_dic is None:
+            wrs_len_stats_dic = {}
+        wrs_sort = getattr(args, "wrs_sort", 1)
+        len_strat_info, has_len_strat = get_len_strat_md([wrs_len_stats_dic.get(rbp_id) for rbp_id in search_rbps_dic],
+                                                         wrs_sort=wrs_sort,
+                                                         wrs_mode=args.wrs_mode)
+        if not wrs_len_stats_dic:
+            len_strat_info = ""
+
         # Inform about set alterntive hypothesis for Wilcoxon rank sum test.
         wrs_mode_info1 = "Wilcoxon rank-sum test alternative hypothesis is set to 'greater', i.e., low p-values mean motif-containing regions have significantly higher scores."
         wrs_mode_info2 = "higher"
@@ -37812,14 +37998,20 @@ Effect size range: 0 to 1. 0.5 &rarr; no effect, > 0.5 &rarr; hit region scores 
 < 0.5 &rarr; hit region scores tend to be lower (e.g., 0.75 &rarr; in 75%% of hit / non-hit region pairs, the hit region has the higher score).
 By default, BED genomic regions input file column 5 is used as the score column (change with --bed-score-col).
 %s
+%s
 
-""" %(c_in_regions, wrs_mode_info1, wrs_mode_info2, regex_motif_info)
+""" %(c_in_regions, wrs_mode_info1, wrs_mode_info2, regex_motif_info, len_strat_info)
 
 
         pval_dic = {}
         for rbp_id in search_rbps_dic:
             wc_pval = search_rbps_dic[rbp_id].wc_pval
             pval_dic[rbp_id] = wc_pval
+            # Sort by length-stratified p-value (if available).
+            if has_len_strat and wrs_sort == 1:
+                d = wrs_len_stats_dic.get(rbp_id)
+                if d is not None and d["pval_strat"] is not None:
+                    pval_dic[rbp_id] = d["pval_strat"]
 
         # for rbp_id, wc_pval in sorted(pval_dic.items(), key=lambda item: item[1], reverse=False):
         #     wc_pval_str = convert_sci_not_to_decimal(wc_pval)  # Convert scientific notation to decimal string for sorting to work.
@@ -37846,11 +38038,16 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += "<th># motif hits</th>\n"
         mdtext += "<th>Effect size</th>\n"
         mdtext += "<th>p-value</th>\n"
+        if has_len_strat:
+            mdtext += '<th style="line-height: 1.2;">Median length hit / no-hit regions</th>\n'
+            mdtext += '<th style="line-height: 1.2;">Effect size (length-stratified)</th>\n'
+            mdtext += '<th style="line-height: 1.2;">p-value (length-stratified)</th>\n'
         mdtext += "</tr>\n"
         mdtext += "</thead>\n"
         mdtext += "<tbody>\n"
 
-        for rbp_id, wc_pval in sorted(pval_dic.items(), key=lambda item: item[1], reverse=False):
+        for rbp_id, _ in sorted(pval_dic.items(), key=lambda item: item[1], reverse=False):
+            wc_pval = search_rbps_dic[rbp_id].wc_pval
             # wc_pval_str = convert_sci_not_to_decimal(wc_pval)  # Convert scientific notation to decimal string for sorting to work.
             c_hit_reg = search_rbps_dic[rbp_id].c_hit_reg
             perc_hit_reg = search_rbps_dic[rbp_id].perc_hit_reg
@@ -37864,6 +38061,8 @@ By default, BED genomic regions input file column 5 is used as the score column 
             mdtext += "<td>" + str(c_uniq_motif_hits) + "</td>\n"
             mdtext += "<td>" + str(wc_cl_es) + "</td>\n"
             mdtext += "<td>" + str(wc_pval) + "</td>\n"
+            if has_len_strat:
+                mdtext += get_len_strat_cells_md(wrs_len_stats_dic.get(rbp_id))
             mdtext += '</tr>' + "\n"
 
         mdtext += '</tbody>' + "\n"
@@ -37876,7 +38075,10 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += '**% hit regions** &rarr; percentage of hit regions over all regions (i.e., how many input regions contain >= 1 RBP binding motif), '
         mdtext += '**# motif hits** &rarr; number of unique motif hits in input regions (removed double counts), '
         mdtext += '**Effect size** &rarr; common language effect size calculated from test statistic (RBPs without hit regions get 0.5, i.e., no effect), '
-        mdtext += '**p-value** &rarr; Wilcoxon rank-sum test p-value.' + "\n"
+        mdtext += '**p-value** &rarr; Wilcoxon rank-sum test p-value'
+        if has_len_strat:
+            mdtext += ', ' + LEN_STRAT_COL_INFO
+        mdtext += '.' + "\n"
         mdtext += "\n&nbsp;\n"
 
 

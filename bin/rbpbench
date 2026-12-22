@@ -436,6 +436,12 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Reverse --bed-sc-thr filtering (i.e. the lower the better, e.g. if score column contains p-values) (default: False)")
+    p_s.add_argument("--wrs-sort",
+                   dest="wrs_sort",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Sort region score motif enrichment table(s) in HTML report by 1: region length-stratified Wilcoxon rank-sum (van Elteren) test p-value (if available, i.e., if region lengths differ), 2: Wilcoxon rank-sum test p-value (default: 1)")
     p_s.add_argument("--wrs-mode",
                    dest="wrs_mode",
                    type=int,
@@ -1166,6 +1172,12 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Reverse --bed-sc-thr filtering (i.e. the lower the better, e.g. if score column contains p-values) (default: False)")
+    p_b.add_argument("--wrs-sort",
+                   dest="wrs_sort",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Sort region score motif enrichment table(s) in HTML report by 1: region length-stratified Wilcoxon rank-sum (van Elteren) test p-value (if available, i.e., if region lengths differ), 2: Wilcoxon rank-sum test p-value (default: 1)")
     p_b.add_argument("--wrs-mode",
                    dest="wrs_mode",
                    type=int,
@@ -7140,6 +7152,7 @@ def main_search(args):
 
     wc_pval_dic = {}
     wc_cl_es_dic = {}
+    wrs_len_stats_dic = {}
 
     for rbp_id in regions_with_motifs_dic:
         hit_reg_scores = []
@@ -7201,9 +7214,25 @@ def main_search(args):
             # search_rbps_dic[rbp_id].wc_pval_less = wc_pval_less
             wc_pval_dic[rbp_id] = wc_pval
             wc_cl_es_dic[rbp_id] = cl_eff_size
+
+            # Region length-stratified version (van Elteren test).
+            wrs_len_stats_dic[rbp_id] = benchlib.get_score_len_strat_stats(reg2sc_dic, regions_with_motifs_dic[rbp_id],
+                                                                           wrs_mode=args.wrs_mode)
             
         # print("KS p-value (%s):" %(rbp_id), p_value)
 
+
+    # Output region score vs motif presence statistics (plain + region length-stratified).
+    score_len_strat_out = os.path.join(args.out_folder, "rbp_score_motif_stats.tsv")
+    score_rows = [["rbp_id"]]
+    for rbp_id in sorted(search_rbps_dic):
+        d = wrs_len_stats_dic.get(rbp_id)
+        if d is None:
+            d = benchlib.get_score_len_strat_stats(reg2sc_dic, {}, wrs_mode=args.wrs_mode)
+        rbp = search_rbps_dic[rbp_id]
+        c_hit = len(regions_with_motifs_dic.get(rbp_id, {}))
+        score_rows.append([[rbp_id], c_hit, 100 * c_hit / max(len(reg2sc_dic), 1), rbp.wc_cl_es, rbp.wc_pval, d])
+    benchlib.output_score_len_strat_tsv(score_rows, score_len_strat_out)
 
     # Print out RBPs sorted by Wilcoxon p-value.
     sorted_wc_pval_dic = dict(sorted(wc_pval_dic.items(), key=lambda item: item[1], reverse=False))
@@ -9106,6 +9135,7 @@ def main_search(args):
                                     kmer_enr_df=kmer_enr_df,
                                     reg_annot_fn=reg_annot_fn,
                                     add_annot_stats_dic=add_annot_stats_dic,
+                                    wrs_len_stats_dic=wrs_len_stats_dic,
                                     plots_subfolder=plots_subfolder)
 
 
@@ -10017,6 +10047,8 @@ def main_batch(args):
     id2motif_enrich_stats_dic = {}  # Store internal ID to RBP motif enrichment stats dictionary.
     id2wc_pval_dic = {}  # Store internal ID to Wilcoxon rank-sum test p-value and effect sizes.
     id2regex_stats_dic = {}  # Store internal ID to regex stats dictionary.
+    id2wrs_len_dic = {}  # Store internal ID to region length-stratified score test stats (RBP motifs).
+    id2regex_wrs_len_dic = {}  # Store internal ID to region length-stratified score test stats (--regex).
     # id2kmer_dic = {}  # Store internal ID to k-mer dictionary.
     c_all_hits = 0  # Sum up hits for all RBPs.
     kmer_freqs_ll = []  # For PCA plot.
@@ -10568,6 +10600,14 @@ def main_batch(args):
             # Store RBP Wilcoxon rank-sum test p-value + effect size (common language effect size).
             id2wc_pval_dic[internal_id] = [str(wc_pval), str(wc_cl_es)]
 
+            # Region length-stratified version (van Elteren test).
+            id2wrs_len_dic[internal_id] = benchlib.get_score_len_strat_stats(reg2sc_dic, regions_with_motifs_dic,
+                                                                             wrs_mode=args.wrs_mode)
+            id2wrs_len_dic[internal_id]["c_hit_reg"] = len([r for r in reg2sc_dic if r in regions_with_motifs_dic])
+            id2wrs_len_dic[internal_id]["c_reg"] = len(reg2sc_dic)
+            id2wrs_len_dic[internal_id]["wc_pval"] = wc_pval
+            id2wrs_len_dic[internal_id]["wc_cl_es"] = wc_cl_es
+
         """
         Motif enrichment test for regex motifs.
         
@@ -10614,6 +10654,14 @@ def main_batch(args):
             c_regex_no_hit_reg = len(non_hit_reg_scores)
 
             id2regex_stats_dic[internal_id] = [c_regex_hit_reg, c_regex_no_hit_reg, c_uniq_regex_hits, wc_pval, wc_cl_es]
+
+            # Region length-stratified version (van Elteren test).
+            id2regex_wrs_len_dic[internal_id] = benchlib.get_score_len_strat_stats(reg2sc_dic, regions_with_regex_dic,
+                                                                                   wrs_mode=args.wrs_mode)
+            id2regex_wrs_len_dic[internal_id]["c_hit_reg"] = len([r for r in reg2sc_dic if r in regions_with_regex_dic])
+            id2regex_wrs_len_dic[internal_id]["c_reg"] = len(reg2sc_dic)
+            id2regex_wrs_len_dic[internal_id]["wc_pval"] = wc_pval
+            id2regex_wrs_len_dic[internal_id]["wc_cl_es"] = wc_cl_es
 
             if rbp_has_motifs:
 
@@ -11579,6 +11627,19 @@ def main_batch(args):
         prox_list = benchlib.get_dataset_proximities(id2centers_dic, max_dist=args.prox_dist)
         benchlib.output_dataset_proximities(prox_list, id2infos_dic, prox_stats_out)
 
+    # Output region score vs motif presence statistics (plain + region length-stratified).
+    score_len_strat_out = os.path.join(args.out_folder, "score_motif_stats.tsv")
+    if id2wrs_len_dic or id2regex_wrs_len_dic:
+        score_rows = [["internal_id", "rbp_id", "method_id", "data_id", "hit_type"]]
+        for hit_type, len_dic in [("rbp_motifs", id2wrs_len_dic), ("regex", id2regex_wrs_len_dic)]:
+            for internal_id in len_dic:
+                d = len_dic[internal_id]
+                id_infos = id2infos_dic[internal_id]
+                rbp_id, data_id, method_id = id_infos[0], id_infos[1], id_infos[2]
+                score_rows.append([[internal_id, rbp_id, method_id, data_id, hit_type], d["c_hit_reg"],
+                                   100 * d["c_hit_reg"] / max(d["c_reg"], 1), d["wc_cl_es"], d["wc_pval"], d])
+        benchlib.output_score_len_strat_tsv(score_rows, score_len_strat_out)
+
     print("Create HTML report ... ")
     benchlib.batch_generate_html_report(args, dataset_ids_list, kmer_list,
                                         kmer_freqs_ll,
@@ -11594,6 +11655,8 @@ def main_batch(args):
                                         id2hk_gene_stats_dic=id2hk_gene_stats_dic,
                                         id2motif_enrich_stats_dic=id2motif_enrich_stats_dic,
                                         id2regex_stats_dic=id2regex_stats_dic,
+                                        id2wrs_len_dic=id2wrs_len_dic,
+                                        id2regex_wrs_len_dic=id2regex_wrs_len_dic,
                                         no_motif_int_ids_dic=no_motif_int_ids_dic,
                                         regex_annot_dic=regex_annot_dic,
                                         id2occ_list_dic=id2occ_list_dic,

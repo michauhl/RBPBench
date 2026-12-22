@@ -77,10 +77,12 @@ rbpbench search --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
 check_file search_out/report.rbpbench_search.html
 check_file search_out/motif_plots.rbpbench_search.html
 check_file search_out/rbp_hit_stats.tsv
+check_file search_out/rbp_score_motif_stats.tsv
+grep -q "len_strat_pval" search_out/rbp_score_motif_stats.tsv || { echo "ERROR: length-stratified score test columns missing"; exit 1; }
 check_file search_out/motif_hits.rbpbench_search.bed
 grep -q "log2_or_len_adj" search_out/rbp_cooc_stats.tsv || { echo "ERROR: co-occurrence effect size columns missing"; exit 1; }
 rbpbench search --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --rbps PUM1 PUM2 RBFOX2 SLBP \
-    --cooc-test 2 --cooc-color-mode 2 --cooc-min-log2-or 0.5 --min-motif-dist 0 --out search_cooc_or_out
+    --cooc-test 2 --cooc-color-mode 2 --cooc-min-log2-or 0.5 --min-motif-dist 0 --wrs-sort 2 --out search_cooc_or_out
 check_file search_cooc_or_out/rbp_cooc_stats.tsv
 
 
@@ -129,6 +131,8 @@ rbpbench batch --bed batch_in.txt --genome "${GENOME}" --gtf "${GTF}" \
     --ext 10 --regex AATAAA --out batch_out
 check_file batch_out/report.rbpbench_batch.html
 check_file batch_out/rbp_hit_stats.tsv
+check_file batch_out/score_motif_stats.tsv
+grep -q "regex" batch_out/score_motif_stats.tsv || { echo "ERROR: regex length-stratified score test rows missing"; exit 1; }
 check_file batch_out/dataset_proximity_stats.tsv
 check_file batch_out/html_report_plots/dataset_proximity_heatmap.plotly.html
 # RBP ID not in motif database (motif-independent statistics only).
@@ -138,6 +142,7 @@ rbpbench batch --bed batch_in2.txt --genome "${GENOME}" --gtf "${GTF}" \
     --ext 10 --regex AATAAA --out batch_no_motif_out
 check_file batch_no_motif_out/report.rbpbench_batch.html
 check_file batch_no_motif_out/all_region_annotation_stats.tsv
+check_file batch_no_motif_out/score_motif_stats.tsv
 if cut -f 5 batch_no_motif_out/rbp_hit_stats.tsv | grep -q "NEWRBP"; then
     echo "ERROR: RBP ID without motifs found in rbp_hit_stats.tsv"; exit 1
 fi

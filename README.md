@@ -1864,6 +1864,16 @@ An effect size of 0.5 means there is no effect, > 0.5 means hit region scores te
 (e.g., 0.75 means that in 75% of hit / non-hit region pairs, the hit region has the higher score). 
 RBPs without hit regions get an effect size of 0.5.
 
+Since longer regions are more likely to contain motif hits, and region length is often correlated with the score (e.g. CLIP-seq peak length 
+with peak significance), the plain test can be biased. Therefore, if region lengths differ, RBPBench (`rbpbench search`, `rbpbench batch`, 
+`rbpbench searchrna`) additionally reports a **length-stratified** version: regions are split into up to 5 length quantile strata, and only regions 
+of similar length are compared (van Elteren test, i.e., stratified Wilcoxon rank-sum test, plus pooled within-stratum effect size). 
+E.g., for ELAVL1 eCLIP peaks (K562, 8,830 peaks), motif-containing peaks were longer (median 83 vs 49 nt), and peak length was negatively correlated 
+with the peak score (Spearman -0.11). The plain test showed no effect (p = 0.99, effect size 0.48), the length-stratified test a significant one 
+(p = 0.025, effect size 0.51). Likewise for QKI (p = 0.11 vs 0.0073). Tables in the HTML reports are sorted by the length-stratified p-value 
+(change via `--wrs-sort 2`). The length-stratified results are output to `rbp_score_motif_stats.tsv` (`rbpbench search`) and 
+`score_motif_stats.tsv` (`rbpbench batch`, RBP motifs and `--regex`).
+
 The test results are output in the [output tables](#hit-statistics-table-files), as well as in the HTML reports.
 The test can also check for significantly lower scores (change via `--wrs-mode`). Moreover, in `rbpbench batch`, 
 the test can be applied for a user-defined regex (via `--regex`). This conveniently allows us to check, 
