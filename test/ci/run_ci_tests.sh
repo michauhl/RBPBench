@@ -72,13 +72,18 @@ done
 
 run_step "rbpbench search"
 rbpbench search --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
-    --rbps PUM1 PUM2 RBFOX2 SLBP --regex AATAAA --ext 10 --plot-motifs \
+    --rbps PUM1 PUM2 RBFOX2 SLBP --regex AATAAA --ext 10 --plot-motifs --set-rbp-id RBFOX2 \
     --out search_out
 check_file search_out/report.rbpbench_search.html
 check_file search_out/motif_plots.rbpbench_search.html
 check_file search_out/rbp_hit_stats.tsv
 check_file search_out/rbp_score_motif_stats.tsv
 grep -q "len_strat_pval" search_out/rbp_score_motif_stats.tsv || { echo "ERROR: length-stratified score test columns missing"; exit 1; }
+head -1 search_out/rbp_score_motif_stats.tsv | grep -q "wrs_qval" || { echo "ERROR: q-value columns missing in rbp_score_motif_stats.tsv"; exit 1; }
+grep -q "Near motifs O/E" search_out/report.rbpbench_search.html || { echo "ERROR: near motifs O/E missing in motif distance table"; exit 1; }
+# Sequence QC sections at the end of the report.
+awk '/id="rbp-enrich-stats"/{r=NR} /id="seq-len-plot"/{l=NR} /id="kmer-enr-stats"/{k=NR} END{exit !(r && l && r < l && (!k || k < l))}' search_out/report.rbpbench_search.html \
+    || { echo "ERROR: unexpected search report section order"; exit 1; }
 check_file search_out/motif_hits.rbpbench_search.bed
 grep -q "log2_or_len_adj" search_out/rbp_cooc_stats.tsv || { echo "ERROR: co-occurrence effect size columns missing"; exit 1; }
 rbpbench search --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --rbps PUM1 PUM2 RBFOX2 SLBP \

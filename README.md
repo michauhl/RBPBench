@@ -172,6 +172,7 @@ rbpbench search --in eclip_clipper_idr/PUM2_K562_IDR_peaks.bed --genome hg38.fa 
 Here we also extend the input regions by 10 nt up- and downstream (`--ext 10`, for different up- and downstream use e.g. `--ext 0,20`) before search. 
 **Fig. 1** shows a selection of plots generated in this example (found in HTML report file `report.rbpbench_search.html`, additional plots can be 
 generated e.g. via `--set-rbp-id`). Detailed explanations on plot contents can be found in the generated HTML file. 
+In the report, statistics come first, while general input sequence plots (sequence lengths, top k-mers, k-mer variation, sequences by k-mer content) are placed at the end. 
 Note that apart from HTML reports, RBPBench also outputs various table files (e.g., motif hit regions, region annotations, RBP + motif hit statistics, 
 more details e.g. [here](#hit-statistics-table-files)), which can later be used for comparing search results or again as input regions for motif search.
 
@@ -303,6 +304,11 @@ This plot is generated both on the RBP level, but also on the single RBP motif l
 with the set RBP, **Fig. 5a** shows RBP level).
 **Fig. 5b** shows the RBP motifs most frequently observed in the neighborhood of the set RBP (here on motif level).
 These plots give us an idea which motifs occur at which distances in the input regions. 
+Since in short regions most motifs are near the set RBP motif anyway, the distance tables (RBP and motif level) also give the 
+expected number of near motifs if the other motifs were placed uniformly at random inside their regions (given region length, 
+motif length and set RBP motif position), and the observed / expected ratio (> 1: closer than expected by chance). 
+E.g., for PUM2 eCLIP peaks (`--ext 20`), 4,330 of 4,536 other PUM2 motif hits were near the centered PUM2 motif, 
+but this was expected for 4,103 (O/E 1.06). The O/E values are descriptive, since motif hits within a region are not independent.
 To get a more fine-grained picture of co-occurrences on the single motif level, 
 including signifying motif enrichment in input regions, 
 we can use `rbpbench enmo` or `rbpbench nemo` (more details in the examples below and [here](#motifs)). 
@@ -330,7 +336,8 @@ as well as k-mer enrichment over annotation-matched background (**Fig. 6**).
 **c:** K-mer enrichment plot. Track 1: input region genomic sequence. Track 2: % regions k-mer (percentage of input regions containing the 6-mer). Track 3: # matches / 100 (6-mer occurrences per 100 6-mer positions in the input regions). Track 4: predicted hairpins (stem-loop arcs, labeled with free energy in kcal/mol). Track 5: 2-mer FG/BG log2FC. Track 6: 6-mer FG/BG log2FC. Track 7: 6-mer FG/MM log2FC. Track 8: 6-mer MM/BG log2FC. Track 9: genomic annotation track.
 
 
-The first plot (**Fig. 6a**) shows the k-mer distribution of the top and bottom scoring input regions (set k=4, change via `--kmer-plot-k`).
+The first plot (**Fig. 6a**) shows the k-mer distribution of the top and bottom scoring input regions (set k=4, change via `--kmer-plot-k`). 
+The hover box also gives the log2 ratio of top over bottom k-mer percentages (descriptive, no test).
 We can see several k-mers that are enriched in the top scoring regions, such as CAAA, CCAA, CTTT, or AAAG. It is known that SLBP
 binds a conserved stem loop element in histone mRNA 3'UTRs, and the reported k-mers are also highly conserved in and around the 
 stem loop (reported e.g. in [this paper](https://pubmed.ncbi.nlm.nih.gov/11214174/)). The second plot (**Fig. 6b**) 
@@ -1881,8 +1888,8 @@ with the peak score (Spearman -0.11). The plain test showed no effect (p = 0.99,
 (change via `--wrs-sort 2`). The length-stratified results are output to `rbp_score_motif_stats.tsv` (`rbpbench search`) and 
 `score_motif_stats.tsv` (`rbpbench batch`, RBP motifs and `--regex`).
 
-In `rbpbench batch`, the score motif enrichment tables additionally contain Benjamini-Hochberg corrected q-values over all datasets 
-(plain and length-stratified test), as well as the number of unique motif (or regex) hits per 1000 nt of input regions. Unlike the percentage of 
+In `rbpbench search` (RBP region score motif enrichment table, over RBPs) and `rbpbench batch` (over datasets), the score motif enrichment tables additionally contain Benjamini-Hochberg corrected q-values over all RBPs (search) or datasets (batch) 
+(plain and length-stratified test), as well as the number of unique motif (or regex) hits per 1000 nt of input regions (overlapping regions merged). Unlike the percentage of 
 hit regions, the latter does not depend on region length, and is thus better suited to compare datasets with different region lengths 
 (e.g. from different peak callers). The regex RBP motif co-occurrence table (`--regex`) gives the log2 odds ratio (with 95% CI), 
 a region length-adjusted log2 odds ratio (Mantel-Haenszel over up to 5 region length quantile strata) with the corresponding 

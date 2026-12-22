@@ -7229,10 +7229,20 @@ def main_search(args):
         d = wrs_len_stats_dic.get(rbp_id)
         if d is None:
             d = benchlib.get_score_len_strat_stats(reg2sc_dic, {}, wrs_mode=args.wrs_mode)
+            wrs_len_stats_dic[rbp_id] = d
         rbp = search_rbps_dic[rbp_id]
+        d["wc_pval"] = rbp.wc_pval
+        # Unique motif hits per 1000 nt of merged input regions (comparable between RBPs with different motif numbers / lengths).
+        d["hits_per_kb"] = rbp.uniq_motif_hits_eff_1000nt
         c_hit = len(regions_with_motifs_dic.get(rbp_id, {}))
         score_rows.append([[rbp_id], c_hit, 100 * c_hit / max(len(reg2sc_dic), 1), rbp.wc_cl_es, rbp.wc_pval, d])
-    benchlib.output_score_len_strat_tsv(score_rows, score_len_strat_out)
+    # BH-corrected q-values over RBPs (plain + length-stratified test).
+    benchlib.add_bh_qvals_to_dics(wrs_len_stats_dic, "wc_pval", "wc_qval")
+    benchlib.add_bh_qvals_to_dics(wrs_len_stats_dic, "pval_strat", "qval_strat")
+    benchlib.output_score_len_strat_tsv(score_rows, score_len_strat_out,
+                                        extra_cols=[("wrs_qval", "wc_qval", "%.4g"),
+                                                    ("len_strat_qval", "qval_strat", "%.4g"),
+                                                    ("uniq_hits_per_1000nt", "hits_per_kb", "%.4g")])
 
     # Print out RBPs sorted by Wilcoxon p-value.
     sorted_wc_pval_dic = dict(sorted(wc_pval_dic.items(), key=lambda item: item[1], reverse=False))
@@ -10608,8 +10618,9 @@ def main_batch(args):
             id2wrs_len_dic[internal_id]["c_reg"] = len(reg2sc_dic)
             id2wrs_len_dic[internal_id]["wc_pval"] = wc_pval
             id2wrs_len_dic[internal_id]["wc_cl_es"] = wc_cl_es
-            # Unique motif hits per 1000 nt input regions (comparable between datasets with different region lengths).
-            id2wrs_len_dic[internal_id]["hits_per_kb"] = rbp.uniq_motif_hits_cal_1000nt
+            # Unique motif hits per 1000 nt of merged (overlapping regions merged) input regions
+            # (comparable between datasets with different region lengths).
+            id2wrs_len_dic[internal_id]["hits_per_kb"] = rbp.uniq_motif_hits_eff_1000nt
 
         """
         Motif enrichment test for regex motifs.
@@ -10665,7 +10676,7 @@ def main_batch(args):
             id2regex_wrs_len_dic[internal_id]["c_reg"] = len(reg2sc_dic)
             id2regex_wrs_len_dic[internal_id]["wc_pval"] = wc_pval
             id2regex_wrs_len_dic[internal_id]["wc_cl_es"] = wc_cl_es
-            id2regex_wrs_len_dic[internal_id]["hits_per_kb"] = c_uniq_regex_hits / (called_reg_size / 1000)
+            id2regex_wrs_len_dic[internal_id]["hits_per_kb"] = c_uniq_regex_hits / (eff_reg_size / 1000)
 
             if rbp_has_motifs:
 

@@ -32148,7 +32148,7 @@ QVAL_COL_INFO = 'Benjamini-Hochberg corrected p-value (over all datasets in the 
 
 LEN_STRAT_QVAL_COL_INFO = '**q-value (length-stratified)** &rarr; Benjamini-Hochberg corrected length-stratified p-value (over all datasets in the table)'
 
-HITS_PER_KB_COL_INFO = 'number of unique motif hits per 1000 nt of input regions. Unlike % hit regions, this does not depend on region length, so it is better suited for comparing datasets with different region lengths (e.g. from different peak callers or --ext settings)'
+HITS_PER_KB_COL_INFO = 'number of unique motif hits per 1000 nt of input regions (overlapping regions merged, i.e., both hits and region length deduplicated). Unlike % hit regions, this does not depend on region length, so it is better suited for comparing datasets with different region lengths (e.g. from different peak callers or --ext settings)'
 
 
 def get_len_strat_cells_md(d, add_q=False):
@@ -32260,37 +32260,47 @@ def batch_section_rank(anchor):
     return len(BATCH_SECTION_ORDER)
 
 
-def reorder_batch_toc_md(mdtext):
+def reorder_toc_md(mdtext, rank_fn):
     """
-    Reorder table of contents entries ("- [...](#anchor)" lines) by
-    batch_section_rank() (stable, i.e. order within same rank kept).
+    Reorder table of contents entries (top-level "- [...](#anchor)" lines,
+    each together with its following indented sub-entries) by
+    rank_fn(anchor) (stable, i.e. order within same rank kept). Entries
+    must be contiguous lines.
 
-    >>> md = "Intro:\\n\\n- [A](#seq-len-stats)\\n- [B](#annot-plot-0)\\n- [C](#motif-enrich-stats)\\n"
-    >>> reorder_batch_toc_md(md)
-    'Intro:\\n\\n- [C](#motif-enrich-stats)\\n- [A](#seq-len-stats)\\n- [B](#annot-plot-0)\\n'
+    >>> md = "Intro:\\n\\n- [A](#seq-len-stats)\\n- [B](#annot-plot-0)\\n    - [B1](#x)\\n- [C](#motif-enrich-stats)\\n"
+    >>> reorder_toc_md(md, batch_section_rank)
+    'Intro:\\n\\n- [C](#motif-enrich-stats)\\n- [A](#seq-len-stats)\\n- [B](#annot-plot-0)\\n    - [B1](#x)\\n'
 
     """
     lines = mdtext.split("\n")
-    toc_idx = [i for i, l in enumerate(lines) if re.match(r"^- \[.*\]\(#[\w-]+\)\s*$", l)]
-    if not toc_idx:
+    top_re = re.compile(r"^- \[.*\]\(#([\w-]+)\)\s*$")
+    sub_re = re.compile(r"^\s+- \[.*\]\(#[\w-]+\)\s*$")
+    idx = [i for i, l in enumerate(lines) if top_re.match(l)]
+    if not idx:
         return mdtext
-    def rank(l):
-        return batch_section_rank(re.search(r"\(#([\w-]+)\)\s*$", l).group(1))
-    toc_lines = sorted([lines[i] for i in toc_idx], key=rank)
-    for i, l in zip(toc_idx, toc_lines):
-        lines[i] = l
-    return "\n".join(lines)
+    first = idx[0]
+    blocks = []
+    i = first
+    while i < len(lines) and (top_re.match(lines[i]) or sub_re.match(lines[i])):
+        if top_re.match(lines[i]):
+            blocks.append([lines[i]])
+        else:
+            blocks[-1].append(lines[i])
+        i += 1
+    blocks = sorted(blocks, key=lambda b: rank_fn(top_re.match(b[0]).group(1)))
+    return "\n".join(lines[:first] + [l for b in blocks for l in b] + lines[i:])
 
 
-def reorder_batch_sections_md(body_md):
+def reorder_sections_md(body_md, rank_fn):
     """
-    Reorder batch report sections (each starting with a line
-    "## title ### {#anchor}") by batch_section_rank() (stable). Text before
-    the first section header is kept at the start.
+    Reorder report sections (each starting with a line
+    "## title ### {#anchor}", "###" sub-sections stay with their section)
+    by rank_fn(anchor) (stable). Text before the first section header is
+    kept at the start.
 
-    >>> md = "pre\\n## S1 ### {#seq-len-stats}\\ns1 text\\n## S2 ### {#motif-enrich-stats}\\ns2 text\\n"
-    >>> reorder_batch_sections_md(md)
-    'pre\\n## S2 ### {#motif-enrich-stats}\\ns2 text\\n## S1 ### {#seq-len-stats}\\ns1 text\\n'
+    >>> md = "pre\\n## S1 ### {#seq-len-stats}\\ns1 text\\n### S1a ### {#x}\\n## S2 ### {#motif-enrich-stats}\\ns2 text\\n"
+    >>> reorder_sections_md(md, batch_section_rank)
+    'pre\\n## S2 ### {#motif-enrich-stats}\\ns2 text\\n## S1 ### {#seq-len-stats}\\ns1 text\\n### S1a ### {#x}\\n'
 
     """
     hdr_re = re.compile(r"^## [^\n]*\{#([\w-]+)\}[ \t]*$", re.MULTILINE)
@@ -32298,15 +32308,50 @@ def reorder_batch_sections_md(body_md):
     if not starts:
         return body_md
     chunks = []
-    for k, s in enumerate(starts):
+    for k, st in enumerate(starts):
         e = starts[k + 1] if k + 1 < len(starts) else len(body_md)
-        chunks.append(body_md[s:e])
-    def rank(chunk):
-        return batch_section_rank(hdr_re.match(chunk).group(1))
-    chunks = sorted(chunks, key=rank)
+        chunks.append(body_md[st:e])
+    chunks = sorted(chunks, key=lambda c: rank_fn(hdr_re.match(c).group(1)))
     # Make sure each chunk ends with newline (header must start a line).
     chunks = [c if c.endswith("\n") else c + "\n" for c in chunks]
     return body_md[:starts[0]] + "".join(chunks)
+
+
+def reorder_batch_toc_md(mdtext):
+    """
+    Reorder batch report table of contents by batch_section_rank().
+
+    """
+    return reorder_toc_md(mdtext, batch_section_rank)
+
+
+def reorder_batch_sections_md(body_md):
+    """
+    Reorder batch report sections by batch_section_rank().
+
+    """
+    return reorder_sections_md(body_md, batch_section_rank)
+
+
+"""
+Search report: sequence QC sections are moved to the end, all other
+sections keep their order.
+
+"""
+
+SEARCH_QC_SECTIONS = ["seq-len-plot", "seqs-top-kmer-plot", "seq-var-plot", "input-seqs-kmer"]
+
+
+def search_section_rank(anchor):
+    """
+    Search report section rank (0: results, 1: sequence QC, see
+    SEARCH_QC_SECTIONS).
+
+    >>> search_section_rank("rbp-enrich-stats"), search_section_rank("seq-var-plot")
+    (0, 1)
+
+    """
+    return 1 if anchor in SEARCH_QC_SECTIONS else 0
 
 
 ################################################################################
@@ -35426,11 +35471,15 @@ def create_kmer_sc_plotly_scatter_plot(pos_mer_dic, neg_mer_dic, k,
                                        pos_label="k-mer % input",
                                        neg_label="k-mer % background",
                                        kmer_label="k-mer",
+                                       ratio_label=None,
                                        include_plotlyjs="cdn",
                                        full_html=False):
     """
     Create plotly graph plot, containing k-mer scores of positive
     and negative set, and store in .html file.
+    ratio_label: if set, add log2 ratio of positive / negative k-mer
+    percentage (pseudocount: half the smallest non-zero percentage) to
+    hover box (with ratio_label as label).
 
     pos_mer_dic:
         dic with k-mer percentages of positive set.
@@ -35492,6 +35541,11 @@ def create_kmer_sc_plotly_scatter_plot(pos_mer_dic, neg_mer_dic, k,
 
     df = pd.DataFrame(data, columns = [pos_label, neg_label, kmer_label])
 
+    hover_data = None
+    if ratio_label is not None:
+        df[ratio_label] = get_kmer_log2_ratios(df[pos_label].tolist(), df[neg_label].tolist())
+        hover_data = {ratio_label: ":.2f"}
+
     # # 3utr blue: #1f77b4
     # dot_col = "#1f77b4"  
     # # Color of dots.
@@ -35505,7 +35559,8 @@ def create_kmer_sc_plotly_scatter_plot(pos_mer_dic, neg_mer_dic, k,
 
     dot_col = "#2b7bba"
 
-    plot = px.scatter(data_frame=df, x=pos_label, y=neg_label, hover_name=kmer_label, color_discrete_sequence=[dot_col])
+    plot = px.scatter(data_frame=df, x=pos_label, y=neg_label, hover_name=kmer_label, hover_data=hover_data,
+                      color_discrete_sequence=[dot_col])
 
     plot.update_layout(yaxis_range=[min_perc, max_perc])
     plot.update_layout(xaxis_range=[min_perc, max_perc])
@@ -35514,6 +35569,22 @@ def create_kmer_sc_plotly_scatter_plot(pos_mer_dic, neg_mer_dic, k,
                     full_html=full_html,
                     include_plotlyjs=include_plotlyjs)
     plotly_export_images(plot, out_html)
+
+
+################################################################################
+
+def get_kmer_log2_ratios(pos_percs, neg_percs):
+    """
+    log2 ratios of positive / negative k-mer percentages, with pseudocount
+    (half the smallest non-zero percentage over both lists) added to both.
+
+    >>> get_kmer_log2_ratios([2.0, 1.0, 0.0], [1.0, 1.0, 0.5])
+    [0.848, 0.0, -1.585]
+
+    """
+    nz = [v for v in list(pos_percs) + list(neg_percs) if v > 0]
+    eps = 0.5 * min(nz) if nz else 1.0
+    return [round(float(np.log2((p + eps) / (n + eps))), 3) for p, n in zip(pos_percs, neg_percs)]
 
 
 ################################################################################
@@ -38166,6 +38237,9 @@ by RBPBench (%s, rbpbench %s):
     if args.run_goa:
         mdtext += "- [GO enrichment analysis results](#goa-results)\n"
 
+    # Move sequence QC entries (+ sections, see below) to the end.
+    mdtext = reorder_toc_md(mdtext, search_section_rank)
+
     # Floating table of contents (based on above table of contents entries).
     toc_style_html = ""
     toc_panel_html = ""
@@ -38182,6 +38256,9 @@ by RBPBench (%s, rbpbench %s):
 
     mdtext += "\nFIMO p-value threshold (--fimo-pval) = %s.%s # of considered input %s = %i. Total input (deduplicated) region length = %i (%i). Region extension (upstream, downstream) = (%i, %i).\n" %(str(args.fimo_pval), add_head_info, reg_seq_str, c_in_regions, args.reg_len_sum, args.eff_reg_size, args.ext_up, args.ext_down)
     mdtext += "\n&nbsp;\n"
+
+    # Start of report sections (sequence QC sections moved to the end at the end).
+    sections_start = len(mdtext)
 
 
     """
@@ -38256,19 +38333,26 @@ By default, BED genomic regions input file column 5 is used as the score column 
         # mdtext += '| RBP ID | # hit regions | % hit regions | # motif hits | p-value |' + " \n"
         # mdtext += "| :-: | :-: | :-: | :-: | :-: |\n"
 
-        mdtext += '<table style="max-width: 900px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
+        add_q = any(d is not None and "wc_qval" in d for d in wrs_len_stats_dic.values())
+        mdtext += '<table style="max-width: 1300px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
         mdtext += "<thead>\n"
         mdtext += "<tr>\n"
         mdtext += "<th>RBP ID</th>\n"
         mdtext += "<th># hit regions</th>\n"
         mdtext += "<th>% hit regions</th>\n"
         mdtext += "<th># motif hits</th>\n"
+        if add_q:
+            mdtext += '<th style="line-height: 1.2;">Motif hits per kb</th>\n'
         mdtext += "<th>Effect size</th>\n"
         mdtext += "<th>p-value</th>\n"
+        if add_q:
+            mdtext += "<th>q-value</th>\n"
         if has_len_strat:
             mdtext += '<th style="line-height: 1.2;">Median length hit / no-hit regions</th>\n'
             mdtext += '<th style="line-height: 1.2;">Effect size (length-stratified)</th>\n'
             mdtext += '<th style="line-height: 1.2;">p-value (length-stratified)</th>\n'
+            if add_q:
+                mdtext += '<th style="line-height: 1.2;">q-value (length-stratified)</th>\n'
         mdtext += "</tr>\n"
         mdtext += "</thead>\n"
         mdtext += "<tbody>\n"
@@ -38286,10 +38370,15 @@ By default, BED genomic regions input file column 5 is used as the score column 
             mdtext += "<td>" + str(c_hit_reg) + "</td>\n"
             mdtext += "<td>%.2f" %(perc_hit_reg) + "</td>\n"
             mdtext += "<td>" + str(c_uniq_motif_hits) + "</td>\n"
+            d = wrs_len_stats_dic.get(rbp_id) or {}
+            if add_q:
+                mdtext += "<td>%s</td>\n" %(slr_fmt(d.get("hits_per_kb"), "%.2f"))
             mdtext += "<td>" + str(wc_cl_es) + "</td>\n"
-            mdtext += "<td>" + str(wc_pval) + "</td>\n"
+            mdtext += '<td style="white-space: nowrap;">' + str(wc_pval) + "</td>\n"
+            if add_q:
+                mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt(d.get("wc_qval"), "%.4g"))
             if has_len_strat:
-                mdtext += get_len_strat_cells_md(wrs_len_stats_dic.get(rbp_id))
+                mdtext += get_len_strat_cells_md(wrs_len_stats_dic.get(rbp_id), add_q=add_q)
             mdtext += '</tr>' + "\n"
 
         mdtext += '</tbody>' + "\n"
@@ -38301,10 +38390,16 @@ By default, BED genomic regions input file column 5 is used as the score column 
         mdtext += '**# hit regions** &rarr; number of input genomic regions with motif hits (after filtering and optional extension), '
         mdtext += '**% hit regions** &rarr; percentage of hit regions over all regions (i.e., how many input regions contain >= 1 RBP binding motif), '
         mdtext += '**# motif hits** &rarr; number of unique motif hits in input regions (removed double counts), '
+        if add_q:
+            mdtext += '**Motif hits per kb** &rarr; number of unique motif hits per 1000 nt of input regions (overlapping regions merged, i.e., both hits and region length deduplicated). Unlike % hit regions, which saturates for RBPs with many or short / degenerate motifs, this also reflects how many hits the regions contain, '
         mdtext += '**Effect size** &rarr; common language effect size calculated from test statistic (RBPs without hit regions get 0.5, i.e., no effect), '
         mdtext += '**p-value** &rarr; Wilcoxon rank-sum test p-value'
+        if add_q:
+            mdtext += ', **q-value** &rarr; ' + QVAL_COL_INFO.replace("datasets", "RBPs")
         if has_len_strat:
             mdtext += ', ' + LEN_STRAT_COL_INFO
+            if add_q:
+                mdtext += ', ' + LEN_STRAT_QVAL_COL_INFO.replace("datasets", "RBPs")
         mdtext += '.' + "\n"
         mdtext += "\n&nbsp;\n"
 
@@ -39031,7 +39126,7 @@ No motif distance statistics and plots generated since no motif hits found in in
         rbp_motif_dist_plot_plotly =  "%s.rbp_level_dist.plotly.html" %(set_rbp_id)
         rbp_motif_dist_plot_plotly_out = os.path.join(plots_out_folder, rbp_motif_dist_plot_plotly)
 
-        plotted, pc_dic, in_dic, out_dic = plot_motif_dist_rbp_level(set_rbp_id,
+        plotted, pc_dic, in_dic, out_dic, in_exp_dic = plot_motif_dist_rbp_level(set_rbp_id,
             region_rbp_motif_pos_dic,
             id2name_dic,
             name2ids_dic,
@@ -39057,7 +39152,7 @@ In case of an empty table, try to lower --rbp-min-pair-count (current value: %i)
         # mdtext += '| Set RBP ID | Other RBP ID | Pair count | # near motifs | # distant motifs |' + " \n"
         # mdtext += "| :-: | :-: | :-: | :-: | :-: |\n"
 
-        mdtext += '<table style="max-width: 800px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
+        mdtext += '<table style="max-width: 1000px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
         mdtext += "<thead>\n"
         mdtext += "<tr>\n"
         mdtext += "<th>Set RBP ID</th>\n"
@@ -39065,6 +39160,9 @@ In case of an empty table, try to lower --rbp-min-pair-count (current value: %i)
         mdtext += "<th>Pair count</th>\n"
         mdtext += "<th># near motifs</th>\n"
         mdtext += "<th># distant motifs</th>\n"
+        if in_exp_dic is not None:
+            mdtext += '<th style="line-height: 1.2;"># near motifs expected</th>\n'
+            mdtext += '<th style="line-height: 1.2;">Near motifs O/E</th>\n'
         mdtext += "</tr>\n"
         mdtext += "</thead>\n"
         mdtext += "<tbody>\n"
@@ -39080,6 +39178,11 @@ In case of an empty table, try to lower --rbp-min-pair-count (current value: %i)
                 mdtext += "<td>" + str(pair_c) + "</td>\n"
                 mdtext += "<td>" + str(in_dic[rbp_id]) + "</td>\n"
                 mdtext += "<td>" + str(out_dic[rbp_id]) + "</td>\n"
+                if in_exp_dic is not None:
+                    exp_c = in_exp_dic[rbp_id]
+                    oe = in_dic[rbp_id] / exp_c if exp_c > 0 else None
+                    mdtext += "<td>%.1f</td>\n" %(exp_c)
+                    mdtext += "<td>%s</td>\n" %(slr_fmt(oe, "%.2f"))
                 mdtext += '</tr>' + "\n"
 
         mdtext += '</tbody>' + "\n"
@@ -39091,7 +39194,13 @@ In case of an empty table, try to lower --rbp-min-pair-count (current value: %i)
         mdtext += "**Other RBP ID** &rarr; other RBP ID that set RBP ID is compared to, "
         mdtext += "**Pair count** &rarr; number of input regions with motif hits from both RBP IDs (minimum pair count to be reported: %i (set by --rbp-min-pair-count)), " %(args.rbp_min_pair_count)
         mdtext += '**# near motifs**' + " &rarr; number of other RBP ID motifs within specified distance (--motif-distance-plot-range %i) of the centered set RBP ID motifs, " %(args.motif_distance_plot_range)
-        mdtext += '**# distant motifs**' + " &rarr; number of other RBP ID motifs outside specified distance (--motif-distance-plot-range %i) of the centered set RBP ID motifs." %(args.motif_distance_plot_range)
+        mdtext += '**# distant motifs**' + " &rarr; number of other RBP ID motifs outside specified distance (--motif-distance-plot-range %i) of the centered set RBP ID motifs" %(args.motif_distance_plot_range)
+        if in_exp_dic is not None:
+            mdtext += ", **# near motifs expected** &rarr; expected number of near motifs if the other RBP ID motifs were placed uniformly at random inside their regions (sum over motif hits of the probability to fall within the specified distance, given region length, motif length, and set RBP ID motif center position), "
+            mdtext += "**Near motifs O/E** &rarr; observed / expected number of near motifs (> 1: other RBP ID motifs are found closer to set RBP ID motifs than expected by chance, e.g. due to motif overlap or similar motifs, < 1: they tend to keep a distance). "
+            mdtext += "This accounts for region length (in short regions, most motifs are near by construction). Note that O/E values are descriptive, since motif hits within a region are not independent (e.g. overlapping hits of similar motifs)."
+        else:
+            mdtext += "."
         # mdtext += "\n"
         mdtext += "\n&nbsp;\n"
 
@@ -39153,7 +39262,7 @@ Each RBP with a pair count (definition see table above) of >= %i is shown, and t
             single_motif_dist_plot_plotly =  "%s.motif_level_dist.plotly.html" %(motif_id_plot_str)
             single_motif_dist_plot_plotly_out = os.path.join(plots_out_folder, single_motif_dist_plot_plotly)
 
-            plotted, pc_dic, in_dic, out_dic = plot_motif_dist_motif_level(motif_id,
+            plotted, pc_dic, in_dic, out_dic, in_exp_dic = plot_motif_dist_motif_level(motif_id,
                 region_rbp_motif_pos_dic,
                 name2ids_dic,
                 reg2pol_dic,
@@ -39242,6 +39351,9 @@ In case of an empty table, try to lower --motif-min-pair-count (current value: %
             mdtext += "<th>Pair count</th>\n"
             mdtext += "<th># near motifs</th>\n"
             mdtext += "<th># distant motifs</th>\n"
+            if in_exp_dic is not None:
+                mdtext += '<th style="line-height: 1.2;"># near motifs expected</th>\n'
+                mdtext += '<th style="line-height: 1.2;">Near motifs O/E</th>\n'
             mdtext += "</tr>\n"
             mdtext += "</thead>\n"
             mdtext += "<tbody>\n"
@@ -39296,6 +39408,11 @@ In case of an empty table, try to lower --motif-min-pair-count (current value: %
                     mdtext += "<td>" + str(pair_c) + "</td>\n"
                     mdtext += "<td>" + str(in_dic[other_motif_id]) + "</td>\n"
                     mdtext += "<td>" + str(out_dic[other_motif_id]) + "</td>\n"
+                    if in_exp_dic is not None:
+                        exp_c = in_exp_dic[other_motif_id]
+                        oe = in_dic[other_motif_id] / exp_c if exp_c > 0 else None
+                        mdtext += "<td>%.1f</td>\n" %(exp_c)
+                        mdtext += "<td>%s</td>\n" %(slr_fmt(oe, "%.2f"))
                     mdtext += '</tr>' + "\n"
             
             mdtext += '</tbody>' + "\n"
@@ -39308,7 +39425,11 @@ In case of an empty table, try to lower --motif-min-pair-count (current value: %
             mdtext += "**Other motif ID plot** &rarr; other motif ID motif plot (if motif is sequence or structure motif), "
             mdtext += "**Pair count** &rarr; number of input regions containing hits for both motifs (minimum pair count to be reported: %i (set by --motif-min-pair-count)), " %(args.motif_min_pair_count)
             mdtext += '**# near motifs**' + " &rarr; number of other motifs within specified distance (--motif-distance-plot-range %i) of the centered motif belonging to set RBP, " %(args.motif_distance_plot_range)
-            mdtext += '**# distant motifs**' + " &rarr; number of other motifs outside specified distance (--motif-distance-plot-range %i) of the centered motif belonging to set RBP." %(args.motif_distance_plot_range)
+            mdtext += '**# distant motifs**' + " &rarr; number of other motifs outside specified distance (--motif-distance-plot-range %i) of the centered motif belonging to set RBP" %(args.motif_distance_plot_range)
+            if in_exp_dic is not None:
+                mdtext += ", **# near motifs expected** / **Near motifs O/E** &rarr; expected number of near motifs under uniform placement inside the regions, and observed / expected ratio (see set RBP motifs distance statistics table above)."
+            else:
+                mdtext += "."
             # mdtext += "\n"
             mdtext += "\n&nbsp;\n"
 
@@ -39542,6 +39663,7 @@ Change k via --kmer-plot-k.
                                            pos_label=f"{args.kmer_plot_k}-mer % top scoring sites",
                                            neg_label=f"{args.kmer_plot_k}-mer % bottom scoring sites",
                                            kmer_label=f"{args.kmer_plot_k}-mer",
+                                           ratio_label="log2 ratio top / bottom",
                                            include_plotlyjs=include_plotlyjs,
                                            full_html=plotly_full_html)
 
@@ -39571,12 +39693,14 @@ a uniform distribution with all %i-mers present, each %i-mer would have a percen
 By default, BED genomic regions input file column 5 is used as the score column (change with --bed-score-col).
 **NOTE** that this plot is only meaningful if the provided scores are related to binding site quality / binding affinity.
 In this case, the plot can hint at RBP binding preferences (corresponding to enriched k-mers in the top input sites). 
+The hover box also gives the log2 ratio of top over bottom %i-mer percentages (pseudocount: half the smallest non-zero percentage), 
+i.e., > 0 means more frequent in top scoring sites (descriptive only, no test, since overlapping k-mers are not independent).
 Plot can be further modified by specifying top and bottom n scoring regions (--kmer-tb-plot-top-n, --kmer-tb-plot-bottom-n, 
 by default top and bottom are split in half), or change k (--kmer-plot-k).
 
 &nbsp;
 
-""" %(args.kmer_plot_k, c_top_sites, c_bottom_sites, args.kmer_plot_k, args.kmer_plot_k, str(exp_kmer_perc), r2_kmer)
+""" %(args.kmer_plot_k, c_top_sites, c_bottom_sites, args.kmer_plot_k, args.kmer_plot_k, str(exp_kmer_perc), r2_kmer, args.kmer_plot_k)
 
 
     """
@@ -40268,6 +40392,7 @@ FG/MM log2FC and MM/BG log2FC values in the respective tracks. The [tables](#kme
 
 
     # Convert mdtext to html.
+    mdtext = mdtext[:sections_start] + reorder_sections_md(mdtext[sections_start:], search_section_rank)
     md2html = markdown(mdtext, extensions=['attr_list', 'tables'])
 
     # OUTMD = open(md_out,"w")
@@ -41639,6 +41764,30 @@ def select_top_scoring_keys(dictionary, n, seed=None, reverse=True):
 
 ################################################################################
 
+def motif_near_prob(reg_s, reg_e, motif_len, center, max_dist):
+    """
+    Probability that a motif of length motif_len, placed uniformly at
+    random inside region reg_s..reg_e (1-based, inclusive), overlaps
+    window center - max_dist .. center + max_dist (i.e., counted as near
+    motif in plot_motif_dist_rbp_level()).
+
+    >>> motif_near_prob(1, 100, 1, 50, 9)
+    0.19
+    >>> motif_near_prob(1, 20, 5, 10, 30)
+    1.0
+    >>> motif_near_prob(1, 4, 5, 2, 1)
+
+    """
+    n_starts = reg_e - motif_len + 1 - reg_s + 1
+    if n_starts <= 0:
+        return None
+    lo = max(reg_s, center - max_dist - motif_len + 1)
+    hi = min(reg_e - motif_len + 1, center + max_dist)
+    return max(0, hi - lo + 1) / n_starts
+
+
+################################################################################
+
 def plot_motif_dist_rbp_level(set_rbp_id,
                               region_rbp_motif_pos_dic,
                               id2name_dic,
@@ -41651,6 +41800,10 @@ def plot_motif_dist_rbp_level(set_rbp_id,
                               min_pair_count=1):
     """
     Make motif distances plot on RBP level, relative to given RBP ID set_rbp.
+    Also returns expected near motif counts per RBP ID (rbp_in_range_exp_dic,
+    sum over motif hits of probability to be near under uniform placement
+    inside the region, see motif_near_prob(); None if region coordinates
+    can not be obtained from region IDs).
 
     """
 
@@ -41658,11 +41811,14 @@ def plot_motif_dist_rbp_level(set_rbp_id,
     set_rbp_other_rbp_pair_count_dic = {}
     rbp_out_range_c_dic = {}
     rbp_in_range_c_dic = {}
+    rbp_in_range_exp_dic = {}
+    exp_ok = True
 
     for rbp_id in rbp2mids_dic:
         set_rbp_other_rbp_pair_count_dic[rbp_id] = 0
         rbp_out_range_c_dic[rbp_id] = 0
         rbp_in_range_c_dic[rbp_id] = 0
+        rbp_in_range_exp_dic[rbp_id] = 0.0
 
     # Plot position counts per RBP ID.
     set_rbp_counts_dic = {}
@@ -41706,6 +41862,14 @@ def plot_motif_dist_rbp_level(set_rbp_id,
         # Record counts.
         reg_pol = reg2pol_dic[reg_id]
 
+        # Region coordinates (1-based) for expected near motif counts.
+        reg_m = re.search(r":(\d+)-(\d+)\(", reg_id)
+        if reg_m:
+            reg_s1 = int(reg_m.group(1)) + 1
+            reg_e1 = int(reg_m.group(2))
+        else:
+            exp_ok = False
+
         paired_rbp_ids_dic = {}
 
         for motif_str in region_rbp_motif_pos_dic[reg_id]:
@@ -41737,6 +41901,12 @@ def plot_motif_dist_rbp_level(set_rbp_id,
             else:
                 rbp_out_range_c_dic[rbp_id] += 1
 
+            if exp_ok:
+                p_near = motif_near_prob(reg_s1, reg_e1, e - s + 1, best_motif_cp, line_plot_range)
+                if p_near is None:
+                    p_near = 1.0 if inside_plot_range else 0.0
+                rbp_in_range_exp_dic[rbp_id] += p_near
+
         for rbp_id in paired_rbp_ids_dic:
             set_rbp_other_rbp_pair_count_dic[rbp_id] += 1
 
@@ -41748,9 +41918,12 @@ def plot_motif_dist_rbp_level(set_rbp_id,
             # print("Remove %s from plotting ... " %(rbp_id))
             del set_rbp_counts_dic[rbp_id]
 
+    if not exp_ok:
+        rbp_in_range_exp_dic = None
+
     # If not keys remain after min_pair_count filtering.
     if not set_rbp_counts_dic:
-        return False, set_rbp_other_rbp_pair_count_dic, rbp_in_range_c_dic, rbp_out_range_c_dic
+        return False, set_rbp_other_rbp_pair_count_dic, rbp_in_range_c_dic, rbp_out_range_c_dic, rbp_in_range_exp_dic
 
     line_plot_index = list(range(-line_plot_range, line_plot_range+1))
 
@@ -41779,7 +41952,7 @@ def plot_motif_dist_rbp_level(set_rbp_id,
         include_plotlyjs=include_plotlyjs)
     plotly_export_images(fig, html_out)
 
-    return True, set_rbp_other_rbp_pair_count_dic, rbp_in_range_c_dic, rbp_out_range_c_dic
+    return True, set_rbp_other_rbp_pair_count_dic, rbp_in_range_c_dic, rbp_out_range_c_dic, rbp_in_range_exp_dic
 
 
 ################################################################################
@@ -41809,12 +41982,16 @@ def plot_motif_dist_motif_level(set_motif_id,
     set_motif_other_motif_pair_count_dic = {}
     motif_out_range_c_dic = {}
     motif_in_range_c_dic = {}
+    # Expected near motif counts (uniform placement inside region, see motif_near_prob()).
+    motif_in_range_exp_dic = {}
+    exp_ok = True
 
     for rbp_id in rbp2mids_dic:
         for motif_id in rbp2mids_dic[rbp_id]:
             set_motif_other_motif_pair_count_dic[motif_id] = 0
             motif_out_range_c_dic[motif_id] = 0
             motif_in_range_c_dic[motif_id] = 0
+            motif_in_range_exp_dic[motif_id] = 0.0
 
     # Plot position counts per motif ID.
     set_motif_counts_dic = {}
@@ -41863,6 +42040,14 @@ def plot_motif_dist_motif_level(set_motif_id,
         reg_pol = reg2pol_dic[reg_id]
         paired_motif_ids_dic = {}
 
+        # Region coordinates (1-based) for expected near motif counts.
+        reg_m = re.search(r":(\d+)-(\d+)\(", reg_id)
+        if reg_m:
+            reg_s1 = int(reg_m.group(1)) + 1
+            reg_e1 = int(reg_m.group(2))
+        else:
+            exp_ok = False
+
         for motif_str in region_rbp_motif_pos_dic[reg_id]:
             # Do not compare with motif hit itself.
             if motif_str == best_motif_str:
@@ -41892,6 +42077,12 @@ def plot_motif_dist_motif_level(set_motif_id,
             else:
                 motif_out_range_c_dic[motif_id] += 1
 
+            if exp_ok:
+                p_near = motif_near_prob(reg_s1, reg_e1, e - s + 1, best_motif_cp, line_plot_range)
+                if p_near is None:
+                    p_near = 1.0 if inside_plot_range else 0.0
+                motif_in_range_exp_dic[motif_id] += p_near
+
         for motif_id in paired_motif_ids_dic:
             set_motif_other_motif_pair_count_dic[motif_id] += 1
 
@@ -41905,7 +42096,7 @@ def plot_motif_dist_motif_level(set_motif_id,
 
     # If not keys remain after min_pair_count filtering.
     if not set_motif_counts_dic:
-        return False, set_motif_other_motif_pair_count_dic, motif_in_range_c_dic, motif_out_range_c_dic
+        return False, set_motif_other_motif_pair_count_dic, motif_in_range_c_dic, motif_out_range_c_dic, (motif_in_range_exp_dic if exp_ok else None)
 
     line_plot_index = list(range(-line_plot_range, line_plot_range+1))
 
@@ -41933,7 +42124,7 @@ def plot_motif_dist_motif_level(set_motif_id,
         include_plotlyjs=include_plotlyjs)
     plotly_export_images(fig, html_out)
 
-    return True, set_motif_other_motif_pair_count_dic, motif_in_range_c_dic, motif_out_range_c_dic
+    return True, set_motif_other_motif_pair_count_dic, motif_in_range_c_dic, motif_out_range_c_dic, (motif_in_range_exp_dic if exp_ok else None)
 
 
 ################################################################################
