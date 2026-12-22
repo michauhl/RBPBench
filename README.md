@@ -609,6 +609,22 @@ We can see that for the peak calling comparison (**Fig. 9a**), 31% of each metho
 In the second comparison (**Fig. 9b**, comparing cell types), we get an even lower overlap of 15%.
 Both of these are valuable insights, which help us to better understand and interpret the data.
 
+**Combined comparison summary.** If the same method IDs (or the same data IDs) are compared for several combinations 
+(e.g. `clipper_idr` vs. `dewseq_w100_s5` for several RBPs), the report ends with a combined summary for each such group 
+(>= 2 combinations). Its table lists, for each method / data ID, the median over combinations of the comparison metrics 
+(# motif hits per 1000 nt, % regions with motifs, % motif nucleotides), in how many combinations the ID has the highest value ("wins"), 
+and the median percentage of its motif hits that are also found for the other ID(s) (from the Venn diagrams). 
+With >= 6 combinations, a paired test over combinations is added (Wilcoxon signed-rank test for 2 IDs, Friedman test for >= 3 IDs). 
+With fewer combinations, no test is done (e.g. the Wilcoxon signed-rank test cannot reach p < 0.05 with < 6 pairs), so compare the win counts instead. 
+A plot shows the per-combination values (one line per combination, one panel per metric), so it is easy to see whether one ID is 
+consistently better. Lines are colored by the ID with the highest value. 
+Note that `# motif hits per 1000 nt` is normalized for region number and length, and is therefore the most suitable metric for ranking, 
+while `% regions with motifs` increases with region length. 
+For example, comparing CLIPper IDR and DEWSeq peaks of PUM1, PUM2 and QKI (K562 eCLIP), DEWSeq peaks more often contain a motif 
+(3 of 3 RBPs), but CLIPper IDR peaks have a higher motif hit density for PUM2 and QKI (hits per 1000 nt: 16.1 vs. 9.2, 11.2 vs. 6.5), 
+i.e., the larger fraction of DEWSeq regions with motifs comes from longer regions. 
+Per-combination values are stored in `combined_comparison_stats.rbpbench_compare.tsv`.
+
 
 
 ### Single motif enrichment and co-occurrences

@@ -42346,13 +42346,375 @@ Only top %i matched sequences are shown.
 
 ################################################################################
 
+COMPARE_SUMMARY_METRICS = [
+    ("uniq_motif_hits_cal_1000nt", "# motif hits per 1000 nt"),
+    ("perc_reg_with_hits", "% regions with motifs"),
+    ("perc_uniq_motif_nts_eff_reg", "% motif nucleotides"),
+]
+COMPARE_SUMMARY_MIN_TEST_N = 6  # min. # combinations for paired test.
+
+
+################################################################################
+
+def compare_get_comb_label(comp_id):
+    """
+    Get short label for a comparison combination ID (format:
+    "<data or method ID>,<motif DB ID>,<RBP ID>"): RBP ID (other ID).
+
+    >>> compare_get_comb_label("k562_eclip,human_v0.1,PUM1")
+    'PUM1 (k562_eclip)'
+    >>> compare_get_comb_label("weird")
+    'weird'
+
+    """
+    parts = comp_id.split(",")
+    if len(parts) != 3:
+        return comp_id
+    return "%s (%s)" %(parts[2], parts[0])
+
+
+################################################################################
+
+def compare_get_combined_groups(comp_dic, rbp_stats_dic, motif_stats_dic,
+                                min_combs=2):
+    """
+    Group comparisons (method or data ID comparisons) by the set of compared
+    IDs, and collect per-combination statistics for groups with >= min_combs
+    combinations.
+
+    comp_dic:
+        comparison ID -> compared ID (method or data ID) -> internal ID
+    rbp_stats_dic:
+        internal ID -> RBPStats object
+    motif_stats_dic:
+        internal ID -> list of motif hit stats (with .hit_id)
+
+    Returns list of groups (dictionaries): "ids" (sorted compared IDs),
+    "rows" (one per combination: "comp_id", "label", "values" (ID -> metric
+    -> value, incl. c_regions, c_uniq_motif_hits), "shared" (ID -> % of its
+    unique motif hits also found for any other ID, None if no hits)).
+
+    >>> class S: pass
+    >>> def st(c, p, d, n): s = S(); s.c_regions = c; s.perc_reg_with_hits = p; s.perc_uniq_motif_nts_eff_reg = n; s.uniq_motif_hits_cal_1000nt = d; s.c_uniq_motif_hits = 2; return s
+    >>> class H:
+    ...     def __init__(self, h): self.hit_id = h
+    >>> comp_dic = {"d,db,A": {"m1": "i1", "m2": "i2"}, "d,db,B": {"m1": "i3", "m2": "i4"}, "d,db,C": {"m1": "i5"}}
+    >>> rbp_stats_dic = {"i1": st(10, 20.0, 2.0, 1.0), "i2": st(8, 30.0, 3.0, 1.5), "i3": st(5, 10.0, 1.0, 0.5), "i4": st(6, 12.0, 1.5, 0.6), "i5": st(1, 1, 1, 1)}
+    >>> motif_stats_dic = {"i1": [H("x"), H("y")], "i2": [H("x"), H("z")], "i3": [], "i4": [H("q")], "i5": []}
+    >>> groups = compare_get_combined_groups(comp_dic, rbp_stats_dic, motif_stats_dic)
+    >>> len(groups), groups[0]["ids"], [r["label"] for r in groups[0]["rows"]]
+    (1, ['m1', 'm2'], ['A (d)', 'B (d)'])
+    >>> groups[0]["rows"][0]["shared"], groups[0]["rows"][1]["shared"]
+    ({'m1': 50.0, 'm2': 50.0}, {'m1': None, 'm2': 0.0})
+
+    """
+    key2comp_ids = {}
+    for comp_id, id_dic in sorted(comp_dic.items()):
+        if len(id_dic) < 2:
+            continue
+        key2comp_ids.setdefault(tuple(sorted(id_dic)), []).append(comp_id)
+
+    groups = []
+    for key, comp_ids in sorted(key2comp_ids.items()):
+        if len(comp_ids) < min_combs:
+            continue
+        labels = [compare_get_comb_label(c) for c in comp_ids]
+        if len(set(labels)) < len(labels):  # e.g. same RBP with different motif databases.
+            labels = list(comp_ids)
+        rows = []
+        for comp_id, label in zip(comp_ids, labels):
+            hit_sets = {}
+            values = {}
+            for cid in key:
+                int_id = comp_dic[comp_id][cid]
+                hit_sets[cid] = set(s.hit_id for s in motif_stats_dic.get(int_id, []))
+                rs = rbp_stats_dic[int_id]
+                values[cid] = {m: float(getattr(rs, m)) for m, _ in COMPARE_SUMMARY_METRICS}
+                values[cid]["c_regions"] = rs.c_regions
+                values[cid]["c_uniq_motif_hits"] = rs.c_uniq_motif_hits
+            shared = {}
+            for cid in key:
+                others = set()
+                for cid2 in key:
+                    if cid2 != cid:
+                        others |= hit_sets[cid2]
+                if hit_sets[cid]:
+                    shared[cid] = round(100 * len(hit_sets[cid] & others) / len(hit_sets[cid]), 2)
+                else:
+                    shared[cid] = None
+            rows.append({"comp_id": comp_id, "label": label, "values": values, "shared": shared})
+        groups.append({"ids": list(key), "rows": rows})
+    return groups
+
+
+################################################################################
+
+def compare_get_group_summary(group, min_test_n=COMPARE_SUMMARY_MIN_TEST_N):
+    """
+    Summarize a comparison group (from compare_get_combined_groups()) over
+    its combinations: per compared ID and metric the median value and the
+    number of combinations where the ID has the (unique) highest value
+    ("wins"), plus a paired test per metric (Wilcoxon signed-rank test for 2
+    IDs, Friedman test for >= 3 IDs), only if >= min_test_n combinations
+    (otherwise p-value None). Also median % shared motif hits per ID.
+
+    Returns dictionary: "n" (# combinations), "median" (ID -> metric ->
+    median), "wins" (ID -> metric -> count), "ties" (metric -> # combinations
+    without unique best ID), "pval" (metric -> p-value or None), "test"
+    (test name), "shared" (ID -> median % shared hits or None).
+
+    >>> rows = [{"values": {"a": {"m": v1}, "b": {"m": v2}}, "shared": {"a": 10.0, "b": None}} for v1, v2 in [(1, 2), (2, 3), (3, 5), (4, 4), (1, 3), (2, 6), (0, 1)]]
+    >>> s = compare_get_group_summary({"ids": ["a", "b"], "rows": rows}, min_test_n=6)
+    >>> s["n"], s["wins"]["b"]["m"], s["wins"]["a"]["m"], s["ties"]["m"], s["median"]["b"]["m"]
+    (7, 6, 0, 1, 3.0)
+    >>> s["test"], round(s["pval"]["m"], 4), s["shared"]
+    ('Wilcoxon signed-rank', 0.0312, {'a': 10.0, 'b': None})
+    >>> compare_get_group_summary({"ids": ["a", "b"], "rows": rows[:3]}, min_test_n=6)["pval"]["m"] is None
+    True
+
+    """
+    from scipy.stats import wilcoxon, friedmanchisquare
+    ids = group["ids"]
+    rows = group["rows"]
+    n = len(rows)
+    metrics = list(rows[0]["values"][ids[0]].keys()) if rows else []
+    metrics = [m for m in metrics if m not in ("c_regions", "c_uniq_motif_hits")]
+    summary = {"n": n, "median": {i: {} for i in ids}, "wins": {i: {} for i in ids},
+               "ties": {}, "pval": {}, "shared": {},
+               "test": "Wilcoxon signed-rank" if len(ids) == 2 else "Friedman"}
+    for m in metrics:
+        cols = {i: [r["values"][i][m] for r in rows] for i in ids}
+        ties = 0
+        for i in ids:
+            summary["median"][i][m] = float(np.median(cols[i]))
+            summary["wins"][i][m] = 0
+        for r in rows:
+            vals = [r["values"][i][m] for i in ids]
+            best = max(vals)
+            if vals.count(best) > 1:
+                ties += 1
+            else:
+                summary["wins"][ids[vals.index(best)]][m] += 1
+        summary["ties"][m] = ties
+        pval = None
+        if n >= min_test_n:
+            try:
+                if len(ids) == 2:
+                    diffs = [a - b for a, b in zip(cols[ids[0]], cols[ids[1]])]
+                    if any(d != 0 for d in diffs):
+                        pval = float(wilcoxon(cols[ids[0]], cols[ids[1]]).pvalue)
+                else:
+                    pval = float(friedmanchisquare(*[cols[i] for i in ids]).pvalue)
+            except ValueError:
+                pval = None
+            if pval is not None and not np.isfinite(pval):
+                pval = None
+        summary["pval"][m] = pval
+    for i in ids:
+        vals = [r["shared"][i] for r in rows if r["shared"][i] is not None]
+        summary["shared"][i] = float(np.median(vals)) if vals else None
+    return summary
+
+
+################################################################################
+
+def compare_get_best_id_colors(ids):
+    """
+    Get compared ID -> line color for the combined comparison plot
+    (categorical slots in fixed ID order; only for <= 3 IDs, otherwise
+    empty dictionary, i.e., all lines gray).
+
+    >>> compare_get_best_id_colors(["a", "b"])
+    {'a': '#257de0', 'b': '#f47230'}
+    >>> compare_get_best_id_colors(["a", "b", "c", "d"])
+    {}
+
+    """
+    slots = ["#257de0", "#f47230", "#00b894"]
+    if len(ids) > len(slots):
+        return {}
+    return {cid: slots[i] for i, cid in enumerate(ids)}
+
+
+################################################################################
+
+def create_compare_summary_plot_plotly(group, plot_out, id_type="Method ID",
+                                       include_plotlyjs="cdn",
+                                       full_html=False):
+    """
+    Plot comparison group values: one panel per metric, x = compared IDs,
+    one line per combination (RBP), colored by the ID with the highest
+    value in this combination (gray: tie or > 3 IDs). Lines are labeled
+    with the RBP ID at their right end (if <= 10 combinations).
+
+    """
+    from plotly.subplots import make_subplots
+    import plotly.graph_objects as go
+
+    ids = group["ids"]
+    rows = group["rows"]
+    id2color = compare_get_best_id_colors(ids)
+    gray = "#a0a0a0"
+    text1, text2 = "#191919", "#666666"
+    n_m = len(COMPARE_SUMMARY_METRICS)
+    fig = make_subplots(rows=1, cols=n_m, subplot_titles=[t for _, t in COMPARE_SUMMARY_METRICS],
+                        horizontal_spacing=0.08)
+    legend_shown = set()
+    for c, (m, m_title) in enumerate(COMPARE_SUMMARY_METRICS, start=1):
+        for r in rows:
+            vals = [r["values"][i][m] for i in ids]
+            best = max(vals)
+            best_id = ids[vals.index(best)] if vals.count(best) == 1 else None
+            color = id2color.get(best_id, gray) if best_id else gray
+            legend_name = ("highest: %s" %(best_id)) if (best_id and id2color) else "tie / other"
+            legend_rank = ids.index(best_id) + 1 if (best_id and id2color) else len(ids) + 1
+            end_label = r["label"].split(" (")[0] if len(rows) <= 10 else ""
+            hover = ["<b>%s</b><br>%s<br>%s: %s<br>%s: %.2f<br># regions: %i<br># motif hits: %i<extra></extra>"
+                     %(r["label"], r["comp_id"], id_type, i, m_title, r["values"][i][m],
+                       r["values"][i]["c_regions"], r["values"][i]["c_uniq_motif_hits"]) for i in ids]
+            show = legend_name not in legend_shown and (bool(id2color) or legend_name == "tie / other")
+            if show:
+                legend_shown.add(legend_name)
+            fig.add_trace(go.Scatter(x=ids, y=vals, mode="lines+markers+text" if end_label else "lines+markers",
+                                     text=[""] * (len(ids) - 1) + [end_label],
+                                     textposition="middle right", textfont=dict(color=text1, size=11),
+                                     cliponaxis=False, legendrank=legend_rank,
+                                     line=dict(color=color, width=2),
+                                     marker=dict(color=color, size=9, line=dict(color="#ffffff", width=2)),
+                                     name=legend_name, legendgroup=legend_name, showlegend=show,
+                                     hovertemplate=hover), row=1, col=c)
+        fig.update_yaxes(title_text=m_title, rangemode="tozero", row=1, col=c)
+    fig.update_xaxes(showgrid=False, tickfont=dict(color=text1), linecolor="#cccccc")
+    fig.update_yaxes(gridcolor="#eeeeee", tickfont=dict(color=text2), title_font=dict(color=text2, size=12), zeroline=False)
+    fig.update_annotations(font=dict(color=text1, size=13))
+    fig.update_layout(template="plotly_white", height=430, margin=dict(l=60, r=60, t=50, b=60),
+                      font=dict(family="Arial", color=text1),
+                      legend=dict(orientation="h", yanchor="top", y=-0.15, xanchor="left", x=0, font=dict(color=text1)),
+                      hoverlabel=dict(bgcolor="#ffffff", font=dict(color=text1)))
+    fig.write_html(plot_out, full_html=full_html, include_plotlyjs=include_plotlyjs)
+
+
+################################################################################
+
+def compare_get_summary_md(groups, comp_type, plots_out_folder, plots_folder,
+                           include_plotlyjs="cdn", plotly_js_mode=1,
+                           comb_tsv="combined_comparison_stats.rbpbench_compare.tsv"):
+    """
+    Get combined comparison summary markdown/HTML for method or data ID
+    comparison groups (comp_type: "method" or "data").
+
+    """
+    id_type = "Method ID" if comp_type == "method" else "Data ID"
+    mdtext = ""
+    for g_idx, group in enumerate(groups, start=1):
+        ids = group["ids"]
+        s = compare_get_group_summary(group)
+        ids_str = ", ".join(ids)
+        mdtext += """
+### %s comparison: %s
+
+**Table:** Combined statistics over %i combinations (%s) comparing %s IDs %s. 
+For each %s ID: median of the per-combination values, and in how many combinations the ID has the highest value (wins). 
+""" %(id_type.split()[0], ids_str, s["n"], ", ".join(r["label"] for r in group["rows"]), comp_type, ids_str, comp_type)
+
+        if s["n"] >= COMPARE_SUMMARY_MIN_TEST_N:
+            mdtext += "Paired test over combinations (%s test): p-values below the table.\n" %(s["test"])
+        else:
+            mdtext += "No paired test (%s test) is performed, since there are fewer than %i combinations (too few for a meaningful p-value; e.g. the Wilcoxon signed-rank test cannot reach p < 0.05 with < 6 pairs). Compare the win counts instead.\n" %(s["test"], COMPARE_SUMMARY_MIN_TEST_N)
+        mdtext += "\n"
+
+        mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.9;">' + "\n"
+        mdtext += "<thead>\n<tr>\n<th>%s</th>\n" %(id_type)
+        for _, m_title in COMPARE_SUMMARY_METRICS:
+            mdtext += "<th>%s (median)</th>\n<th>%s (wins)</th>\n" %(m_title, m_title)
+        mdtext += "<th>% shared motif hits (median)</th>\n</tr>\n</thead>\n<tbody>\n"
+        sort_m = COMPARE_SUMMARY_METRICS[0][0]
+        for cid in sorted(ids, key=lambda x: -s["median"][x][sort_m]):
+            mdtext += "<tr>\n<td>%s</td>\n" %(cid)
+            for m, _ in COMPARE_SUMMARY_METRICS:
+                mdtext += "<td>%.2f</td>\n<td>%i / %i</td>\n" %(s["median"][cid][m], s["wins"][cid][m], s["n"])
+            sh = s["shared"][cid]
+            mdtext += "<td>%s</td>\n</tr>\n" %("-" if sh is None else "%.1f" %(sh))
+        mdtext += "</tbody>\n</table>\n"
+
+        if s["n"] >= COMPARE_SUMMARY_MIN_TEST_N:
+            p_strs = []
+            for m, m_title in COMPARE_SUMMARY_METRICS:
+                p = s["pval"][m]
+                p_strs.append("%s: %s" %(m_title, "-" if p is None else "%.3g" %(p)))
+            mdtext += "\n**%s test p-values:** %s.\n" %(s["test"], "; ".join(p_strs))
+        ties_str = ", ".join("%s: %i" %(t, s["ties"][m]) for m, t in COMPARE_SUMMARY_METRICS if s["ties"][m])
+        if ties_str:
+            mdtext += "\nCombinations without a unique highest value (ties, not counted as wins): %s.\n" %(ties_str)
+
+        mdtext += "\nColumn IDs have the following meanings: "
+        mdtext += "**%s** &rarr; compared %s ID, " %(id_type, comp_type)
+        mdtext += "**# motif hits per 1000 nt** &rarr; number of unique motif hits over 1000 nt of called input region size (normalized for region number and length, therefore the most suitable metric for ranking; table is sorted by its median), "
+        mdtext += "**% regions with motifs** &rarr; percentage of input regions with motif hits (depends on region length: longer regions more often contain a motif hit), "
+        mdtext += "**% motif nucleotides** &rarr; percentage of unique motif nucleotides over effective input region size, "
+        mdtext += "**(median)** &rarr; median over combinations, **(wins)** &rarr; number of combinations in which the ID has the highest value, "
+        mdtext += "**% shared motif hits** &rarr; percentage of the ID's unique motif hits that are also found for any other compared ID (median over combinations, see Venn diagrams above).\n"
+        mdtext += "\n&nbsp;\n"
+
+        plot_name = "compare_summary.%s.%i.plotly.html" %(comp_type, g_idx)
+        plot_out = os.path.join(plots_out_folder, plot_name)
+        create_compare_summary_plot_plotly(group, plot_out, id_type=id_type,
+                                           include_plotlyjs=include_plotlyjs,
+                                           full_html=(plotly_js_mode not in [5, 6, 7]))
+        if plotly_js_mode in [5, 6, 7]:
+            js_code = read_file_content_into_str_var(plot_out)
+            mdtext += js_code.replace("height:100%; width:100%;", "height:450px; width:1100px;") + "\n"
+        else:
+            mdtext += '<div>\n<iframe src="%s" width="1120" height="500" style="border: none;"></iframe>\n</div>\n' %(os.path.join(plots_folder, plot_name))
+        id2color = compare_get_best_id_colors(ids)
+        color_info = "Lines are colored by the %s ID with the highest value in the respective combination (gray: tie)." %(comp_type) if id2color else "Lines are gray (> 3 compared IDs)."
+        mdtext += """
+
+**Figure:** Per-combination values for the compared %s IDs (%s), one panel per metric. Each line connects the values of one combination (RBP) 
+over the compared IDs (labeled at the right end), i.e., lines going in the same direction mean a consistent difference. %s 
+Hover over points for details (median values: see table). Per-combination values are stored in *%s*.
+
+&nbsp;
+
+""" %(comp_type, ids_str, color_info, comb_tsv)
+    return mdtext
+
+
+################################################################################
+
+def compare_write_combined_tsv(method_groups, data_groups, out_tsv):
+    """
+    Write per-combination values of combined comparison groups to TSV.
+
+    """
+    header = ["comparison_type", "compared_ids", "combined_id", "compared_id", "c_regions", "c_uniq_motif_hits"]
+    header += [m for m, _ in COMPARE_SUMMARY_METRICS] + ["perc_shared_motif_hits"]
+    with open(out_tsv, "w") as f:
+        f.write("\t".join(header) + "\n")
+        for comp_type, groups in [("method", method_groups), ("data", data_groups)]:
+            for group in groups:
+                for r in group["rows"]:
+                    for cid in group["ids"]:
+                        v = r["values"][cid]
+                        sh = r["shared"][cid]
+                        row = [comp_type, ",".join(group["ids"]), r["comp_id"], cid, str(v["c_regions"]), str(v["c_uniq_motif_hits"])]
+                        row += ["%.4g" %(v[m]) for m, _ in COMPARE_SUMMARY_METRICS]
+                        row += ["-" if sh is None else "%.2f" %(sh)]
+                        f.write("\t".join(row) + "\n")
+
+
+################################################################################
+
 def compare_generate_html_report(args,
                                  compare_methods_dic, compare_datasets_dic,
                                  rbp_stats_dic, motif_stats_dic,
                                  benchlib_path,
                                  html_report_out="report.rbpbench_compare.html",
                                  plots_subfolder="html_plots",
-                                 float_toc=True):
+                                 float_toc=True,
+                                 method_groups=None,
+                                 data_groups=None,
+                                 comb_tsv="combined_comparison_stats.rbpbench_compare.tsv"):
     """
     Create comparison statistics and HTML report.
 
@@ -42395,6 +42757,35 @@ def compare_generate_html_report(args,
         js_code = read_file_content_into_str_var(sorttable_js_path)
         sorttable_js_html = "<script>\n" + js_code + "\n</script>\n"
 
+    # plotly .js (for combined comparison summary plots).
+    plotly_js_mode = getattr(args, "plotly_js_mode", 1)
+    include_plotlyjs = "cdn"
+    plotly_js_html = ""
+    plotly_js_path = os.path.join(benchlib_path, "content", "plotly-2.20.0.min.js")
+    assert os.path.exists(plotly_js_path), "plotly .js %s not found" %(plotly_js_path)
+    if plotly_js_mode == 2:
+        include_plotlyjs = plotly_js_path
+    elif plotly_js_mode == 3:
+        shutil.copy(plotly_js_path, plots_out_folder)
+        include_plotlyjs = "plotly-2.20.0.min.js"
+    elif plotly_js_mode == 4:
+        include_plotlyjs = True
+    elif plotly_js_mode == 5:
+        plotly_js_html = '<script src="https://cdn.plot.ly/plotly-2.25.2.min.js"></script>' + "\n"
+        include_plotlyjs = False
+    elif plotly_js_mode == 6:
+        shutil.copy(plotly_js_path, plots_out_folder)
+        plotly_js_html = '<script src="' + os.path.join(plots_folder, "plotly-2.20.0.min.js") + '"></script>' + "\n"
+        include_plotlyjs = False
+    elif plotly_js_mode == 7:
+        plotly_js_html = "<script>\n" + read_file_content_into_str_var(plotly_js_path) + "\n</script>\n"
+        include_plotlyjs = False
+
+    if method_groups is None:
+        method_groups = []
+    if data_groups is None:
+        data_groups = []
+
     # Logo path.
     logo_path_html = os.path.join(plots_folder, "logo.png")
     if not os.path.exists(logo_path_html):
@@ -42432,6 +42823,7 @@ def compare_generate_html_report(args,
     }
 <!-- toc-style -->
 </style>
+%s
 
 </head>
 
@@ -42442,7 +42834,7 @@ def compare_generate_html_report(args,
 
 <body>
 <!-- toc-panel -->
-""" %(logo_path_html)
+""" %(plotly_js_html, logo_path_html)
 
     # HTML tail section.
     html_tail = """
@@ -42482,6 +42874,9 @@ by RBPBench (%s, rbpbench compare):
         tab_id = "data-%i" %(idx)
         data_ids_dic[comp_id] = tab_id
         mdtext += "- [%s data ID comparison](#%s)\n" %(comp_id, tab_id)
+
+    if method_groups or data_groups:
+        mdtext += "- [Combined comparison summary](#compare-summary)\n"
 
     # Floating table of contents (based on above table of contents entries).
     toc_style_html = ""
@@ -42722,6 +43117,28 @@ Any given motif hit can either be found only in one dataset, or be common to any
 
 """ %(c_data_ids, data_ids_str, comp_id)
 
+
+    """
+    Combined comparison summary (over combinations comparing the same IDs).
+
+    """
+
+    if method_groups or data_groups:
+        mdtext += """
+## Combined comparison summary ### {#compare-summary}
+
+This section combines the results of the comparisons above which compare the same method IDs (or the same data IDs) 
+for different combinations (e.g. different RBPs), to see whether one method (or dataset type) performs consistently better. 
+Note that the metrics depend on the motifs of the respective RBP, so absolute values differ between combinations; 
+the per-combination direction (wins, lines in the plot) is therefore more informative than the medians.
+
+"""
+        mdtext += compare_get_summary_md(method_groups, "method", plots_out_folder, plots_folder,
+                                         include_plotlyjs=include_plotlyjs, plotly_js_mode=plotly_js_mode,
+                                         comb_tsv=comb_tsv)
+        mdtext += compare_get_summary_md(data_groups, "data", plots_out_folder, plots_folder,
+                                         include_plotlyjs=include_plotlyjs, plotly_js_mode=plotly_js_mode,
+                                         comb_tsv=comb_tsv)
 
     """
     Method comparisons.

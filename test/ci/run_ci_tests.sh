@@ -146,6 +146,15 @@ fi
 run_step "rbpbench compare"
 rbpbench compare --in batch_out --out compare_out
 check_file compare_out/report.rbpbench_compare.html
+# Combined comparison summary: same two method IDs for two RBPs (PUM1, PUM2).
+printf "PUM1\tmethod_a\tk562_eclip\t%s\n" "${PUM1_BED}" > batch_cmp_in.txt
+printf "PUM1\tmethod_b\tk562_eclip\t%s\n" "${PUM2_BED}" >> batch_cmp_in.txt
+printf "PUM2\tmethod_a\tk562_eclip\t%s\n" "${PUM2_BED}" >> batch_cmp_in.txt
+printf "PUM2\tmethod_b\tk562_eclip\t%s\n" "${PUM1_BED}" >> batch_cmp_in.txt
+rbpbench batch --bed batch_cmp_in.txt --genome "${GENOME}" --ext 10 --out batch_cmp_out
+rbpbench compare --in batch_cmp_out --out compare_cmp_out
+check_file compare_cmp_out/combined_comparison_stats.rbpbench_compare.tsv
+grep -q "Combined comparison summary" compare_cmp_out/report.rbpbench_compare.html || { echo "TEST FAILED: combined comparison summary missing in compare report"; exit 1; }
 
 
 run_step "rbpbench enmo"

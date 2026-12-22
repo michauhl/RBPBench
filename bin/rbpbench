@@ -1504,6 +1504,12 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Also output .png plots as .pdf in plotting subfolder (default: False)")
+    p_c.add_argument("--plotly-js-mode",
+                   dest="plotly_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3, 4, 5, 6, 7],
+                   help = "Define how to provide plotly .js file (for combined comparison summary plots). 1: use online version via \"cdn\" (requires internet connection). 2: link to packaged plotly .js file. 3: copy plotly .js file to plots output folder. 4: include plotly .js code in plotly HTML. 5: put web version link and plotly plot codes into main HTML. 6: put local version link and plotly plot codes in main HTML. 7: put plotly js and plotly plot codes into main HTML! (default: 1)")
     p_c.add_argument("--sort-js-mode",
                    dest="sort_js_mode",
                    type=int,
@@ -29574,6 +29580,16 @@ def main_compare(args):
     plots_subfolder = "html_report_plots"
     benchlib_path = os.path.dirname(benchlib.__file__)
 
+    # Combined comparison summary (comparisons of the same method / data IDs over >= 2 combinations).
+    method_groups = benchlib.compare_get_combined_groups(compare_methods_dic, rbp_stats_dic, motif_stats_dic)
+    data_groups = benchlib.compare_get_combined_groups(compare_datasets_dic, rbp_stats_dic, motif_stats_dic)
+    comb_stats_tsv_out = None
+    if method_groups or data_groups:
+        print("# of combined method comparison groups (>= 2 combinations): %i" %(len(method_groups)))
+        print("# of combined data comparison groups (>= 2 combinations):   %i" %(len(data_groups)))
+        comb_stats_tsv_out = os.path.join(args.out_folder, "combined_comparison_stats.rbpbench_compare.tsv")
+        benchlib.compare_write_combined_tsv(method_groups, data_groups, comb_stats_tsv_out)
+
     # Generate report.
     benchlib.compare_generate_html_report(args,
                                           compare_methods_dic,
@@ -29581,7 +29597,9 @@ def main_compare(args):
                                           rbp_stats_dic, motif_stats_dic,
                                           benchlib_path,
                                           html_report_out=html_report_out,
-                                          plots_subfolder=plots_subfolder)
+                                          plots_subfolder=plots_subfolder,
+                                          method_groups=method_groups,
+                                          data_groups=data_groups)
 
     """
     Output comparison stats.
@@ -29755,6 +29773,8 @@ def main_compare(args):
     print("Comparison stats .tsv:\n%s" %(comp_stats_tsv_out))
     print("Motif hit stats .tsv:\n%s" %(motif_hits_tsv_out))
     print("Motif hits .bed:\n%s" %(motif_hits_bed_out))
+    if comb_stats_tsv_out:
+        print("Combined comparison stats .tsv:\n%s" %(comb_stats_tsv_out))
     print("Motif search comparison report .html:\n%s" %(html_report_out))
     print("")
 
