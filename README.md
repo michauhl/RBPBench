@@ -839,13 +839,35 @@ The resulting visualizations (stored in `searchlong_test_ddx3x_out/motif_plots.r
 
 **Fig. 16**: Genomic region annotations for DDX3X motif hits (standard vs normalized), produced by `rbpbench searchlong`. 
 **a:** Genomic region annotations (standard, i.e., not normalized by annotation region lengths found in the input regions).
-**b:** Genomic region annotations (normalized by annotation region lengths found in the input regions).
+**b:** Genomic region annotations (normalized by annotation region lengths found in the input regions, shown as stacked bars in earlier RBPBench versions).
 
 We can see that almost all DDX3X motif hits are located in intron regions (**Fig. 16a**). 
 However, this does not tell us much about the prevalence of the motifs in certain regions, as the length of 
 intron annotations is much longer than the length of exon annotations in the input regions.
 For this we can look at the normalized annotations (**Fig. 16b**): now we can clearly see that the DDX3X 
 motifs have a strong prevalence in 5'UTR regions, in agreement with the **Fig. 14** results.
+
+#### searchlong motif hit density statistics
+
+With `--gtf`, `rbpbench searchlong` reports the normalized annotation counts as motif hit densities 
+(motif hits per 1,000 nt of each annotation in the searched regions, overlapping input regions merged, 
+motif hit center position defines the annotation). For each RBP, the HTML report contains:
+
+- **Annotation density plot + table**: hits / kb per annotation (5'UTR, CDS, 3'UTR, lncRNA, intron, unassigned genic, intergenic, ...) with 95% confidence intervals and the percentage of regions with hits (all annotations and motifs in `annotation_hit_density_stats.tsv`). Bars share a common baseline, so densities of all annotations and motifs can be compared directly. Confidence intervals treat the searched regions (e.g., genes) as independent units (delta method on region-level hit counts), since motif hits are strongly clustered by gene: in a test with 300 genes, intronic PUM2 CIs were ~8 times wider than simple Poisson CIs. CIs and p-values are only reported if &ge; 5 regions contain the annotation, so for the two-region example above, only densities are given.
+- **Annotation rate ratios** relative to CDS (or intron if there is no CDS), with 95% CI and corrected p-values (`annotation_rate_ratios.tsv`).
+- **Intron class densities**: first intron vs other introns, and intron length classes (&lt; 1 kb, 1&ndash;10 kb, &gt; 10 kb) (`intron_class_hit_density_stats.tsv`).
+- **Landmark profiles**: hits / kb at the region 5' and 3' ends and around 5' and 3' splice sites of the selected transcripts (window `--lm-ext`, default &plusmn;300 nt, bin size `--lm-bin`, default 10 nt, `landmark_profiles.tsv`). E.g., for QKI motifs, a peak ~25 nt upstream of 3' splice sites (branch point region) becomes visible.
+- The motif hit statistics table additionally includes hits / kb, % regions with hits, and hits / kb per main annotation.
+
+As for `rbpbench searchlongrna`, densities are not corrected for sequence composition by default. Introns and 3'UTRs are AU-rich, 
+while 5'UTRs and CDS are GC-rich, so GC-rich motifs are expected to be denser in exons, and AU-rich motifs in introns and 3'UTRs. 
+Optionally, `--bg-shuffle <n>` searches `n` shuffled copies of each searched region, with each annotation segment (exon parts, introns, intergenic parts) 
+shuffled separately (dinucleotide frequencies preserved by default, `--bg-shuffle-k`). This adds expected densities, O/E ratios, 
+composition-corrected rate ratios, and expected landmark profiles. In a test with 300 randomly selected genes (17.3 Mb, PUM2, DDX3X, QKI), 
+DDX3X motif hits were 7.7 times denser in 5'UTRs than in introns (2.88 vs 0.38 hits / kb), but O/E values were similar (2.34 vs 1.52), 
+i.e., the 5'UTR preference is mostly explained by sequence composition. QKI motifs were depleted relative to the shuffled sequences in introns 
+and 3'UTRs (O/E 0.77 and 0.64). Searching the shuffled copies increased the run time from 33 to 42 sec in this test. 
+To test for motif enrichment in specific regions (e.g. genes) rather than annotations, see `rbpbench sponge`.
 
 
 
@@ -1148,7 +1170,8 @@ Note that regex search is also possible in
 the other search modes, e.g. combined with the database sequence and structure motifs.
 `rbpbench searchlong` allows searching long genomic regions for RBP motifs and visualize 
 motif prevalences in genomic regions (e.g. whether a motif tends to occur more often in introns, 
-5'UTRs, 3'UTRs, etc.).
+5'UTRs, 3'UTRs, etc., as motif hit densities with confidence intervals, rate ratios, intron class densities, 
+and splice site profiles, optionally corrected for sequence composition via `--bg-shuffle`).
 `rbpbench searchrna` enables RBP motif search in transcript regions, i.e., in spliced transcripts, 
 which can be useful for studying e.g. RBP binding on mRNAs.
 Transcript IDs in `--in` (column 1) need to match the `--gtf` transcript IDs. If they contain version numbers 

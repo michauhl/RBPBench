@@ -191,6 +191,22 @@ rbpbench searchrna --in "${TR_BED}" --genome "${GENOME}" --gtf "${GTF}" \
 check_file searchrna_out/motif_hits.rbpbench_searchrna.bed
 
 
+run_step "searchlong annotation statistics (densities, rate ratios, intron classes, landmarks, shuffled background)"
+CHR22=$(grep -m1 "^>" genome.fa | sed 's/^>//; s/ .*//')
+printf "%s\t19000000\t19600000\tlong1\t0\t+\n%s\t20000000\t20500000\tlong2\t0\t-\n%s\t20400000\t20700000\tlong3\t0\t-\n" "${CHR22}" "${CHR22}" "${CHR22}" > long_regions.bed
+rbpbench searchlong --in long_regions.bed --genome "${GENOME}" --gtf "${GTF}" --rbps PUM2 QKI SLBP --regex TGTA.ATA \
+    --bg-shuffle 1 --out searchlong_out
+check_file searchlong_out/annotation_hit_density_stats.tsv
+check_file searchlong_out/annotation_rate_ratios.tsv
+check_file searchlong_out/intron_class_hit_density_stats.tsv
+check_file searchlong_out/landmark_profiles.tsv
+check_file searchlong_out/html_motif_plots/annotation_density_plot.PUM2.png
+check_file searchlong_out/html_motif_plots/landmark_profiles.PUM2.png
+grep -q "O/E (95% CI)" searchlong_out/motif_plots.rbpbench_searchlong.html || { echo "TEST FAILED: O/E column missing in searchlong report"; exit 1; }
+rbpbench searchlong --in long_regions.bed --genome "${GENOME}" --rbps PUM2 --out searchlong_nogtf_out
+check_file searchlong_nogtf_out/annotation_hit_density_stats.tsv
+
+
 run_step "searchlongrna mRNA region statistics (densities, rate ratios, landmarks, shuffled background)"
 rbpbench searchlongrna --genome "${GENOME}" --gtf "${GTF}" --rbps PUM2 SLBP --regex TGTA.ATA \
     --mrna-only --bg-shuffle 1 --mrna-profile-mode 2 --out searchlongrna_mrna_out

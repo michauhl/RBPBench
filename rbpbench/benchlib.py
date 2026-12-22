@@ -29865,8 +29865,10 @@ SLR_MRNA_REGIONS = ["5'UTR", "CDS", "3'UTR"]
 # Region pairs for region rate ratios (region index a vs b).
 SLR_REGION_PAIRS = [(2, 1), (0, 1), (2, 0)]
 
-# mRNA landmarks: (landmark ID, landmark description).
-SLR_LANDMARKS = [("start", "start codon"), ("stop", "stop codon"), ("end", "transcript 3' end")]
+# mRNA landmarks: (landmark ID, landmark description, side), side:
+# "both": up- and downstream, "up": only upstream (offset < 0), "down":
+# only downstream (offset >= 0).
+SLR_LANDMARKS = [("start", "start codon", "both"), ("stop", "stop codon", "both"), ("end", "transcript 3' end", "up")]
 
 
 ################################################################################
@@ -29971,6 +29973,10 @@ class SlrHitStats:
         self.L = np.array([tid2regl_dic[tid] for tid in self.tids], dtype=float)
         self.n_reg = self.L.shape[1]
         self.is_mrna = self.n_reg == 3
+        self.reg_names = SLR_MRNA_REGIONS if self.is_mrna else ["transcript"]
+        self.all_name = "transcript"
+        self.pairs = SLR_REGION_PAIRS if self.is_mrna else []
+        self.landmarks = SLR_LANDMARKS if self.is_mrna else []
         self.weight = 1.0 / n_copies
         self.n_copies = n_copies
         self.counts = {}  # key -> {tid_idx: np.array(n_reg)}
@@ -30056,6 +30062,343 @@ class SlrHitStats:
 
 ################################################################################
 
+# searchlong landmarks (see SLR_LANDMARKS for format).
+SL_LANDMARKS = [("reg_start", "region 5' end", "down"), ("ss5", "5' splice site", "both"),
+                ("ss3", "3' splice site", "both"), ("reg_end", "region 3' end", "up")]
+
+# Annotations treated as non-exonic for splice site landmark detection.
+SL_NON_EXONIC_ANNOTS = ["intron", "intergenic", "unassigned genic"]
+
+# Intron classes (intron position, intron length) for searchlong statistics.
+SL_INTRON_POS_CLASSES = ["first intron", "other introns"]
+SL_INTRON_LEN_CLASSES = ["intron < 1 kb", "intron 1-10 kb", "intron > 10 kb"]
+
+
+################################################################################
+
+def sl_merge_regions(regions):
+    """
+    Merge overlapping / adjacent regions on same chromosome + strand.
+    regions: list of (chr_id, start, end, strand) (0-based, half-open).
+
+    >>> sl_merge_regions([("c1", 0, 10, "+"), ("c1", 5, 20, "+"), ("c1", 5, 8, "-"), ("c1", 30, 40, "+")])
+    [('c1', 0, 20, '+'), ('c1', 30, 40, '+'), ('c1', 5, 8, '-')]
+
+    """
+    by_cs = {}
+    for chr_id, s, e, strand in regions:
+        by_cs.setdefault((chr_id, strand), []).append((s, e))
+    merged = []
+    for (chr_id, strand) in sorted(by_cs, key=lambda x: (x[0], x[1] != "+")):
+        cur_s, cur_e = None, None
+        for s, e in sorted(by_cs[(chr_id, strand)]):
+            if cur_s is None:
+                cur_s, cur_e = s, e
+            elif s <= cur_e:
+                cur_e = max(cur_e, e)
+            else:
+                merged.append((chr_id, cur_s, cur_e, strand))
+                cur_s, cur_e = s, e
+        merged.append((chr_id, cur_s, cur_e, strand))
+    return merged
+
+
+################################################################################
+
+def sl_get_region_segments(eff_regions, annot_bed=None):
+    """
+    Split effective (merged) regions into consecutive annotation segments
+    (in region 5'->3' orientation). Region parts not covered by annot_bed
+    (BED with column 4 "annot;tr_id", e.g. intron_exon_gene_regions BED)
+    become "intergenic" segments. Overlapping annotation parts on the same
+    strand are clipped (first annotation by start position kept).
+    "gene" annotation is renamed to "unassigned genic".
+    Without annot_bed, each region is one segment with annotation "region".
+
+    Return list of segment lists, one per region, segment format:
+    [seg_len, annot, tr_id, gen_s, gen_e] (genomic 0-based half-open).
+
+    """
+    annot_dic = {}
+    if annot_bed:
+        with open(annot_bed) as f:
+            for line in f:
+                cols = line.rstrip("\n").split("\t")
+                if len(cols) < 6:
+                    continue
+                annot_info = cols[3].split(";")
+                annot = annot_info[0]
+                tr_id = annot_info[1] if len(annot_info) > 1 else "-"
+                if annot == "gene":
+                    annot = "unassigned genic"
+                annot_dic.setdefault((cols[0], cols[5]), []).append((int(cols[1]), int(cols[2]), annot, tr_id))
+        for k in annot_dic:
+            annot_dic[k].sort()
+    starts_dic = {k: [a[0] for a in v] for k, v in annot_dic.items()}
+
+    segs_list = []
+    for chr_id, reg_s, reg_e, strand in eff_regions:
+        segs = []
+        if not annot_bed:
+            segs = [[reg_e - reg_s, "region", "-", reg_s, reg_e]]
+        else:
+            annots = annot_dic.get((chr_id, strand), [])
+            starts = starts_dic.get((chr_id, strand), [])
+            # Annotations possibly overlapping region (sorted by start, max annotation length unknown, so scan back).
+            i = bisect_left(starts, reg_e)
+            cand = []
+            j = i - 1
+            while j >= 0:
+                a_s, a_e, annot, tr_id = annots[j]
+                if a_e > reg_s:
+                    cand.append((max(a_s, reg_s), min(a_e, reg_e), annot, tr_id))
+                # Annotations are non-overlapping for most part, stop if far away (up to 5 Mb genes).
+                if a_s < reg_s - 5000000:
+                    break
+                j -= 1
+            cand.sort()
+            pos = reg_s
+            for a_s, a_e, annot, tr_id in cand:
+                a_s = max(a_s, pos)
+                if a_e <= a_s:
+                    continue
+                if a_s > pos:
+                    segs.append([a_s - pos, "intergenic", "-", pos, a_s])
+                segs.append([a_e - a_s, annot, tr_id, a_s, a_e])
+                pos = a_e
+            if pos < reg_e:
+                segs.append([reg_e - pos, "intergenic", "-", pos, reg_e])
+            if strand == "-":
+                segs = segs[::-1]
+        segs_list.append(segs)
+    return segs_list
+
+
+################################################################################
+
+def sl_get_intron_classes(seg, tid2tio_dic):
+    """
+    Get intron position class index (SL_INTRON_POS_CLASSES) and length class
+    index (SL_INTRON_LEN_CLASSES) for an intron segment
+    [seg_len, "intron", tr_id, gen_s, gen_e], based on the transcript intron
+    containing the segment. Return (-1, -1) if not found.
+
+    """
+    tr_id = seg[2]
+    if not tid2tio_dic or tr_id not in tid2tio_dic:
+        return -1, -1
+    tio = tid2tio_dic[tr_id]
+    exons = tio.exon_coords  # 1-based, transcript order.
+    mid = (seg[3] + seg[4]) // 2 + 1  # 1-based.
+    for i in range(len(exons) - 1):
+        a = exons[i]
+        b = exons[i + 1]
+        if tio.tr_pol == "+":
+            in_s, in_e = a[1] + 1, b[0] - 1
+        else:
+            in_s, in_e = b[1] + 1, a[0] - 1
+        if in_s <= mid <= in_e:
+            in_len = in_e - in_s + 1
+            pos_c = 0 if i == 0 else 1
+            len_c = 0 if in_len < 1000 else (1 if in_len <= 10000 else 2)
+            return pos_c, len_c
+    return -1, -1
+
+
+################################################################################
+
+class _SegGroupView:
+    """
+    View on SegHitStats counts for a segment grouping (e.g. intron classes),
+    usable with slr_region_stats().
+    """
+    def __init__(self, L, counts, reg_names, all_name, pairs):
+        self.L = L
+        self.counts = counts
+        self.n_reg = L.shape[1]
+        self.reg_names = reg_names
+        self.all_name = all_name
+        self.pairs = pairs
+        self.is_mrna = False
+
+    def get_counts(self, key):
+        c = np.zeros(self.L.shape)
+        for uidx, arr in self.counts.get(key, {}).items():
+            c[uidx] = arr
+        return c
+
+
+class SegHitStats:
+    """
+    Collect motif hit counts per region (unit, e.g. merged input region /
+    gene) and annotation, plus landmark profiles (region ends, splice sites)
+    for keys (RBP IDs, motif IDs). Positions are 0-based region positions
+    (region 5'->3' orientation).
+
+    unit_segs:
+        unit ID -> list of segments [seg_len, annot, ...] (consecutive,
+        5'->3' orientation).
+    reg_names:
+        Annotation names (columns). Annotations not in reg_names are ignored.
+    seg_groups:
+        Optional additional segment groupings: list of
+        (group_names, unit ID -> list of group index per segment (-1: none)).
+
+    >>> segs = {"u1": [[10, "CDS"], [20, "intron"], [10, "CDS"]], "u2": [[40, "intron"]]}
+    >>> s = SegHitStats(segs, ["CDS", "intron"], lm_ext=10, lm_bin=5)
+    >>> s.add_hit(["R"], "u1", 12)
+    >>> s.add_hit(["R"], "u1", 35)
+    >>> s.add_hit(["R"], "u2", 0)
+    >>> s.get_counts("R").tolist()
+    [[1.0, 1.0], [0.0, 1.0]]
+    >>> s.lm["R"].tolist()
+    [[0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.0]]
+    >>> s.ss_pos[0]
+    ([10], [30])
+
+    """
+
+    def __init__(self, unit_segs, reg_names,
+                 seg_groups=None,
+                 ref_annot=None,
+                 lm_ext=200,
+                 lm_bin=10,
+                 n_copies=1):
+        self.units = list(unit_segs)
+        self.uid2idx = {u: i for i, u in enumerate(self.units)}
+        self.reg_names = list(reg_names)
+        self.n_reg = len(self.reg_names)
+        self.all_name = "all"
+        self.is_mrna = False
+        reg2idx = {r: i for i, r in enumerate(self.reg_names)}
+        self.weight = 1.0 / n_copies
+        self.L = np.zeros((len(self.units), self.n_reg))
+        self.seg_ends = []
+        self.seg_reg = []
+        self.unit_len = []
+        self.ss_pos = []  # per unit: (5'ss positions, 3'ss positions).
+        for uidx, u in enumerate(self.units):
+            ends = []
+            regs = []
+            pos = 0
+            ss5 = []
+            ss3 = []
+            prev_exonic = None
+            for seg in unit_segs[u]:
+                seg_len, annot = seg[0], seg[1]
+                r = reg2idx.get(annot, -1)
+                if r >= 0:
+                    self.L[uidx][r] += seg_len
+                exonic = annot not in SL_NON_EXONIC_ANNOTS
+                if prev_exonic is not None:
+                    if prev_exonic and annot == "intron":
+                        ss5.append(pos)
+                    elif prev_exonic is False and exonic and prev_annot == "intron":
+                        ss3.append(pos)
+                prev_exonic = exonic
+                prev_annot = annot
+                pos += seg_len
+                ends.append(pos)
+                regs.append(r)
+            self.seg_ends.append(ends)
+            self.seg_reg.append(regs)
+            self.unit_len.append(pos)
+            self.ss_pos.append((ss5, ss3))
+        # Rate ratio pairs: each annotation vs reference annotation.
+        self.pairs = []
+        if ref_annot in reg2idx:
+            b = reg2idx[ref_annot]
+            self.pairs = [(a, b) for a in range(self.n_reg) if a != b]
+        self.counts = {}
+        # Additional groupings.
+        self.groups = []
+        for group_names, unit2gidx in (seg_groups or []):
+            gL = np.zeros((len(self.units), len(group_names)))
+            for uidx, u in enumerate(self.units):
+                for seg, g in zip(unit_segs[u], unit2gidx[u]):
+                    if g >= 0:
+                        gL[uidx][g] += seg[0]
+            self.groups.append({"names": list(group_names), "L": gL, "seg_g": [unit2gidx[u] for u in self.units], "counts": {}})
+        self.landmarks = SL_LANDMARKS
+        self.lm_ext = lm_ext
+        self.lm_bin = lm_bin
+        self.lm_nbins = (2 * lm_ext) // lm_bin
+        self.lm = {}
+
+    def add_hit(self, keys, unit, pos):
+        uidx = self.uid2idx[unit]
+        ends = self.seg_ends[uidx]
+        seg_idx = bisect_right(ends, pos)
+        if seg_idx >= len(ends):
+            seg_idx = len(ends) - 1
+        r = self.seg_reg[uidx][seg_idx]
+        # Landmark offsets.
+        lm_hits = []
+        ext = self.lm_ext
+        u_len = self.unit_len[uidx]
+        for lm_idx, anchors in enumerate([[0], self.ss_pos[uidx][0], self.ss_pos[uidx][1], [u_len]]):
+            lo = bisect_left(anchors, pos - ext + 1)
+            hi = bisect_right(anchors, pos + ext)
+            for a in anchors[lo:hi]:
+                d = pos - a
+                if -ext <= d < ext:
+                    lm_hits.append((lm_idx, (d + ext) // self.lm_bin))
+        for key in keys:
+            if key not in self.counts:
+                self.counts[key] = {}
+                self.lm[key] = np.zeros((len(self.landmarks), self.lm_nbins))
+            if r >= 0:
+                if uidx not in self.counts[key]:
+                    self.counts[key][uidx] = np.zeros(self.n_reg)
+                self.counts[key][uidx][r] += self.weight
+            for grp in self.groups:
+                g = grp["seg_g"][uidx][seg_idx]
+                if g >= 0:
+                    gc = grp["counts"].setdefault(key, {})
+                    if uidx not in gc:
+                        gc[uidx] = np.zeros(len(grp["names"]))
+                    gc[uidx][g] += self.weight
+            for lm_idx, b in lm_hits:
+                self.lm[key][lm_idx][b] += self.weight
+
+    def get_counts(self, key):
+        c = np.zeros(self.L.shape)
+        for uidx, arr in self.counts.get(key, {}).items():
+            c[uidx] = arr
+        return c
+
+    def group_view(self, g_idx):
+        grp = self.groups[g_idx]
+        n = len(grp["names"])
+        return _SegGroupView(grp["L"], grp["counts"], grp["names"], "all introns", [(a, 0) for a in range(1, n)])
+
+    def get_lm_coverage(self):
+        """
+        Number of region nucleotides covering each landmark profile bin.
+        """
+        cov = np.zeros((len(self.landmarks), self.lm_nbins))
+        u_len = np.array(self.unit_len, dtype=float)
+        anchor_sets = [(np.zeros(len(u_len)), u_len),
+                       (np.array([p for i, (s5, s3) in enumerate(self.ss_pos) for p in s5], dtype=float),
+                        np.array([u_len[i] for i, (s5, s3) in enumerate(self.ss_pos) for p in s5], dtype=float)),
+                       (np.array([p for i, (s5, s3) in enumerate(self.ss_pos) for p in s3], dtype=float),
+                        np.array([u_len[i] for i, (s5, s3) in enumerate(self.ss_pos) for p in s3], dtype=float)),
+                       (u_len, u_len)]
+        for lm_idx, (a, ul) in enumerate(anchor_sets):
+            if not len(a):
+                continue
+            lo_cov = -a
+            hi_cov = ul - a
+            for b in range(self.lm_nbins):
+                lo = -self.lm_ext + b * self.lm_bin
+                hi = lo + self.lm_bin
+                ov = np.minimum(hi, hi_cov) - np.maximum(lo, lo_cov)
+                cov[lm_idx][b] = np.maximum(ov, 0).sum()
+        return cov
+
+
+################################################################################
+
 def slr_get_landmark_offsets(p, regl):
     """
     Get offsets of 0-based transcript position p relative to mRNA landmarks
@@ -30078,19 +30421,27 @@ def slr_get_landmark_offsets(p, regl):
 
 ################################################################################
 
+# Minimum number of transcripts / regions (clusters) to report CIs and p-values.
+SLR_MIN_CLUSTERS = 5
+
+
 def slr_log_ratio_ci(infl, n, log_r, z=1.96):
     """
     Get standard error, CI and two-sided p-value (H0: ratio = 1) for a log
     ratio estimate log_r, given per-transcript influence values infl
     (delta method, transcript = cluster, so overdispersion and dependence
     of hits on the same transcript are accounted for).
+    Return Nones if n < SLR_MIN_CLUSTERS (too few clusters for a reliable
+    estimate).
 
-    >>> se, lo, hi, p = slr_log_ratio_ci(np.array([0.1, -0.1, 0.1, -0.1]), 4, 0.0)
+    >>> se, lo, hi, p = slr_log_ratio_ci(np.array([0.1, -0.1] * 3), 6, 0.0)
     >>> round(se, 4), round(lo, 3), round(hi, 3), round(p, 3)
-    (0.2309, 0.636, 1.572, 1.0)
+    (0.2683, 0.591, 1.692, 1.0)
+    >>> slr_log_ratio_ci(np.array([0.1, -0.1]), 2, 0.0)
+    (None, None, None, None)
 
     """
-    if n < 2:
+    if n < SLR_MIN_CLUSTERS:
         return None, None, None, None
     se = float(np.sqrt(n / (n - 1) * np.sum(infl ** 2)))
     if not se > 0:
@@ -30112,7 +30463,7 @@ def slr_region_stats(obs_stats, keys,
     95% CI from transcript-level (cluster) delta method on log scale.
     If exp_stats (shuffled background) given, also report expected density
     and observed / expected ratio (O/E) with CI and p-value.
-    Region rate ratios (SLR_REGION_PAIRS, mRNA only) compare densities of
+    Region rate ratios (obs_stats.pairs, e.g. SLR_REGION_PAIRS) compare densities of
     two regions (on the same transcripts), and with exp_stats also the
     composition-corrected rate ratio (O/E region a / O/E region b).
 
@@ -30132,11 +30483,11 @@ def slr_region_stats(obs_stats, keys,
     """
     n_reg = obs_stats.n_reg
     L = obs_stats.L
-    reg_names = SLR_MRNA_REGIONS if obs_stats.is_mrna else ["transcript"]
-    # Add whole transcript as extra region column.
+    reg_names = list(obs_stats.reg_names)
+    # Add whole transcript (all regions) as extra region column.
     if n_reg > 1:
         L = np.column_stack([L, L.sum(axis=1)])
-        reg_names = reg_names + ["transcript"]
+        reg_names = reg_names + [obs_stats.all_name]
     L_sum = L.sum(axis=0)
     has_reg = L > 0
     n_tr = has_reg.sum(axis=0)
@@ -30186,8 +30537,8 @@ def slr_region_stats(obs_stats, keys,
             reg_list.append(d)
 
         ratio_list = []
-        if n_reg == 3:
-            for a, b in SLR_REGION_PAIRS:
+        if n_reg > 1:
+            for a, b in obs_stats.pairs:
                 d = {"region_a": reg_names[a], "region_b": reg_names[b],
                      "rr": None, "rr_lo": None, "rr_hi": None, "rr_pval": None,
                      "rr_corr": None, "rr_corr_lo": None, "rr_corr_hi": None, "rr_corr_pval": None}
@@ -30229,15 +30580,16 @@ def slr_landmark_profiles(obs_stats, keys,
 
     """
     cov = obs_stats.get_lm_coverage()
+    n_lm = len(obs_stats.landmarks)
     bin_starts = [-obs_stats.lm_ext + b * obs_stats.lm_bin for b in range(obs_stats.lm_nbins)]
     with np.errstate(divide="ignore", invalid="ignore"):
         prof_dic = {}
         for key in keys:
-            hits = obs_stats.lm.get(key, np.zeros((3, obs_stats.lm_nbins)))
+            hits = obs_stats.lm.get(key, np.zeros((n_lm, obs_stats.lm_nbins)))
             obs = np.where(cov > 0, 1000 * hits / cov, np.nan)
             exp = None
             if exp_stats is not None:
-                e_hits = exp_stats.lm.get(key, np.zeros((3, obs_stats.lm_nbins)))
+                e_hits = exp_stats.lm.get(key, np.zeros((n_lm, obs_stats.lm_nbins)))
                 exp = np.where(cov > 0, 1000 * e_hits / cov, np.nan)
             prof_dic[key] = {"obs": obs, "exp": exp, "hits": hits}
     return prof_dic, bin_starts, cov
@@ -30270,6 +30622,7 @@ def slr_fmt(v, fmt="%.3f", na="-"):
 ################################################################################
 
 def slr_output_stats_tsv(region_stats_dic, key2info_dic, region_tsv, ratio_tsv,
+                         unit_col="c_transcripts",
                          has_exp=False):
     """
     Output region density statistics and region rate ratios to TSV files.
@@ -30280,7 +30633,7 @@ def slr_output_stats_tsv(region_stats_dic, key2info_dic, region_tsv, ratio_tsv,
 
     """
     with open(region_tsv, "w") as OUT:
-        OUT.write("rbp_id\tmotif_id\tregion\tc_transcripts\tregion_len_nt\tc_hits\thits_per_kb\thits_per_kb_ci_low\thits_per_kb_ci_high\tperc_tr_with_hits\t")
+        OUT.write("rbp_id\tmotif_id\tregion\t" + unit_col + "\tregion_len_nt\tc_hits\thits_per_kb\thits_per_kb_ci_low\thits_per_kb_ci_high\tperc_tr_with_hits\t")
         OUT.write("exp_hits\texp_hits_per_kb\to_e\to_e_ci_low\to_e_ci_high\to_e_pval\to_e_qval\n")
         for key in region_stats_dic:
             rbp_id, motif_id = key2info_dic[key]
@@ -30308,19 +30661,24 @@ def slr_output_stats_tsv(region_stats_dic, key2info_dic, region_tsv, ratio_tsv,
 
 ################################################################################
 
-def slr_output_landmark_tsv(lm_prof_dic, bin_starts, bin_size, cov, key2info_dic, out_tsv):
+def slr_output_landmark_tsv(lm_prof_dic, bin_starts, bin_size, cov, key2info_dic, out_tsv,
+                            landmarks=None):
     """
-    Output mRNA landmark profiles to TSV.
+    Output landmark profiles to TSV.
 
     """
+    if landmarks is None:
+        landmarks = SLR_LANDMARKS
     with open(out_tsv, "w") as OUT:
         OUT.write("rbp_id\tmotif_id\tlandmark\tbin_start\tbin_end\tcovered_nt\tc_hits\thits_per_kb\texp_hits_per_kb\n")
         for key in lm_prof_dic:
             rbp_id, motif_id = key2info_dic[key]
             prof = lm_prof_dic[key]
-            for lm_idx, (lm_id, _) in enumerate(SLR_LANDMARKS):
+            for lm_idx, (lm_id, _, lm_side) in enumerate(landmarks):
                 for b, bs in enumerate(bin_starts):
-                    if lm_id == "end" and bs >= 0:  # No transcript sequence downstream of 3' end.
+                    if lm_side == "up" and bs >= 0:  # e.g. no transcript sequence downstream of 3' end.
+                        continue
+                    if lm_side == "down" and bs < 0:
                         continue
                     exp_str = "-"
                     if prof["exp"] is not None:
@@ -30392,21 +30750,34 @@ def slr_get_shuffled_seqs(seqs_dic, out_folder,
 
 ################################################################################
 
-def slr_get_composition_note(n_shuffle, kmer_size=2, mrna=True, profile=False):
+def slr_get_composition_note(n_shuffle, kmer_size=2, mrna=True, profile=False,
+                             segments=False):
     """
     Get legend remark on (missing) composition correction.
+
+    segments:
+        searchlong annotation segments (exons, introns, ..) shuffled
+        separately.
 
     """
     if not n_shuffle:
         note = "Note that motif hit densities are not corrected for sequence composition, so differences between regions can partly reflect nucleotide composition alone "
-        note += "(e.g., GC-rich motifs are expected to be more frequent in GC-rich 5'UTRs, AU-rich motifs in AU-rich 3'UTRs). "
+        if segments:
+            note += "(e.g., GC-rich motifs are expected to be more frequent in GC-rich exons / 5'UTRs, AU-rich motifs in AU-rich introns / 3'UTRs). "
+        else:
+            note += "(e.g., GC-rich motifs are expected to be more frequent in GC-rich 5'UTRs, AU-rich motifs in AU-rich 3'UTRs). "
         note += "To add expected densities from dinucleotide-shuffled sequences, set --bg-shuffle."
         return note
     copies_str = "1 shuffled copy" if n_shuffle == 1 else "%i shuffled copies" %(n_shuffle)
     k_str = {1: "mononucleotide", 2: "dinucleotide", 3: "trinucleotide"}.get(kmer_size, "%i-mer" %(kmer_size))
-    note = "Expected values (%s) are from %s (%s frequencies preserved) of each searched %s, searched in the same way as the original sequences " %("dashed line" if profile else "expected / O/E", copies_str, k_str, "mRNA region sequence (5'UTR, CDS, 3'UTR shuffled separately)" if mrna else "transcript sequence")
-    note += "(--bg-shuffle), i.e., they reflect the motif hit densities expected from sequence composition alone. "
+    seq_info = "transcript sequence"
     if mrna:
+        seq_info = "mRNA region sequence (5'UTR, CDS, 3'UTR shuffled separately)"
+    elif segments:
+        seq_info = "input region sequence (with each annotation segment, e.g. exon, intron, shuffled separately)"
+    note = "Expected values (%s) are from %s (%s frequencies preserved) of each searched %s, searched in the same way as the original sequences " %("dashed line" if profile else "expected / O/E", copies_str, k_str, seq_info)
+    note += "(--bg-shuffle), i.e., they reflect the motif hit densities expected from sequence composition alone. "
+    if mrna or segments:
         note += "Note that shuffling destroys the codon structure, so CDS expected values (and CDS O/E) also reflect codon constraints "
         note += "(e.g., motifs containing stop codons are depleted in real CDS)."
     return note
@@ -30465,11 +30836,11 @@ def slr_get_motif_table_cells(slr_stats_dic, key):
     """
     if not slr_stats_dic:
         return [], []
-    header = ["Hits / kb", "% transcripts with hits"]
+    header = ["Hits / kb", "%% %s with hits" %(slr_stats_dic.get("unit_name", "transcripts"))]
     if slr_stats_dic["n_shuffle"]:
         header += ["Expected hits", "O/E (95% CI)"]
-    if slr_stats_dic["is_mrna"]:
-        header += ["Hits / kb 5'UTR", "Hits / kb CDS", "Hits / kb 3'UTR"]
+    reg_cols = slr_stats_dic.get("reg_cols", SLR_MRNA_REGIONS if slr_stats_dic["is_mrna"] else [])
+    header += ["Hits / kb %s" %(r) for r in reg_cols]
     if key is None:
         return header, []
     regs = slr_stats_dic["region_stats"][key]["regions"]
@@ -30477,8 +30848,8 @@ def slr_get_motif_table_cells(slr_stats_dic, key):
     cells = [slr_fmt(d["density"], "%.3f"), slr_fmt(d["perc_tr_hits"], "%.1f")]
     if slr_stats_dic["n_shuffle"]:
         cells += [slr_fmt(d["exp_hits"], "%.1f"), slr_fmt_ci(d["oe"], d["oe_lo"], d["oe_hi"])]
-    if slr_stats_dic["is_mrna"]:
-        cells += [slr_fmt(regs[r]["density"], "%.3f") for r in range(3)]
+    reg2d = {d["region"]: d for d in regs}
+    cells += [slr_fmt(reg2d[r]["density"], "%.3f") if r in reg2d else "-" for r in reg_cols]
     return header, cells
 
 
@@ -30489,16 +30860,23 @@ def slr_get_motif_table_legend(slr_stats_dic):
     Get legend text for additional motif hit statistics table columns.
 
     """
-    md = "**Hits / kb** &rarr; motif hits per 1,000 nt of searched transcript sequence, "
-    md += "**%% transcripts with hits** &rarr; percentage of searched transcripts (%i) with &ge; 1 motif hit" %(slr_stats_dic["c_tr"])
+    unit = slr_stats_dic.get("unit_name", "transcripts")
+    if unit == "transcripts":
+        md = "**Hits / kb** &rarr; motif hits per 1,000 nt of searched transcript sequence, "
+    else:
+        md = "**Hits / kb** &rarr; motif hits per 1,000 nt of searched region sequence (overlapping regions merged), "
+    md += "**%% %s with hits** &rarr; percentage of searched %s (%i) with &ge; 1 motif hit" %(unit, unit, slr_stats_dic["c_tr"])
     if slr_stats_dic["n_shuffle"]:
         md += ", **Expected hits** &rarr; mean number of motif hits in shuffled copies of the searched sequences (--bg-shuffle), "
-        md += "**O/E (95% CI)** &rarr; observed / expected motif hits ratio with 95% confidence interval (transcript-level delta method)"
+        md += "**O/E (95%% CI)** &rarr; observed / expected motif hits ratio with 95%% confidence interval (%s-level delta method)" %("transcript" if unit == "transcripts" else "region")
     if slr_stats_dic["is_mrna"]:
         md += ", **Hits / kb 5'UTR, CDS, 3'UTR** &rarr; motif hits per 1,000 nt of the respective mRNA region (motif hit center position defines the region)"
+    elif slr_stats_dic.get("reg_cols"):
+        md += ", **Hits / kb &lt;annotation&gt;** &rarr; motif hits per 1,000 nt of the respective annotation in the searched regions (motif hit center position defines the annotation)"
     md += ". " + slr_get_composition_note(slr_stats_dic["n_shuffle"],
                                           kmer_size=slr_stats_dic["shuffle_k"],
-                                          mrna=slr_stats_dic["is_mrna"])
+                                          mrna=slr_stats_dic["is_mrna"],
+                                          segments=slr_stats_dic.get("segments", False))
     return md
 
 
@@ -30541,7 +30919,8 @@ def slr_get_rbp_stats_md(rbp_id, motif_ids_list, slr_stats_dic, annot2color_dic,
     md += """
 **Figure:** mRNA region motif hit densities (motif hits per 1,000 nt of 5'UTR, CDS, and 3'UTR sequence, over all %i searched mRNAs) for RBP "%s" motifs combined, as well as single motifs (unless there is only one motif).
 Unlike raw motif hit counts, densities are not biased by the (typically very different) total lengths of the regions. Error bars give 95%% confidence intervals,
-obtained by treating transcripts as independent units (delta method on the transcript-level hit counts), so variation of motif hit counts between transcripts is taken into account.%s
+obtained by treating transcripts as independent units (delta method on the transcript-level hit counts), so variation of motif hit counts between transcripts is taken into account
+(CIs and p-values are only reported if &ge; 5 transcripts contain the region).%s
 %s
 
 &nbsp;
@@ -30631,9 +31010,175 @@ in %i nt bins around the start codon (position 0 = first nucleotide of start cod
 
 ################################################################################
 
+def sl_density_table_md(regs, has_exp,
+                        first_col="Annotation",
+                        unit_name="regions",
+                        name_map=None):
+    """
+    Get HTML table with motif hit densities (rows = regs entries from
+    slr_region_stats()).
+
+    """
+    nw = "<td style='white-space: nowrap;'>"
+    md = '<table style="max-width: 1100px; width: 100%; border-collapse: collapse; line-height: 1.2;">' + "\n"
+    md += "<thead>\n<tr>\n<th>%s</th>\n<th># %s</th>\n<th>Size (nt)</th>\n<th># motif hits</th>\n<th>Hits / kb (95%% CI)</th>\n<th>%% %s with hits</th>\n" %(first_col, unit_name, unit_name)
+    if has_exp:
+        md += "<th>Expected hits / kb</th>\n<th>O/E (95% CI)</th>\n<th>O/E q-value</th>\n"
+    md += "</tr>\n</thead>\n<tbody>\n"
+    for d in regs:
+        name = d["region"]
+        if name_map and name in name_map:
+            name = name_map[name]
+        md += "<tr>\n" + nw + "%s</td>\n" %(name) + nw + "%i</td>\n" %(d["c_tr"]) + nw + "%i</td>\n" %(d["reg_len"])
+        md += nw + "%s</td>\n" %(slr_fmt(d["c_hits"], "%g")) + nw + "%s</td>\n" %(slr_fmt_ci(d["density"], d["density_lo"], d["density_hi"], fmt="%.3f"))
+        md += nw + "%s</td>\n" %(slr_fmt(d["perc_tr_hits"], "%.1f"))
+        if has_exp:
+            md += nw + "%s</td>\n" %(slr_fmt(d["exp_density"], "%.3f")) + nw + "%s</td>\n" %(slr_fmt_ci(d["oe"], d["oe_lo"], d["oe_hi"])) + nw + "%s</td>\n" %(slr_fmt_pval(d["oe_qval"]))
+        md += "</tr>\n"
+    md += "</tbody>\n</table>\n"
+    return md
+
+
+################################################################################
+
+def sl_get_rbp_stats_md(rbp_id, motif_ids_list, slr_stats_dic, annot2color_dic,
+                        plots_out_folder, plots_folder,
+                        plot_pdf=False):
+    """
+    Get searchlong RBP section with annotation motif hit density plot,
+    density table, annotation rate ratio table, intron class table, and
+    landmark (region ends, splice sites) profile plot.
+
+    """
+    region_stats_dic = slr_stats_dic["region_stats"]
+    has_exp = slr_stats_dic["n_shuffle"] > 0
+    reg_cols = slr_stats_dic["reg_cols"]
+    comp_note = slr_get_composition_note(slr_stats_dic["n_shuffle"],
+                                         kmer_size=slr_stats_dic["shuffle_k"],
+                                         mrna=False, segments=True)
+    c_units = slr_stats_dic["c_tr"]
+    rbp_key = (rbp_id, "-")
+    if len(motif_ids_list) > 1:
+        key_list = [(rbp_key, rbp_id)] + [((rbp_id, motif_id), motif_id) for motif_id in motif_ids_list]
+    else:
+        key_list = [(rbp_key, motif_ids_list[0])]
+
+    md = ""
+
+    # Density plot.
+    if len(reg_cols) > 1:
+        dens_plot = "annotation_density_plot.%s.png" %(rbp_id)
+        create_mrna_region_density_plot(rbp_id, key_list, region_stats_dic, annot2color_dic,
+                                        os.path.join(plots_out_folder, dens_plot),
+                                        has_exp=has_exp,
+                                        reg_names=reg_cols,
+                                        plot_pdf=plot_pdf)
+        md += '<img src="' + os.path.join(plots_folder, dens_plot) + '" alt="Annotation motif hit density plot"' + "\n"
+        md += 'title="Annotation motif hit density plot" width="1000" />' + "\n"
+        exp_info = " Black diamonds mark the expected densities from shuffled sequences." if has_exp else ""
+        md += """
+**Figure:** Motif hit densities (motif hits per 1,000 nt of annotation sequence) in the searched regions for RBP "%s" motifs combined, as well as single motifs (unless there is only one motif).
+Densities are normalized by the total length of each annotation in the searched regions (overlapping input regions merged, motif hit center position defines the annotation),
+so they are not biased by the (typically very different) annotation lengths (e.g., introns vs exons). Error bars give 95%% confidence intervals, obtained by treating the
+%i searched regions (overlapping input regions merged) as independent units (delta method on region-level hit counts), so variation of motif hit counts between regions (e.g. genes) is taken into account
+(CIs and p-values are only reported if &ge; 5 regions contain the annotation, x-axis is capped at twice the highest density).%s
+%s
+
+&nbsp;
+
+""" %(rbp_id, c_units, exp_info, comp_note)
+
+    # Annotation density table.
+    regs = region_stats_dic[rbp_key]["regions"]
+    md += sl_density_table_md(regs, has_exp, name_map={"all": "all annotations"})
+    md += """
+**Table:** Annotation motif hit densities for RBP "%s" (all motifs combined).
+**# regions** &rarr; number of searched regions (overlapping input regions merged) containing the annotation,
+**Size (nt)** &rarr; summed annotation length in the searched regions,
+**# motif hits** &rarr; number of unique motif hits with hit center in annotation,
+**Hits / kb (95%% CI)** &rarr; motif hits per 1,000 nt of annotation sequence with 95%% confidence interval (region-level delta method),
+**%% regions with hits** &rarr; percentage of regions containing the annotation with &ge; 1 motif hit in it (note that this also depends on annotation length).
+""" %(rbp_id)
+    if has_exp:
+        md += """**Expected hits / kb** &rarr; motif hit density in shuffled sequences,
+**O/E (95% CI)** &rarr; observed / expected motif hits ratio (&gt; 1: more hits than expected from sequence composition),
+**O/E q-value** &rarr; Benjamini-Hochberg corrected p-value (two-sided test of O/E = 1, corrected over all RBPs, motifs, and annotations).
+"""
+    md += "Per-motif statistics are stored in annotation_hit_density_stats.tsv.\n\n&nbsp;\n\n"
+
+    # Rate ratio table.
+    ratios = region_stats_dic[rbp_key]["ratios"]
+    if ratios:
+        nw = "<td style='white-space: nowrap;'>"
+        md += '<table style="max-width: 1000px; width: 100%; border-collapse: collapse; line-height: 1.2;">' + "\n"
+        md += "<thead>\n<tr>\n<th>Comparison</th>\n<th>Rate ratio (95% CI)</th>\n<th>q-value</th>\n"
+        if has_exp:
+            md += "<th>Composition-corrected rate ratio (95% CI)</th>\n<th>q-value</th>\n"
+        md += "</tr>\n</thead>\n<tbody>\n"
+        for d in ratios:
+            md += "<tr>\n" + nw + "%s vs %s</td>\n" %(d["region_a"], d["region_b"]) + nw + "%s</td>\n" %(slr_fmt_ci(d["rr"], d["rr_lo"], d["rr_hi"])) + nw + "%s</td>\n" %(slr_fmt_pval(d["rr_qval"]))
+            if has_exp:
+                md += nw + "%s</td>\n" %(slr_fmt_ci(d["rr_corr"], d["rr_corr_lo"], d["rr_corr_hi"])) + nw + "%s</td>\n" %(slr_fmt_pval(d["rr_corr_qval"]))
+            md += "</tr>\n"
+        md += "</tbody>\n</table>\n"
+        md += """
+**Table:** Annotation preferences of RBP "%s" motif hits (all motifs combined), relative to %s.
+**Rate ratio (95%% CI)** &rarr; motif hit density (hits / kb) of the first annotation divided by the density of the second annotation
+(e.g., 2: twice as many hits per nt in the first annotation), with 95%% confidence interval (region-level delta method),
+**q-value** &rarr; Benjamini-Hochberg corrected p-value (two-sided test of rate ratio = 1, corrected over all RBPs, motifs, and comparisons).
+""" %(rbp_id, slr_stats_dic["ref_annot"])
+        if has_exp:
+            md += "**Composition-corrected rate ratio (95% CI)** &rarr; ratio of the two annotations' O/E values, i.e., annotation preference beyond what is expected from the annotations' sequence composition.\n"
+        else:
+            md += "Note that annotation preferences can largely reflect sequence composition (set --bg-shuffle to get composition-corrected rate ratios).\n"
+        md += "Per-motif rate ratios are stored in annotation_rate_ratios.tsv.\n\n&nbsp;\n\n"
+
+    # Intron class table.
+    intron_regs = []
+    for grp_stats in slr_stats_dic.get("intron_stats", []):
+        intron_regs += [d for d in grp_stats[rbp_key]["regions"] if d["region"] != "all introns"]
+    if intron_regs and any(d["reg_len"] > 0 for d in intron_regs):
+        md += sl_density_table_md(intron_regs, has_exp, first_col="Intron class")
+        md += """
+**Table:** Intronic motif hit densities for RBP "%s" (all motifs combined) by intron position (first intron vs other introns of the selected transcripts)
+and by intron length (length of the whole intron the intronic part belongs to). Columns as in the annotation table above. Different densities between
+intron classes can point to position- or length-dependent regulation, but also to composition differences (e.g., first introns are often more GC-rich).
+Per-motif statistics are stored in intron_class_hit_density_stats.tsv.
+
+&nbsp;
+
+""" %(rbp_id)
+
+    # Landmark profiles.
+    if rbp_key in slr_stats_dic["lm_prof"]:
+        lm_plot = "landmark_profiles.%s.png" %(rbp_id)
+        create_mrna_landmark_plot(slr_stats_dic["lm_prof"][rbp_key], slr_stats_dic["lm_bin_starts"],
+                                  slr_stats_dic["lm_bin"], os.path.join(plots_out_folder, lm_plot),
+                                  landmarks=SL_LANDMARKS,
+                                  plot_pdf=plot_pdf)
+        md += '<img src="' + os.path.join(plots_folder, lm_plot) + '" alt="Landmark profiles plot"' + "\n"
+        md += 'title="Landmark profiles plot" width="1100" />' + "\n"
+        exp_info = " Dashed line: expected motif hit density from shuffled sequences." if has_exp else ""
+        md += """
+**Figure:** Landmark profiles for RBP "%s" motif hits (all motifs combined). Motif hit densities (motif hits per 1,000 nt, using motif hit center positions)
+in %i nt bins at the region 5' end (downstream only, position 0 = first region nucleotide), around 5' splice sites (position 0 = first intron nucleotide, negative positions: upstream exon),
+around 3' splice sites (position 0 = first exon nucleotide after intron, negative positions: intron), and at the region 3' end (upstream only), +- %i nt.
+Splice sites are taken from the selected transcripts (exon / intron boundaries inside the searched regions). Densities are normalized by the number of region nucleotides covering each bin.%s
+%s Profiles for single motifs are stored in landmark_profiles.tsv.
+
+&nbsp;
+
+""" %(rbp_id, slr_stats_dic["lm_bin"], slr_stats_dic["lm_ext"], exp_info, comp_note)
+
+    return md
+
+
+################################################################################
+
 def create_mrna_region_density_plot(rbp_id, key_list, region_stats_dic,
                                     annot2color_dic, plot_out,
                                     has_exp=False,
+                                    reg_names=None,
                                     plot_pdf=False):
     """
     Plot motif hit densities (hits per kb, 95% CI) per mRNA region (5'UTR,
@@ -30642,26 +31187,30 @@ def create_mrna_region_density_plot(rbp_id, key_list, region_stats_dic,
     background) are shown as black markers.
 
     """
+    if reg_names is None:
+        reg_names = SLR_MRNA_REGIONS
     n_keys = len(key_list)
-    n_reg = len(SLR_MRNA_REGIONS)
-    bar_h = 0.26
-    fig, ax = plt.subplots(figsize=(10, 0.9 + 0.85 * n_keys))
+    n_reg = len(reg_names)
+    bar_h = 0.78 / n_reg
+    fig, ax = plt.subplots(figsize=(10, 0.9 + (0.85 if n_reg <= 3 else 0.28 * n_reg) * n_keys))
 
     y_ticks = []
     y_labels = []
     max_x = 0.0
+    max_dens = 0.0
     exp_plotted = False
     for k_idx, (key, label) in enumerate(key_list):
         y_center = n_keys - 1 - k_idx
         y_ticks.append(y_center)
         y_labels.append(label)
-        regs = region_stats_dic[key]["regions"]
+        reg2d = {d["region"]: d for d in region_stats_dic[key]["regions"]}
         for r in range(n_reg):
-            d = regs[r]
-            y = y_center + (1 - r) * bar_h
+            d = reg2d[reg_names[r]]
+            y = y_center + ((n_reg - 1) / 2 - r) * bar_h
             dens = d["density"] if d["density"] is not None else 0.0
-            ax.barh(y, dens, height=bar_h * 0.85, color=annot2color_dic[SLR_MRNA_REGIONS[r]],
-                    label=SLR_MRNA_REGIONS[r] if k_idx == 0 else None, zorder=3)
+            max_dens = max(max_dens, dens, d["exp_density"] or 0.0)
+            ax.barh(y, dens, height=bar_h * 0.85, color=annot2color_dic.get(reg_names[r], "#999999"),
+                    label=reg_names[r] if k_idx == 0 else None, zorder=3)
             max_x = max(max_x, dens)
             if d["density_lo"] is not None:
                 ax.errorbar(dens, y, xerr=[[dens - d["density_lo"]], [d["density_hi"] - dens]],
@@ -30677,6 +31226,8 @@ def create_mrna_region_density_plot(rbp_id, key_list, region_stats_dic,
     ax.set_yticks(y_ticks)
     ax.set_yticklabels(y_labels)
     ax.set_xlabel("Motif hits per kb")
+    # Cap x-axis (very wide CIs, e.g. of short annotations, would hide the bars).
+    max_x = min(max_x, 2 * max_dens) if max_dens > 0 else max_x
     ax.set_xlim(0, max_x * 1.05 if max_x > 0 else 1)
     ax.set_ylim(-0.6, n_keys - 0.4)
     ax.xaxis.grid(True, color="lightgray", linewidth=0.7)
@@ -30685,7 +31236,7 @@ def create_mrna_region_density_plot(rbp_id, key_list, region_stats_dic,
     for sp in ["top", "right"]:
         ax.spines[sp].set_visible(False)
     handles, labels = ax.get_legend_handles_labels()
-    order = [labels.index(l) for l in SLR_MRNA_REGIONS + ["Expected (shuffled)"] if l in labels]
+    order = [labels.index(l) for l in list(reg_names) + ["Expected (shuffled)"] if l in labels]
     ax.legend([handles[i] for i in order], [labels[i] for i in order],
               bbox_to_anchor=(1.01, 1), loc="upper left", frameon=False)
 
@@ -30698,6 +31249,7 @@ def create_mrna_region_density_plot(rbp_id, key_list, region_stats_dic,
 ################################################################################
 
 def create_mrna_landmark_plot(prof, bin_starts, bin_size, plot_out,
+                              landmarks=None,
                               plot_pdf=False):
     """
     Plot mRNA landmark profiles (hits per kb around start codon, stop codon,
@@ -30706,10 +31258,15 @@ def create_mrna_landmark_plot(prof, bin_starts, bin_size, plot_out,
     present) as dashed line.
 
     """
+    if landmarks is None:
+        landmarks = SLR_LANDMARKS
+    n_lm = len(landmarks)
     x = np.array(bin_starts) + bin_size / 2
-    fig, axs = plt.subplots(ncols=3, sharey=True, figsize=(12, 3.2))
+    fig, axs = plt.subplots(ncols=n_lm, sharey=True, figsize=(4 * n_lm, 3.2))
+    if n_lm == 1:
+        axs = [axs]
     max_y = 0.0
-    for lm_idx, (lm_id, lm_desc) in enumerate(SLR_LANDMARKS):
+    for lm_idx, (lm_id, lm_desc, lm_side) in enumerate(landmarks):
         ax = axs[lm_idx]
         obs = prof["obs"][lm_idx]
         ok = ~np.isnan(obs)
@@ -30727,12 +31284,14 @@ def create_mrna_landmark_plot(prof, bin_starts, bin_size, plot_out,
         ax.grid(axis="y", color="lightgray", linewidth=0.7, zorder=0)
         for sp in ["top", "right"]:
             ax.spines[sp].set_visible(False)
-        if lm_id == "end":
+        if lm_side == "up":
             ax.set_xlim(bin_starts[0], 0)
+        elif lm_side == "down":
+            ax.set_xlim(0, bin_starts[-1] + bin_size)
     axs[0].set_ylabel("Motif hits per kb")
     axs[0].set_ylim(0, max_y * 1.08 if max_y > 0 else 1)
     if prof["exp"] is not None:
-        axs[2].legend(loc="upper left", bbox_to_anchor=(1.02, 1), frameon=False)
+        axs[-1].legend(loc="upper left", bbox_to_anchor=(1.02, 1), frameon=False)
     plt.subplots_adjust(wspace=0.08)
 
     if plot_pdf and plot_out.endswith('.png'):
@@ -42523,8 +43082,14 @@ is assigned to each motif hit region. %s Genomic annotations are shown for all m
 """ %(rbp_id, site_type_uc, search_info, rbp_id)
 
 
+        # searchlong motif hit density statistics (replace normalized annotation counts plot).
+        if slr_stats_dic and slr_stats_dic.get("segments") and c_total_rbp_hits:
+            mdtext += sl_get_rbp_stats_md(rbp_id, motif_ids_list, slr_stats_dic, annot2color_dic,
+                                          plots_out_folder, plots_folder,
+                                          plot_pdf=args.plot_pdf)
+
         # If there are motif hit region annotations and hits for the RBP.
-        if rbp2motif2annot2normc_dic and c_total_rbp_hits:
+        elif rbp2motif2annot2normc_dic and c_total_rbp_hits:
 
             assert annot2color_dic, "given rbp2motif2annot2normc_dic but annot2color_dic is empty"
 

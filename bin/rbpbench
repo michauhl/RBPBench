@@ -2,6 +2,8 @@
 
 import argparse
 import base64
+import bisect
+import subprocess
 import os
 import re
 import gzip
@@ -2285,6 +2287,30 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Manually set MEME's FIMO --no-pgc option (required for MEME version >= 5.5.4). Make sure that MEME >= 5.5.4 is installed! (default: False)")
+    p_sl.add_argument("--bg-shuffle",
+                   dest="bg_shuffle",
+                   type=int,
+                   metavar='int',
+                   default=0,
+                   help = "Number of k-nt shuffled copies (k set by --bg-shuffle-k) of each searched region to search in addition, in order to get expected motif hit counts from sequence composition alone. With --gtf, each annotation segment (exon parts, introns, intergenic parts) is shuffled separately, and expected values are added to annotation densities (observed / expected ratios), intron class densities, and landmark profiles. Note that this increases run time (each shuffled copy is searched like the original sequences). 0: no shuffled background (default: 0)")
+    p_sl.add_argument("--bg-shuffle-k",
+                   dest="bg_shuffle_k",
+                   type=int,
+                   default=2,
+                   choices=[1, 2, 3],
+                   help = "k-nt size for shuffling of --bg-shuffle sequences, i.e., k-mer (k = 1: mono-, 2: di-, 3: tri-nucleotide) frequencies are preserved (default: 2)")
+    p_sl.add_argument("--lm-ext",
+                   dest="lm_ext",
+                   type=int,
+                   metavar='int',
+                   default=300,
+                   help = "Window size (+- nt) for landmark profiles (requires --gtf), i.e., motif hit densities at region ends and around 5' and 3' splice sites (default: 300)")
+    p_sl.add_argument("--lm-bin",
+                   dest="lm_bin",
+                   type=int,
+                   metavar='int',
+                   default=10,
+                   help = "Bin size (nt) for landmark profiles (default: 10)")
     p_sl.add_argument("--sort-js-mode",
                    dest="sort_js_mode",
                    type=int,
@@ -14139,6 +14165,11 @@ def main_searchlong(args):
 
     print("Running for you in SEARCHLONG mode ... ")
 
+    assert args.bg_shuffle >= 0, "set --bg-shuffle expected to be >= 0"
+    assert args.lm_bin > 0, "set --lm-bin expected to be > 0"
+    assert args.lm_ext >= args.lm_bin, "set --lm-ext expected to be >= --lm-bin"
+    assert args.lm_ext % args.lm_bin == 0, "set --lm-ext expected to be a multiple of --lm-bin"
+
     assert os.path.exists(args.in_file), "--in file \"%s\" not found" % (args.in_file)
     assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
 
@@ -14321,6 +14352,11 @@ def main_searchlong(args):
     motif_stats_out = os.path.join(args.out_folder, "motif_hit_stats.tsv")
     # con_res_out_tsv = args.out_folder + "/contingency_table_results.tsv"
     settings_file = os.path.join(args.out_folder, "settings.rbpbench_searchlong.out")
+    # Motif hit density statistics.
+    annot_stats_out = os.path.join(args.out_folder, "annotation_hit_density_stats.tsv")
+    annot_ratios_out = os.path.join(args.out_folder, "annotation_rate_ratios.tsv")
+    intron_stats_out = os.path.join(args.out_folder, "intron_class_hit_density_stats.tsv")
+    landmark_prof_out = os.path.join(args.out_folder, "landmark_profiles.tsv")
     # rbp_reg_occ_table_out = args.out_folder + "/rbp_region_occupancies.tsv"
 
     # Output unique motif hits.
@@ -14982,109 +15018,22 @@ def main_searchlong(args):
     reg_len_max = max(len_list)
 
     """
-    ====================================
-    RUN SEQUENCE MOTIF SEARCH WITH FIMO.
-    ====================================
-    
+    ===============================================================
+    RUN SEQUENCE (FIMO + REGEX) AND STRUCTURE (CMSEARCH) MOTIF SEARCH.
+    ===============================================================
+
     """
-    fimo_hits_list = []
     call_dic = {}
 
     if seq_rbps_dic:
-
-        """
-        Print motifs to file.
-
-        """
-
         print("Output motifs to MEME TXT ... ")
         out_str, c_added_motifs = benchlib.blocks_to_meme_txt_string(seq_motif_blocks_dic, loaded_motif_ids_dic)
-
         benchlib.output_string_to_file(out_str, seq_motifs_meme)
 
-
-        """
-        Run FIMO on sequences + motifs.
-
-        """
-
-        print("Run FIMO ... ")
-        benchlib.run_fast_fimo(filtered_sites_fa, seq_motifs_meme, fimo_res_tsv,
-                    pval_thr=args.fimo_pval,
-                    nt_freqs_file=fimo_freqs_file,
-                    call_dic=call_dic,
-                    params=fimo_params,
-                    error_check=False)
-
-        """
-        Read in FIMO hits.
-
-        """
-
-        assert os.path.exists(fimo_res_tsv), "FIMO output file fimo.tsv %s does not exist! There must have been an error while running FIMO (invalid motif file provided?)" %(fimo_res_tsv)
-
-        print("Read in FIMO results ... ")
-        fimo_hits_list = benchlib.read_in_fimo_results(fimo_res_tsv,
-                                                       only_best_hits=args.greatest_hits)
-
-        c_fimo_hits = len(fimo_hits_list)
-        print("# of FIMO motif hits:", c_fimo_hits)
-
-        # Database regex motifs (motif type "regex").
-        if regex_motifs_dic:
-            db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, out_seqs_dic, args)
-            print("# of database regex motif hits:", len(db_regex_hits_list))
-            fimo_hits_list += db_regex_hits_list
-
-        """
-        If --regex is set, search for regex hits in sequences (stored in out_seqs_dic).
-
-        """
-        if args.regex:
-
-            step_size_one = False
-            if args.regex_search_mode == 1:
-                step_size_one = True
-            elif args.regex_search_mode == 2:
-                step_size_one = False
-            else:
-                assert False, "invalid --regex-search-mode %i set" %(args.regex_search_mode)
-
-            print("Run search for --regex \"%s\" ... " %(regex))
-            regex_hits_list = benchlib.get_regex_hits(regex, regex_id, out_seqs_dic,
-                                                      step_size_one=step_size_one,
-                                                      regex_type=regex_type,
-                                                      regex_spacer_min=args.regex_spacer_min,
-                                                      regex_spacer_max=args.regex_spacer_max,
-                                                      regex_min_gc=args.regex_min_gc,
-                                                      regex_max_gu=args.regex_max_gu,
-                                                      regex_allow_overlaps=args.regex_allow_overlaps,
-                                                      regex_maximal_stems=args.regex_maximal_stems,
-                                                      use_motif_regex_id=args.motif_regex_id)
-
-
-            c_regex_hits = len(regex_hits_list)
-            print("# of regex hits:", c_regex_hits)
-
-            # Add regex hits to fimo_hits_list.
-            fimo_hits_list += regex_hits_list
-
-
-    """
-    =========================================
-    RUN STRUCTURE MOTIF SEARCH WITH CMSEARCH.
-    =========================================
-
-    """
-    cmsearch_hits_list = []
-
+    cmsh_params = ""
     if str_rbps_dic:
-        
         print("Output covariance models to .cm ... ")
         benchlib.output_cm_blocks_to_file(str_motif_blocks_dic, loaded_motif_ids_dic, str_motifs_cm)
-
-        # Run cmsearch.
-        print("Run cmsearch ... ")
         cmsh_mode = ""
         if args.cmsearch_mode == 1:
             cmsh_mode = "--default"
@@ -15096,17 +15045,87 @@ def main_searchlong(args):
             assert False, "invalid --cmsearch-mode %i set" %(args.cmsearch_mode)
         cmsh_params = "-g --tformat fasta --toponly --incT %s -T %s %s" %(args.cmsearch_bs, args.cmsearch_bs, cmsh_mode)
 
-        benchlib.run_cmsearch(filtered_sites_fa, str_motifs_cm, cmsearch_res_txt,
-                        error_check=False,
-                        call_dic=call_dic,
-                        params=cmsh_params) # or add --anytrunc and remove --g
-        # Read in hits.
-        print("Read in cmsearch results ... ")
-        cmsearch_hits_list, c_cms_hits = benchlib.read_in_cmsearch_results(cmsearch_res_txt,
-                                                                           only_best_hits=args.greatest_hits,
-                                                                           check=True)
+    def run_motif_search(seqs_fa, seqs_dic, fimo_out_tsv, cmsearch_out_txt,
+                         seq_based=False,
+                         seqs_info="",
+                         run_call_dic=None):
+        """
+        Search sequence motifs (FIMO, database regex motifs, --regex) and
+        structure motifs (cmsearch) in seqs_fa / seqs_dic.
+        seq_based: hit coordinates relative to sequences (else genomic,
+        from FASTA headers chr:s-e(strand)).
+        Return FIMO (incl. regex) hits list and cmsearch hits list.
 
-        print("# of cmsearch motif hits:", c_cms_hits)
+        """
+        fimo_hits = []
+        cmsearch_hits = []
+
+        if seq_rbps_dic:
+            print("Run FIMO%s ... " %(seqs_info))
+            benchlib.run_fast_fimo(seqs_fa, seq_motifs_meme, fimo_out_tsv,
+                        pval_thr=args.fimo_pval,
+                        nt_freqs_file=fimo_freqs_file,
+                        call_dic=run_call_dic,
+                        params=fimo_params,
+                        error_check=False)
+
+            assert os.path.exists(fimo_out_tsv), "FIMO output file fimo.tsv %s does not exist! There must have been an error while running FIMO (invalid motif file provided?)" %(fimo_out_tsv)
+
+            print("Read in FIMO results ... ")
+            fimo_hits = benchlib.read_in_fimo_results(fimo_out_tsv,
+                                                      only_best_hits=args.greatest_hits,
+                                                      seq_based=seq_based)
+            print("# of FIMO motif hits%s:" %(seqs_info), len(fimo_hits))
+
+            # Database regex motifs (motif type "regex").
+            if regex_motifs_dic:
+                db_regex_hits_list = benchlib.get_db_regex_hits(regex_motifs_dic, loaded_motif_ids_dic, seqs_dic, args, seq_based=seq_based)
+                print("# of database regex motif hits%s:" %(seqs_info), len(db_regex_hits_list))
+                fimo_hits += db_regex_hits_list
+
+            # If --regex is set, search for regex hits in sequences.
+            if args.regex:
+                step_size_one = False
+                if args.regex_search_mode == 1:
+                    step_size_one = True
+                elif args.regex_search_mode == 2:
+                    step_size_one = False
+                else:
+                    assert False, "invalid --regex-search-mode %i set" %(args.regex_search_mode)
+
+                print("Run search for --regex \"%s\"%s ... " %(regex, seqs_info))
+                regex_hits_list = benchlib.get_regex_hits(regex, regex_id, seqs_dic,
+                                                          step_size_one=step_size_one,
+                                                          seq_based=seq_based,
+                                                          regex_type=regex_type,
+                                                          regex_spacer_min=args.regex_spacer_min,
+                                                          regex_spacer_max=args.regex_spacer_max,
+                                                          regex_min_gc=args.regex_min_gc,
+                                                          regex_max_gu=args.regex_max_gu,
+                                                          regex_allow_overlaps=args.regex_allow_overlaps,
+                                                          regex_maximal_stems=args.regex_maximal_stems,
+                                                          use_motif_regex_id=args.motif_regex_id)
+                print("# of regex hits%s:" %(seqs_info), len(regex_hits_list))
+                fimo_hits += regex_hits_list
+
+        if str_rbps_dic:
+            print("Run cmsearch%s ... " %(seqs_info))
+            benchlib.run_cmsearch(seqs_fa, str_motifs_cm, cmsearch_out_txt,
+                            error_check=False,
+                            call_dic=run_call_dic,
+                            params=cmsh_params) # or add --anytrunc and remove --g
+            print("Read in cmsearch results ... ")
+            cmsearch_hits, c_cms_hits = benchlib.read_in_cmsearch_results(cmsearch_out_txt,
+                                                                          seq_based=seq_based,
+                                                                          only_best_hits=args.greatest_hits,
+                                                                          check=True)
+            print("# of cmsearch motif hits%s:" %(seqs_info), c_cms_hits)
+
+        return fimo_hits, cmsearch_hits
+
+    fimo_hits_list, cmsearch_hits_list = run_motif_search(filtered_sites_fa, out_seqs_dic,
+                                                          fimo_res_tsv, cmsearch_res_txt,
+                                                          run_call_dic=call_dic)
 
 
     """
@@ -15417,6 +15436,8 @@ def main_searchlong(args):
         for motif_id in search_rbps_dic[rbp_id].str_motif_ids:
             match_c_dic[rbp_id][motif_id] = {}
 
+    sl_hits_list = []  # Unique motif hits (rbp_id, motif_id, chr_id, 0-based center, strand).
+
     for fh in fimo_hits_list:
 
         rbp_id = id2name_dic[fh.motif_id]
@@ -15438,6 +15459,7 @@ def main_searchlong(args):
         # Store motif hit as BED.
         hit_id = "%s:%s-%s(%s)%s" %(fh.chr_id, str(fh.start), str(fh.end), fh.strand, fh.motif_id)
         if hit_id not in motif_reg_dic:
+            sl_hits_list.append((rbp_id, fh.motif_id, fh.chr_id, benchlib.get_center_position(fh.start - 1, fh.end) - 1, fh.strand))
             if fh.hit_type == "str_pat":
                 bed_row = "%s\t%i\t%i\t%s:%s;%i;%s:%s\t0\t%s\t%s\t-1.0\t%s\t%s\t-\t%s" %(fh.chr_id, fh.start-1, fh.end, rbp_id, fh.motif_id, uniq_count, args.method_id, args.data_id, fh.strand, str(-fh.stem_dg), str(fh.gc_frac), str(fh.gu_frac), matched_seq)
             else:
@@ -15498,6 +15520,7 @@ def main_searchlong(args):
         # Store motif hit as BED.
         hit_id = "%s:%s-%s(%s)%s" %(cmsh.chr_id, str(cmsh.start), str(cmsh.end), cmsh.strand, cmsh.motif_id)
         if hit_id not in motif_reg_dic:
+            sl_hits_list.append((rbp_id, cmsh.motif_id, cmsh.chr_id, benchlib.get_center_position(cmsh.start - 1, cmsh.end) - 1, cmsh.strand))
             bed_row = "%s\t%i\t%i\t%s:%s;%i;%s:%s\t0\t%s\t-1.0\t-1.0\t%s\t%s\t-\t%s" %(cmsh.chr_id, cmsh.start-1, cmsh.end, rbp_id, cmsh.motif_id, uniq_count, args.method_id, args.data_id, cmsh.strand, str(cmsh.score), str(cmsh.e_value), matched_seq)
             motif_reg_dic[hit_id] = bed_row
             if rbp_id not in match_c_dic:
@@ -15607,6 +15630,7 @@ def main_searchlong(args):
         # Custom transcript biotypes for upset plot.
         custom_annot_dic = None
         if args.tr_types_list:
+            custom_annot_dic = {}
             for tr_type in args.tr_types_list:
                 assert tr_type in tr_types_dic, "given transcript biotype ID \"%s\" not found in GTF file" %(tr_type)
                 custom_annot_dic[tr_type] = tr_type
@@ -15736,16 +15760,197 @@ def main_searchlong(args):
         args.eff_in_reg_size = eff_in_reg_size
 
     """
+    Motif hit density statistics (per annotation if --gtf given, region-level
+    CIs, rate ratios, intron classes, landmark profiles, optional shuffled
+    background via --bg-shuffle).
+
+    """
+    print("Calculate motif hit density statistics ... ")
+    sl_regions = []
+    with open(filtered_sites_bed) as f:
+        for line in f:
+            cols = line.rstrip("\n").split("\t")
+            sl_regions.append((cols[0], int(cols[1]), int(cols[2]), cols[5]))
+    sl_eff_regions = benchlib.sl_merge_regions(sl_regions)
+    sl_segs_list = benchlib.sl_get_region_segments(sl_eff_regions,
+                                                   annot_bed=intron_exon_gene_out_bed if args.in_gtf else None)
+    sl_unit_segs = {}
+    sl_unit2reg = {}
+    sl_reg_lookup = {}
+    for idx, (reg, segs) in enumerate(zip(sl_eff_regions, sl_segs_list)):
+        unit_id = "effreg%i" %(idx + 1)
+        sl_unit_segs[unit_id] = segs
+        sl_unit2reg[unit_id] = reg
+        sl_reg_lookup.setdefault((reg[0], reg[3]), []).append((reg[1], reg[2], unit_id))
+    sl_reg_starts = {}
+    for k in sl_reg_lookup:
+        sl_reg_lookup[k].sort()
+        sl_reg_starts[k] = [r[0] for r in sl_reg_lookup[k]]
+
+    # Annotation names (with total length > 0), in preferred order.
+    annot_len_dic = {}
+    for segs in sl_segs_list:
+        for seg in segs:
+            annot_len_dic[seg[1]] = annot_len_dic.get(seg[1], 0) + seg[0]
+    annot_order = ["5'UTR", "CDS", "3'UTR", "lncRNA"]
+    annot_end = ["intron", "unassigned genic", "intergenic"]
+    sl_reg_names = [a for a in annot_order if annot_len_dic.get(a, 0) > 0]
+    sl_reg_names += sorted([a for a in annot_len_dic if a not in annot_order and a not in annot_end and annot_len_dic[a] > 0])
+    sl_reg_names += [a for a in annot_end if annot_len_dic.get(a, 0) > 0]
+    # Annotations shown in plots / motif table: main annotations + others covering >= 1% of searched sequence.
+    sl_total_len = sum(annot_len_dic.values())
+    sl_plot_reg_names = [a for a in sl_reg_names if a in annot_order + annot_end or annot_len_dic[a] >= 0.01 * sl_total_len]
+    sl_ref_annot = None
+    if len(sl_reg_names) > 1:
+        sl_ref_annot = "CDS" if "CDS" in sl_reg_names else ("intron" if "intron" in sl_reg_names else None)
+
+    # Intron classes (intron position, intron length).
+    sl_seg_groups = []
+    if args.in_gtf and "intron" in sl_reg_names:
+        pos_g = {}
+        len_g = {}
+        for unit_id, segs in sl_unit_segs.items():
+            pos_g[unit_id] = []
+            len_g[unit_id] = []
+            for seg in segs:
+                pc, lc = (-1, -1)
+                if seg[1] == "intron":
+                    pc, lc = benchlib.sl_get_intron_classes(seg, tid2tio_dic)
+                pos_g[unit_id].append(pc)
+                len_g[unit_id].append(lc)
+        sl_seg_groups = [(benchlib.SL_INTRON_POS_CLASSES, pos_g), (benchlib.SL_INTRON_LEN_CLASSES, len_g)]
+
+    sl_kwargs = {"seg_groups": sl_seg_groups, "ref_annot": sl_ref_annot,
+                 "lm_ext": args.lm_ext, "lm_bin": args.lm_bin}
+    sl_obs = benchlib.SegHitStats(sl_unit_segs, sl_reg_names, **sl_kwargs)
+
+    for rbp_id, motif_id, chr_id, g_pos, strand in sl_hits_list:
+        k = (chr_id, strand)
+        if k not in sl_reg_starts:
+            continue
+        i = bisect.bisect_right(sl_reg_starts[k], g_pos) - 1
+        if i < 0:
+            continue
+        reg_s, reg_e, unit_id = sl_reg_lookup[k][i]
+        if g_pos >= reg_e:
+            continue
+        pos = g_pos - reg_s if strand == "+" else reg_e - 1 - g_pos
+        sl_obs.add_hit([(rbp_id, "-"), (rbp_id, motif_id)], unit_id, pos)
+
+    # Shuffled background.
+    sl_exp = None
+    if args.bg_shuffle > 0:
+        print("Generate %i %i-nt shuffled cop%s of searched regions (--bg-shuffle) ... " %(args.bg_shuffle, args.bg_shuffle_k, "y" if args.bg_shuffle == 1 else "ies"))
+        eff_regs_bed = os.path.join(args.out_folder, "bg_shuffle_eff_regions.tmp.bed")
+        eff_regs_fa = os.path.join(args.out_folder, "bg_shuffle_eff_regions.tmp.fa")
+        with open(eff_regs_bed, "w") as OUT:
+            for unit_id, (chr_id, reg_s, reg_e, strand) in sl_unit2reg.items():
+                OUT.write("%s\t%i\t%i\t%s\t0\t%s\n" %(chr_id, reg_s, reg_e, unit_id, strand))
+        check_cmd = "bedtools getfasta -fi %s -bed %s -s -nameOnly -fo %s" %(args.in_genome, eff_regs_bed, eff_regs_fa)
+        output = subprocess.getoutput(check_cmd)
+        assert os.path.exists(eff_regs_fa), "bedtools getfasta failed:\n%s\n%s" %(check_cmd, output)
+        eff_seqs_dic = {}
+        for seq_id, seq in benchlib.read_fasta_into_dic(eff_regs_fa, dna=True, empty_check=False, skip_n_seqs=False).items():
+            eff_seqs_dic[re.sub(r"\([+-]\)$", "", seq_id)] = seq
+        unit2segl_dic = {unit_id: [seg[0] for seg in segs] for unit_id, segs in sl_unit_segs.items()}
+        shuf_seqs_dic = benchlib.slr_get_shuffled_seqs(eff_seqs_dic, args.out_folder,
+                                                       tid2regl_dic=unit2segl_dic,
+                                                       n_copies=args.bg_shuffle,
+                                                       kmer_size=args.bg_shuffle_k,
+                                                       seed=1)
+        del eff_seqs_dic
+        shuf_seqs_fa = os.path.join(args.out_folder, "bg_shuffled_sequences.tmp.fa")
+        shuf_fimo_tsv = os.path.join(args.out_folder, "fimo_results.bg_shuffled.tmp.tsv")
+        shuf_cms_txt = os.path.join(args.out_folder, "cmsearch_results.bg_shuffled.tmp.txt")
+        benchlib.fasta_output_dic(shuf_seqs_dic, shuf_seqs_fa, split=True)
+        shuf_fimo_hits, shuf_cms_hits = run_motif_search(shuf_seqs_fa, shuf_seqs_dic,
+                                                         shuf_fimo_tsv, shuf_cms_txt,
+                                                         seq_based=True,
+                                                         seqs_info=" (shuffled background)")
+        sl_exp = benchlib.SegHitStats(sl_unit_segs, sl_reg_names, n_copies=args.bg_shuffle, **sl_kwargs)
+        seen_hits = set()
+        for hit in shuf_fimo_hits + shuf_cms_hits:
+            hit_key = (hit.chr_id, hit.start, hit.end, hit.motif_id)
+            if hit_key in seen_hits:
+                continue
+            seen_hits.add(hit_key)
+            unit_id = hit.chr_id.rsplit("__shuf", 1)[0]
+            rbp_id = id2name_dic[hit.motif_id]
+            pos = benchlib.get_center_position(hit.start - 1, hit.end) - 1
+            sl_exp.add_hit([(rbp_id, "-"), (rbp_id, hit.motif_id)], unit_id, pos)
+        del shuf_seqs_dic, shuf_fimo_hits, shuf_cms_hits, seen_hits
+        for tmp_file in [eff_regs_bed, eff_regs_fa, shuf_seqs_fa, shuf_fimo_tsv, shuf_cms_txt]:
+            if os.path.exists(tmp_file):
+                os.remove(tmp_file)
+
+    sl_keys = []
+    for rbp_id, rbp in sorted(search_rbps_dic.items()):
+        sl_keys.append((rbp_id, "-"))
+        for motif_id in rbp.seq_motif_ids + rbp.str_motif_ids:
+            sl_keys.append((rbp_id, motif_id))
+    sl_key2info_dic = {key: key for key in sl_keys}
+
+    sl_region_stats_dic = benchlib.slr_region_stats(sl_obs, sl_keys, exp_stats=sl_exp)
+    benchlib.slr_output_stats_tsv(sl_region_stats_dic, sl_key2info_dic,
+                                  annot_stats_out,
+                                  annot_ratios_out if sl_obs.pairs else None,
+                                  unit_col="c_regions",
+                                  has_exp=sl_exp is not None)
+
+    sl_intron_stats = []
+    if sl_seg_groups:
+        for g_idx in range(len(sl_seg_groups)):
+            sl_intron_stats.append(benchlib.slr_region_stats(sl_obs.group_view(g_idx), sl_keys,
+                                                             exp_stats=sl_exp.group_view(g_idx) if sl_exp is not None else None))
+        merged_intron_stats = {}
+        for key in sl_keys:
+            merged_intron_stats[key] = {"regions": [], "ratios": []}
+            for grp_stats in sl_intron_stats:
+                merged_intron_stats[key]["regions"] += [d for d in grp_stats[key]["regions"] if d["region"] != "all introns"]
+                merged_intron_stats[key]["ratios"] += grp_stats[key]["ratios"]
+        benchlib.slr_output_stats_tsv(merged_intron_stats, sl_key2info_dic,
+                                      intron_stats_out, None,
+                                      unit_col="c_regions",
+                                      has_exp=sl_exp is not None)
+
+    sl_lm_prof_dic = {}
+    sl_lm_bin_starts = []
+    if args.in_gtf:
+        sl_lm_prof_dic, sl_lm_bin_starts, sl_lm_cov = benchlib.slr_landmark_profiles(sl_obs, sl_keys, exp_stats=sl_exp)
+        benchlib.slr_output_landmark_tsv(sl_lm_prof_dic, sl_lm_bin_starts, args.lm_bin, sl_lm_cov,
+                                         sl_key2info_dic, landmark_prof_out,
+                                         landmarks=benchlib.SL_LANDMARKS)
+
+    slr_stats_dic = {"region_stats": sl_region_stats_dic,
+                     "intron_stats": sl_intron_stats,
+                     "lm_prof": sl_lm_prof_dic,
+                     "lm_bin_starts": sl_lm_bin_starts,
+                     "lm_bin": args.lm_bin,
+                     "lm_ext": args.lm_ext,
+                     "n_shuffle": args.bg_shuffle,
+                     "shuffle_k": args.bg_shuffle_k,
+                     "is_mrna": False,
+                     "segments": bool(args.in_gtf),
+                     "reg_cols": sl_plot_reg_names if len(sl_reg_names) > 1 else [],
+                     "ref_annot": sl_ref_annot,
+                     "unit_name": "regions",
+                     "profile_mode": 1,
+                     "c_tr": len(sl_unit_segs)}
+
+    """
     Get annotation to color dictionary, which is needed for region annotation plots in HTML reports.
 
     """
 
     annot2color_dic = {}
 
-    if rbp2motif2annot2c_dic:
+    if rbp2motif2annot2c_dic or len(sl_reg_names) > 1:
 
         # annot_dic = {"3'UTR" : 0, "5'UTR" : 0, "CDS" : 0, "lncRNA" : 0, "intron" : 0, "intergenic" : 0, "genic unassigned" : 0}
         annot_dic = benchlib.get_basic_annot_dic()
+        for annot in sl_reg_names:
+            if annot not in annot_dic:
+                annot_dic[annot] = 1
 
         if rbp2motif2annot2c_dic:
             for rbp_id in rbp2motif2annot2c_dic:
@@ -15803,6 +16008,7 @@ def main_searchlong(args):
                                         rbp2motif2annot2c_dic=rbp2motif2annot2c_dic,
                                         rbp2motif2annot2normc_dic=rbp2motif2annot2normc_dic,
                                         annot2color_dic=annot2color_dic,
+                                        slr_stats_dic=slr_stats_dic,
                                         html_report_out=html_motif_plots_out,
                                         rbpbench_mode="searchlong",
                                         reg_seq_str="regions",
