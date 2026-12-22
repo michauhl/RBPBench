@@ -33689,10 +33689,21 @@ between input and background sites. **NOTE** that for motifs with strong GC cont
 since motif occurrence itself increases the site GC content (disable via --disable-gc-adj)."""
 
 
+GC_ADJ_NEMO_INFO = """Since motif presence can depend on sequence composition (e.g. GC-rich motifs are found more often in GC-rich context regions), 
+and background context regions are not matched in sequence composition, the **GC-adjusted** columns compare input and background context regions only within 
+GC content quantile strata (up to 5 strata, GC content calculated on context regions without the input sites): Mantel-Haenszel log2 odds ratio and 
+Cochran-Mantel-Haenszel (CMH) test (same alternative hypothesis as Fisher's exact test). These columns are informative only, i.e., significance and sorting 
+are based on Fisher's exact test. If the GC-adjusted log2 odds ratio is much closer to 0 than the unadjusted one, the enrichment is largely explained by 
+GC content differences. **NOTE** that for motifs with strong GC content, the adjustment can be too strong, since motif occurrence itself increases the 
+context GC content (disable via --disable-gc-adj)."""
+
+
 def enmo_get_bg_check_md(pos_seqs_dic, neg_seqs_dic,
                          pos_reg2annot_dic=None,
                          neg_reg2annot_dic=None,
-                         bg_info=""):
+                         bg_info="",
+                         col_labels=("Input sites", "Background sites"),
+                         unit="sites"):
     """
     Markdown table comparing input and background sites (# sites, median
     length, mean + median GC content, region annotation percentages if
@@ -33710,7 +33721,7 @@ def enmo_get_bg_check_md(pos_seqs_dic, neg_seqs_dic,
                 float(np.mean(gcs)) if gcs else None, float(np.median(gcs)) if gcs else None)
     pst = seq_stats(pos_seqs_dic)
     nst = seq_stats(neg_seqs_dic)
-    rows = [("# sites", "%i" %(pst[0]), "%i" %(nst[0])),
+    rows = [("# %s" %(unit), "%i" %(pst[0]), "%i" %(nst[0])),
             ("Median length (nt)", slr_fmt(pst[1], "%g"), slr_fmt(nst[1], "%g")),
             ("Mean GC content (%)", slr_fmt(pst[2], "%.1f"), slr_fmt(nst[2], "%.1f")),
             ("Median GC content (%)", slr_fmt(pst[3], "%.1f"), slr_fmt(nst[3], "%.1f"))]
@@ -33725,13 +33736,111 @@ def enmo_get_bg_check_md(pos_seqs_dic, neg_seqs_dic,
         pa = annot_percs(pos_reg2annot_dic)
         na = annot_percs(neg_reg2annot_dic)
         for a in sorted(set(pa) | set(na), key=lambda x: (-pa.get(x, 0), -na.get(x, 0))):
-            rows.append(("%s (%% sites)" %(a), "%.1f" %(pa.get(a, 0)), "%.1f" %(na.get(a, 0))))
+            rows.append(("%s (%% %s)" %(a, unit), "%.1f" %(pa.get(a, 0)), "%.1f" %(na.get(a, 0))))
     md = '<table style="max-width: 600px; width: 100%; border-collapse: collapse; line-height: 0.8;">\n'
-    md += "<thead>\n<tr>\n<th></th>\n<th>Input sites</th>\n<th>Background sites</th>\n</tr>\n</thead>\n<tbody>\n"
+    md += "<thead>\n<tr>\n<th></th>\n<th>%s</th>\n<th>%s</th>\n</tr>\n</thead>\n<tbody>\n" %(col_labels[0], col_labels[1])
     for name, v1, v2 in rows:
         md += "<tr>\n<td>%s</td>\n<td>%s</td>\n<td>%s</td>\n</tr>\n" %(name, v1, v2)
     md += "</tbody>\n</table>\n"
     return md
+
+
+################################################################################
+
+def nemo_get_context_seqs_dic(pos_seqs_dic, neg_seqs_dic, core_rel_reg_dic):
+    """
+    Get context-only sequences (input site / core region removed) for input
+    and background regions. Background region IDs have format pos_id;negX,
+    and the core region of the corresponding input region is removed
+    (same relative coordinates, as background regions have the same length).
+    core_rel_reg_dic: region_id -> [region_id, core_s (0-based), core_e, pol].
+
+    >>> ctx_p, ctx_n = nemo_get_context_seqs_dic({"r1": "AAAGGGCCC"}, {"r1;neg1": "TTTCCCAAA"}, {"r1": ["r1", 3, 6, "+"]})
+    >>> ctx_p["r1"], ctx_n["r1;neg1"]
+    ('AAACCC', 'TTTAAA')
+
+    """
+    def rm_core(seq, core):
+        if core is None:
+            return seq
+        s = max(0, min(core[1], len(seq)))
+        e = max(s, min(core[2], len(seq)))
+        return seq[:s] + seq[e:]
+    pos_ctx_dic = {}
+    neg_ctx_dic = {}
+    for reg_id in pos_seqs_dic:
+        pos_ctx_dic[reg_id] = rm_core(pos_seqs_dic[reg_id], core_rel_reg_dic.get(reg_id))
+    for reg_id in neg_seqs_dic:
+        pos_id = reg_id.split(";")[0]
+        neg_ctx_dic[reg_id] = rm_core(neg_seqs_dic[reg_id], core_rel_reg_dic.get(pos_id))
+    return pos_ctx_dic, neg_ctx_dic
+
+
+################################################################################
+
+def get_weighted_median_abs_dist(dist_c_dic):
+    """
+    Median of absolute distances, given distance -> count dictionary
+    (None if empty).
+
+    >>> get_weighted_median_abs_dist({-10: 1, 5: 2, 20: 1})
+    7.5
+    >>> get_weighted_median_abs_dist({-3: 3, 50: 1})
+    3.0
+    >>> get_weighted_median_abs_dist({}) is None
+    True
+
+    """
+    vals = []
+    for d, c in dist_c_dic.items():
+        vals.extend([abs(d)] * c)
+    if not vals:
+        return None
+    return float(np.median(vals))
+
+
+################################################################################
+
+def nemo_get_updown_stats(pos_dist_c_dic, neg_dist_c_dic, motif_ids):
+    """
+    Test whether motif hits in input context regions are distributed
+    differently between upstream and downstream context than in background
+    context regions: per motif, Fisher's exact test (two-sided) on
+    2x2 table [[# upstream hits input, # downstream hits input],
+    [# upstream hits background, # downstream hits background]],
+    log2 odds ratio (pseudocount 0.5, positive: input hits more upstream
+    than background hits), BH-corrected q-values over tested motifs.
+    Also median absolute hit distance to site center (input + background).
+    Distances < 0: upstream, > 0: downstream (distance 0 is not counted for
+    up/down). Motifs without hits in input or background get None.
+    pos_dist_c_dic / neg_dist_c_dic: motif_id -> distance -> hit count.
+
+    >>> st = nemo_get_updown_stats({"m1": {-5: 40, 5: 10}, "m2": {-3: 1}}, {"m1": {-5: 50, 5: 50}}, ["m1", "m2", "m3"])
+    >>> st["m1"]["c_up_in"], st["m1"]["c_down_bg"], st["m1"]["ud_pval"] < 0.001, st["m1"]["ud_log2_or"] > 1.5
+    (40, 50, True, True)
+    >>> st["m2"]["ud_pval"] is None, st["m2"]["med_abs_dist_in"], st["m3"]["med_abs_dist_bg"] is None
+    (True, 3.0, True)
+
+    """
+    res = {}
+    for motif_id in motif_ids:
+        pd = pos_dist_c_dic.get(motif_id, {})
+        nd = neg_dist_c_dic.get(motif_id, {})
+        a = sum(c for d, c in pd.items() if d < 0)
+        b = sum(c for d, c in pd.items() if d > 0)
+        c_ = sum(c for d, c in nd.items() if d < 0)
+        d_ = sum(c for d, c in nd.items() if d > 0)
+        st = {"c_up_in": a, "c_down_in": b, "c_up_bg": c_, "c_down_bg": d_,
+              "ud_log2_or": None, "ud_pval": None,
+              "med_abs_dist_in": get_weighted_median_abs_dist(pd),
+              "med_abs_dist_bg": get_weighted_median_abs_dist(nd)}
+        if a + b > 0 and c_ + d_ > 0:
+            _, pval = fisher_exact([[a, b], [c_, d_]], alternative="two-sided")
+            st["ud_pval"] = float(pval)
+            st["ud_log2_or"] = float(np.log2(((a + 0.5) * (d_ + 0.5)) / ((b + 0.5) * (c_ + 0.5))))
+        res[motif_id] = st
+    add_bh_qvals_to_dics(res, "ud_pval", "ud_qval")
+    return res
 
 
 ################################################################################
@@ -34608,6 +34717,8 @@ def nemo_generate_html_report(args,
                               motif_pair2sim_dic=False,
                               pos_seqs_dic=False,
                               neg_seqs_dic=False,
+                              pos_ctx_seqs_dic=False,
+                              neg_ctx_seqs_dic=False,
                               pos_reg2annot_dic=False,
                               neg_reg2annot_dic=False,
                               annot2color_dic=False,
@@ -34874,6 +34985,9 @@ by RBPBench (%s, rbpbench %s):
     legend_in_str = "input context regions"
     legend_bg_str = "background context regions"
 
+    # GC content-adjusted statistics available?
+    has_gc_adj = any(getattr(motif_enrich_stats_dic[m], "gc_log2_or_adj", None) is not None for m in motif_enrich_stats_dic)
+
     mdtext += """
 ## Neighboring motif enrichment statistics ### {#nemo-stats}
 
@@ -34884,10 +34998,29 @@ Number of input context regions = %i, number of background context regions = %i.
 Based on the numbers of input and background context regions with and without motif hits (i.e., context regions with &ge; 1 motif hit, see # in and # bg columns), 
 Fisher's exact test is used to assess the significance of motif enrichment. %s %s %s
 For full motif results list regardless of significance (including the numbers of motif hits), see *motif_enrichment_stats.tsv* output table.
-To test whether up- or downstream regions have significantly higher motif hit counts, 
-Wilcoxon rank-sum (WRS) test is applied. %s %s
+To test whether motif hits prefer up- or downstream context, the numbers of up- and downstream motif hits in input context regions 
+are compared to the numbers in background context regions (Fisher's exact test, two-sided, BH-corrected over motifs, see up/down columns). 
+Comparing to the background takes into account differences in up- and downstream context sizes (e.g. asymmetric --ext, or context regions 
+clipped at transcript or chromosome ends) and sequence composition. Note that motif hits within the same region are not fully independent 
+(e.g. overlapping or clustered hits), so these q-values should be taken as a guide. In addition, the Wilcoxon rank-sum (WRS) test compares the 
+per-position hit counts of up- and downstream context (input context regions only). %s %s
+%s
 
-""" %(c_sig_motifs, ol_info, c_pos_regions_total, c_neg_regions_total, bg_same_genes_info, p_val_info, fisher_mode_info, wrs_mode_info, regex_motif_info)
+""" %(c_sig_motifs, ol_info, c_pos_regions_total, c_neg_regions_total, bg_same_genes_info, p_val_info, fisher_mode_info, wrs_mode_info, regex_motif_info, GC_ADJ_NEMO_INFO if has_gc_adj else "")
+
+    if pos_ctx_seqs_dic and neg_ctx_seqs_dic:
+        check_md = "**Table:** Input vs background context regions comparison (input sites excluded, i.e., only the sequence parts where motif hits are counted), "
+        check_md += "to check how well the background matches the input. "
+        check_md += "Sequence composition (e.g. GC content) is not matched, so larger GC content differences can make motifs with corresponding composition "
+        check_md += "appear enriched (or depleted)%s.\n\n" %(", see GC-adjusted columns in the table below" if has_gc_adj else "")
+        check_md += enmo_get_bg_check_md(pos_ctx_seqs_dic, neg_ctx_seqs_dic,
+                                         pos_reg2annot_dic=pos_reg2annot_dic if pos_reg2annot_dic else None,
+                                         neg_reg2annot_dic=neg_reg2annot_dic if neg_reg2annot_dic else None,
+                                         col_labels=("Input context regions", "Background context regions"),
+                                         unit="regions")
+        check_md += "\n&nbsp;\n\n"
+        mdtext = mdtext.replace("## Neighboring motif enrichment statistics ### {#nemo-stats}\n\n",
+                                "## Neighboring motif enrichment statistics ### {#nemo-stats}\n\n" + check_md, 1)
 
     mdtext += '<table style="max-width: 1400px; width: 100%; border-collapse: collapse; line-height: 0.9;">' + "\n"
     mdtext += "<thead>\n"
@@ -34900,12 +35033,17 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
     mdtext += "<th># bg</th>\n"
     mdtext += "<th>% bg</th>\n"
     mdtext += "<th>log2 enr</th>\n"
-    mdtext += "<th>avg in dist</th>\n"
+    if has_gc_adj:
+        mdtext += "<th>log2 OR unadj / GC-adj</th>\n"
+        mdtext += "<th>CMH q-value (GC-adj)</th>\n"
+    mdtext += "<th>avg dist in / bg</th>\n"
     # mdtext += "<th>max in dist</th>\n"
     # mdtext += "<th># max in dist</th>\n"
-    mdtext += "<th>avg bg dist</th>\n"
     # mdtext += "<th>max bg dist</th>\n"
     # mdtext += "<th># max bg dist</th>\n"
+    mdtext += "<th>median |dist| in / bg</th>\n"
+    mdtext += "<th>up/down log2 OR</th>\n"
+    mdtext += "<th>up/down q-value</th>\n"
     mdtext += "<th>WRS p-value</th>\n"
     mdtext += "<th>Motif distance plot</th>\n"
     mdtext += "<th>p-value</th>\n"
@@ -34969,7 +35107,7 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
                                   plot_pdf=args.plot_pdf,
                                   plot_png=True)
 
-            motif_plot_str = '<image src = "' + plot_path + '" width="300px"></image>'
+            motif_plot_str = '<image src = "' + plot_path + '" width="160px"></image>'
 
         else:
 
@@ -34977,7 +35115,7 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
                                                  plots_out_folder, plots_folder,
                                                  plot_pdf=args.plot_pdf)
             if plot_path:
-                motif_plot_str = '<image src = "' + plot_path + '" width="300px"></image>'
+                motif_plot_str = '<image src = "' + plot_path + '" width="160px"></image>'
 
         # Plot motif distances to center as positions on x-axis and counts on y-axis.
         # positions = list(dist_plot_counts_dic.keys())
@@ -34987,7 +35125,7 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
 
         plt.figure(figsize=(16, 2))
         plt.plot(positions, counts, marker='o', linestyle='-', color='b', markersize=3)
-        plt.xlabel('Position')
+        plt.xlabel('Distance to site center (nt, negative: upstream)')
         plt.ylabel('Count')
 
         plt.xlim(min(positions) - 1, max(positions) + 1)
@@ -35010,7 +35148,7 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
             plt.savefig(pdf_out)
 
         plt.close()
-        dist_plot_str = '<image src = "' + plot_path + '" width="300px"></image>'
+        dist_plot_str = '<image src = "' + plot_path + '" width="260px"></image>'
 
         mdtext += '<tr>' + "\n"
         mdtext += "<td>" + rbp_id + "</td>\n"
@@ -35021,12 +35159,22 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
         mdtext += "<td>" + str(c_neg_hit_regions) + "</td>\n"
         mdtext += "<td>" + str(perc_neg_hit_regions) + "</td>\n"
         mdtext += "<td>" + "%.3f" %(log2_enr) + "</td>\n"
-        mdtext += "<td>" + str(pos_avg_center_dist) + "</td>\n"
+        mes = motif_enrich_stats_dic[motif_id]
+        if has_gc_adj:
+            mdtext += '<td style="white-space: nowrap;">%s / %s</td>\n' %(slr_fmt(getattr(mes, "gc_log2_or", None), "%.2f"),
+                                                                      slr_fmt(getattr(mes, "gc_log2_or_adj", None), "%.2f"))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt(getattr(mes, "gc_cmh_qval", None), "%.3g"))
+        mdtext += '<td style="white-space: nowrap;">%s / %s</td>\n' %(str(pos_avg_center_dist), str(neg_avg_center_dist))
         # mdtext += "<td>" + str(pos_max_center_dist) + "</td>\n"
         # mdtext += "<td>" + str(pos_max_center_dist_c) + "</td>\n"
-        mdtext += "<td>" + str(neg_avg_center_dist) + "</td>\n"
         # mdtext += "<td>" + str(neg_max_center_dist) + "</td>\n"
         # mdtext += "<td>" + str(neg_max_center_dist_c) + "</td>\n"
+        mdtext += '<td style="white-space: nowrap;">%s / %s</td>\n' %(slr_fmt(getattr(mes, "med_abs_dist_in", None), "%g"),
+                                                                  slr_fmt(getattr(mes, "med_abs_dist_bg", None), "%g"))
+        ud_title = "input: %s up / %s down hits, background: %s up / %s down hits" %(getattr(mes, "c_up_in", "-"), getattr(mes, "c_down_in", "-"),
+                                                                                    getattr(mes, "c_up_bg", "-"), getattr(mes, "c_down_bg", "-"))
+        mdtext += '<td title="%s">%s</td>\n' %(ud_title, slr_fmt(getattr(mes, "ud_log2_or", None), "%.2f"))
+        mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt(getattr(mes, "ud_qval", None), "%.3g"))
         mdtext += "<td>" + str(wrs_pval) + "</td>\n"
         mdtext += "<td>" + dist_plot_str + "</td>\n"
         mdtext += "<td>" + str(fisher_pval) + "</td>\n"
@@ -35045,13 +35193,18 @@ Wilcoxon rank-sum (WRS) test is applied. %s %s
     mdtext += '**# bg** &rarr; number of %s with motif hits (&ge; 1 hit), ' %(legend_bg_str)
     mdtext += '**%% bg** &rarr; percentage of %s with motif hits, ' %(legend_bg_str)
     mdtext += '**log2 enr** &rarr; log2 enrichment of % in over % bg (positive: motif enriched in input, negative: motif depleted in input). To avoid extreme values for small counts, both percentages are shrunk toward the pooled percentage (pseudocount 0.5), '
-    mdtext += '**avg in dist** &rarr; average distance of motif hits to center of input sites (positive value indicates motifs tend to be located upstream of input sites, whereas negative value indicates downstream), '
+    if has_gc_adj:
+        mdtext += '**log2 OR unadj / GC-adj** &rarr; log2 odds ratio of motif presence in input vs background context regions, unadjusted and GC content-adjusted (Mantel-Haenszel over GC content strata of context regions, see above), '
+        mdtext += '**CMH q-value (GC-adj)** &rarr; Cochran-Mantel-Haenszel test q-value (BH) over GC content strata (informative only, not used for significance), '
+    mdtext += '**avg dist in / bg** &rarr; average distance (nt) of motif hit centers to site centers in input / background context regions (negative value indicates motifs tend to be located upstream of the sites, whereas positive value indicates downstream), '
     # mdtext += '**max in dist** &rarr; distance position with maximum count (i.e., where most motif hit centers lie relative to input site centers), '
     # mdtext += '**# max in dist** &rarr; number of motif hits at distance position with maximum count for input sites, '
-    mdtext += '**avg bg dist** &rarr; average distance of motif hits to center of background sites (positive value indicates motifs tend to be located upstream of input sites, whereas negative value indicates downstream), '
     # mdtext += '**max bg dist** &rarr; distance position with maximum count (i.e., where most motif hit centers lie relative to background site centers), '
     # mdtext += '**# max bg dist** &rarr; number of motif hits at distance position with maximum count for background sites, '
-    mdtext += '**WRS p-value** &rarr; Wilcoxon rank-sum test p-value to test for significantly different counts in up- and downstream context regions, '
+    mdtext += '**median |dist| in / bg** &rarr; median absolute distance (nt) of motif hit centers to site centers in input / background context regions (descriptive only, a smaller input value means motif hits are located closer to the input sites than expected from the background), '
+    mdtext += '**up/down log2 OR** &rarr; log2 odds ratio of upstream vs downstream motif hits in input vs background context regions (positive: input hits more often upstream than background hits, negative: more often downstream; hover over value to see hit counts; pseudocount 0.5), '
+    mdtext += '**up/down q-value** &rarr; Fisher exact test (two-sided) p-value of up/down log2 OR, BH-corrected over motifs (- if motif has no hits in input or background context regions), '
+    mdtext += '**WRS p-value** &rarr; Wilcoxon rank-sum test p-value comparing per-position hit counts of up- and downstream context (input context regions only, uncorrected, does not account for different up- and downstream context sizes), '
     mdtext += "**Motif distance plot** &rarr; visualization of motif distance plot (counting motif hit center occurrences relative to input site centers), "
     mdtext += '**p-value** &rarr; Fisher exact test p-value (corrected).' + "\n"
     mdtext += "\n&nbsp;\n"
@@ -35514,6 +35667,7 @@ Frequency distributions of k-mers (in percent) for the input and background data
         # Create 3-mer plotly scatter plot.
         create_kmer_sc_plotly_scatter_plot(pos_3mer_dic, neg_3mer_dic, 3,
                                            plotly_3mer_plot_out,
+                                           ratio_label="log2 ratio input / background",
                                            pos_label="3-mer % input",
                                            neg_label="3-mer % background",
                                            include_plotlyjs=include_plotlyjs,
@@ -35521,6 +35675,7 @@ Frequency distributions of k-mers (in percent) for the input and background data
         # Create 4-mer plotly scatter plot.
         create_kmer_sc_plotly_scatter_plot(pos_4mer_dic, neg_4mer_dic, 4,
                                            plotly_4mer_plot_out,
+                                           ratio_label="log2 ratio input / background",
                                            pos_label="4-mer % input",
                                            neg_label="4-mer % background",
                                            include_plotlyjs=include_plotlyjs,
@@ -35528,6 +35683,7 @@ Frequency distributions of k-mers (in percent) for the input and background data
         # Create 5-mer plotly scatter plot.
         create_kmer_sc_plotly_scatter_plot(pos_5mer_dic, neg_5mer_dic, 5,
                                            plotly_5mer_plot_out,
+                                           ratio_label="log2 ratio input / background",
                                            pos_label="5-mer % input",
                                            neg_label="5-mer % background",
                                            include_plotlyjs=include_plotlyjs,

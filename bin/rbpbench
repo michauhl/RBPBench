@@ -4167,6 +4167,11 @@ def setup_argument_parser():
                    default=1,
                    choices=[1, 2, 3],
                    help="Defines multiple testing correction mode for motif enrichment p-values. 1: Benjamini-Hochberg (BH), 2: Bonferroni, 3: no correction (default: 1)")
+    p_nm.add_argument("--disable-gc-adj",
+                   dest="disable_gc_adj",
+                   default=False,
+                   action="store_true",
+                   help="Disable GC content-adjusted motif enrichment statistics (Mantel-Haenszel log2 odds ratio + CMH test over GC content strata of input + background context regions, GC content calculated without the input sites), which are reported in addition to Fisher's exact test results (not used for significance filtering). Not calculated for --bg-mode 3, since di-nucleotide shuffling keeps GC content (default: False)")
     p_nm.add_argument("--cluster-min-hits",
                    dest="cluster_min_hits",
                    type=int,
@@ -25614,6 +25619,34 @@ def main_nemo(args):
     args.nemo_pval_thr_corr = nemo_pval_thr
 
     """
+    Up- vs downstream motif hit distribution (input vs background context regions),
+    median absolute hit distances, and GC content-adjusted motif enrichment statistics
+    (in addition to Fisher's exact test, GC content of context regions only, i.e.,
+    without input sites).
+
+    """
+
+    print("Calculate up- vs downstream hit distribution statistics ... ")
+    updown_dic = benchlib.nemo_get_updown_stats(pos_dist_c_dic, neg_dist_c_dic, motif_ids_list)
+    for motif_id in motif_ids_list:
+        for k, v in updown_dic[motif_id].items():
+            setattr(motif_enrich_stats_dic[motif_id], k, v)
+
+    pos_ctx_seqs_dic, neg_ctx_seqs_dic = benchlib.nemo_get_context_seqs_dic(pos_seqs_dic, neg_seqs_dic, core_rel_reg_dic)
+
+    gc_adj_dic = {}
+    if not args.disable_gc_adj and args.bg_mode != 3 and motif_ids_list:
+        print("Calculate GC content-adjusted motif enrichment statistics ... ")
+        gc_adj_dic = benchlib.enmo_get_gc_adj_stats(pos_ctx_seqs_dic, neg_ctx_seqs_dic, pos_hits_dic, neg_hits_dic,
+                                                    motif_ids_list, alternative=fisher_alt_hypo)
+    for motif_id in motif_ids_list:
+        d = gc_adj_dic.get(motif_id, {})
+        motif_enrich_stats_dic[motif_id].gc_log2_or = d.get("gc_log2_or")
+        motif_enrich_stats_dic[motif_id].gc_log2_or_adj = d.get("gc_log2_or_adj")
+        motif_enrich_stats_dic[motif_id].gc_cmh_pval = d.get("gc_cmh_pval")
+        motif_enrich_stats_dic[motif_id].gc_cmh_qval = d.get("gc_cmh_qval")
+
+    """
     Motif hit cluster + hit density statistics.
 
     """
@@ -25632,7 +25665,7 @@ def main_nemo(args):
     sig_motif_ids_list = []  # significant motif IDs list.
 
     COSOUT = open(nemo_stats_out, "w")
-    COSOUT.write("motif_id\trbp_id\tc_in_fg\tc_not_in_fg\tc_in_bg\tc_not_in_bg\tpos_avg_dist\tpos_max_dist\tpos_max_dist_c\tneg_avg_dist\tneg_max_dist\tneg_max_dist_c\tfisher_pval\tfisher_pval_corr\tc_hits_fg\tc_hits_bg\tperc_in_fg\tperc_in_bg\tlog2_enr" + benchlib.HIT_CLUSTER_DENSITY_TSV_HEADER + "\n")
+    COSOUT.write("motif_id\trbp_id\tc_in_fg\tc_not_in_fg\tc_in_bg\tc_not_in_bg\tpos_avg_dist\tpos_max_dist\tpos_max_dist_c\tneg_avg_dist\tneg_max_dist\tneg_max_dist_c\tfisher_pval\tfisher_pval_corr\tc_hits_fg\tc_hits_bg\tperc_in_fg\tperc_in_bg\tlog2_enr" + benchlib.HIT_CLUSTER_DENSITY_TSV_HEADER + "\tc_up_hits_fg\tc_down_hits_fg\tc_up_hits_bg\tc_down_hits_bg\tupdown_log2_or\tupdown_fisher_pval\tupdown_fisher_qval\twrs_pval\tpos_med_abs_dist\tneg_med_abs_dist\tlog2_or\tgc_log2_or_adj\tgc_cmh_pval\tgc_cmh_qval\n")
 
     for idx, motif_id in enumerate(motif_ids_list):
 
@@ -25672,7 +25705,13 @@ def main_nemo(args):
             sig_motif_ids_list.append(motif_id)
         c_all_fisher_pval += 1
 
-        COSOUT.write("%s\t%s\t%i\t%i\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%i\t%i\t%s\t%s\t%s%s\n" %(motif_id, rbp_id, c_in_fg, c_not_in_fg, c_in_bg, c_not_in_bg, pos_set_avg_center_dist, pos_set_max_center_dist, pos_set_max_center_dist_c, neg_set_avg_center_dist, neg_set_max_center_dist, neg_set_max_center_dist_c, str(p_value), str(p_value_corr), c_hits_fg, c_hits_bg, str(perc_in_fg), str(perc_in_bg), str(log2_enr), benchlib.get_hit_cluster_density_tsv_cols(motif_enrich_stats_dic[motif_id])))
+        COSOUT.write("%s\t%s\t%i\t%i\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%i\t%i\t%s\t%s\t%s%s" %(motif_id, rbp_id, c_in_fg, c_not_in_fg, c_in_bg, c_not_in_bg, pos_set_avg_center_dist, pos_set_max_center_dist, pos_set_max_center_dist_c, neg_set_avg_center_dist, neg_set_max_center_dist, neg_set_max_center_dist_c, str(p_value), str(p_value_corr), c_hits_fg, c_hits_bg, str(perc_in_fg), str(perc_in_bg), str(log2_enr), benchlib.get_hit_cluster_density_tsv_cols(motif_enrich_stats_dic[motif_id])))
+        mes = motif_enrich_stats_dic[motif_id]
+        COSOUT.write("\t%i\t%i\t%i\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(mes.c_up_in, mes.c_down_in, mes.c_up_bg, mes.c_down_bg,
+                     benchlib.slr_fmt(mes.ud_log2_or, "%.4g"), benchlib.slr_fmt(mes.ud_pval, "%.4g"), benchlib.slr_fmt(mes.ud_qval, "%.4g"),
+                     str(mes.wrs_pval_two_sided), benchlib.slr_fmt(mes.med_abs_dist_in, "%g"), benchlib.slr_fmt(mes.med_abs_dist_bg, "%g"),
+                     benchlib.slr_fmt(mes.gc_log2_or, "%.4g"), benchlib.slr_fmt(mes.gc_log2_or_adj, "%.4g"),
+                     benchlib.slr_fmt(mes.gc_cmh_pval, "%.4g"), benchlib.slr_fmt(mes.gc_cmh_qval, "%.4g")))
 
     COSOUT.close()
 
@@ -26126,6 +26165,8 @@ def main_nemo(args):
                                        motif_pair2sim_dic=motif_pair2sim_dic,
                                        pos_seqs_dic=pos_seqs_dic,
                                        neg_seqs_dic=neg_seqs_dic,
+                                       pos_ctx_seqs_dic=pos_ctx_seqs_dic,
+                                       neg_ctx_seqs_dic=neg_ctx_seqs_dic,
                                        pos_reg2annot_dic=pos_reg2annot_dic,
                                        neg_reg2annot_dic=neg_reg2annot_dic,
                                        annot2color_dic=annot2color_dic,

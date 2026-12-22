@@ -733,6 +733,20 @@ downstream preference, the hover box shows CSTF2_2 motif (from CSTF2 protein). C
 the cleavage stimulation factor (CSTF) complex, which recognizes GU-rich elements at mRNA ends and is involved 
 in the 3' end cleavage and polyadenylation of pre-mRNAs.
 
+To test the up- or downstream preference, `rbpbench nemo` compares the numbers of up- and downstream motif hits in the input context regions 
+with the numbers in the background context regions (Fisher's exact test, two-sided, BH-corrected over motifs, table columns **up/down log2 OR** and **up/down q-value**, 
+hover over the log2 odds ratio to see the hit counts). Positive log2 odds ratios mean that input hits are located upstream more often than background hits, 
+negative ones downstream. Comparing to the background takes into account different up- and downstream context sizes (e.g. asymmetric `--ext`, or context regions 
+clipped at transcript ends) and composition. Motif hits within the same region are not fully independent, so the q-values should be taken as a guide. 
+The Wilcoxon rank-sum test p-value (comparing the per-position hit counts of up- and downstream context, input only, uncorrected) is still reported. 
+In addition, the table lists the median absolute distance of motif hits to the site centers in input and background context regions (descriptive only), 
+where a smaller input value means that the motif hits are located closer to the input sites. Negative average distances mean upstream, positive ones downstream. 
+E.g., for RBFOX2 eCLIP peaks (K562, `--rbps ALL`, `--ext 30`), RBFOX2_2 (UGCAUG) had 357 upstream and 191 downstream hits in the input context regions, 
+vs 107 and 102 in the background (up/down log2 odds ratio 0.83, q = 0.0038), with a median absolute distance of 45 vs 51 nt. 
+The input context regions were also much more GC-rich than the background (mean GC content 55.5% vs 44.0%), and while RBFOX2_2 stayed strongly enriched 
+after GC adjustment (log2 odds ratio 2.39 vs 2.53 adjusted), the enrichment of G-rich motifs was roughly halved (e.g. GTF2F1_1: 2.20 vs 1.04), 
+and 34 of 111 significant motifs had a GC-adjusted CMH q-value > 0.05.
+
 
 ### Visualizing global motif preferences
 
@@ -2121,6 +2135,8 @@ while 10 of 105 significant motifs were no longer supported after adjustment (e.
 can be too strong, since the motif itself increases the site GC content. The adjusted statistics are not calculated for `--bg-mode 3` (di-nucleotide 
 shuffling keeps GC content) and can be disabled via `--disable-gc-adj` (also output to `motif_enrichment_stats.tsv`). 
 The k-mer distribution plots (input vs background) give the log2 ratio of input over background k-mer percentages in the hover box.
+`rbpbench nemo` reports the same comparison table and GC content-adjusted statistics, calculated on the context regions without the input sites 
+(i.e., only the sequence parts where motif hits are counted).
 
 
 

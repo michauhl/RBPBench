@@ -192,6 +192,12 @@ run_step "rbpbench nemo"
 rbpbench nemo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
     --rbps PUM1 PUM2 RBFOX2 --ext 30 --random-seed 1 --out nemo_out
 check_file nemo_out/report.rbpbench_nemo.html
+head -1 nemo_out/motif_enrichment_stats.tsv | grep -q "updown_fisher_qval" || { echo "ERROR: up/down test columns missing in nemo motif_enrichment_stats.tsv"; exit 1; }
+head -1 nemo_out/motif_enrichment_stats.tsv | grep -q "gc_log2_or_adj" || { echo "ERROR: GC-adjusted columns missing in nemo motif_enrichment_stats.tsv"; exit 1; }
+grep -q "Input vs background context regions comparison" nemo_out/report.rbpbench_nemo.html || { echo "ERROR: background check table missing in nemo report"; exit 1; }
+rbpbench nemo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps PUM1 PUM2 RBFOX2 --ext 10,40 --random-seed 1 --disable-gc-adj --out nemo_asym_no_gc_out
+check_file nemo_asym_no_gc_out/report.rbpbench_nemo.html
 
 
 run_step "rbpbench splice"
