@@ -33604,6 +33604,138 @@ def min_max_normalize_list_of_lists(in_ll):
 
 ################################################################################
 
+def get_seq_gc_perc(seq):
+    """
+    GC percentage of sequence (over A, C, G, T/U only, None if none).
+
+    >>> get_seq_gc_perc("ACGTNN"), get_seq_gc_perc("ggcu"), get_seq_gc_perc("NN")
+    (50.0, 75.0, None)
+
+    """
+    s = seq.upper()
+    gc = s.count("G") + s.count("C")
+    n = gc + s.count("A") + s.count("T") + s.count("U")
+    if not n:
+        return None
+    return 100 * gc / n
+
+
+################################################################################
+
+def enmo_get_gc_adj_stats(pos_seqs_dic, neg_seqs_dic, pos_hits_dic, neg_hits_dic,
+                          motif_ids, alternative="greater",
+                          n_strata=5):
+    """
+    GC content-adjusted motif enrichment (input vs background sites):
+    Mantel-Haenszel log2 odds ratio over GC content quantile strata (of
+    pooled input + background sites, up to n_strata) + Cochran-Mantel-Haenszel
+    test p-value (same alternative as Fisher's exact test), using
+    get_cooc_pair_stats() (input site label vs motif hit label). Also adds
+    BH-corrected CMH q-values over motifs.
+    pos_hits_dic / neg_hits_dic: motif_id -> region_id -> hit count.
+    Return dictionary motif_id -> {"gc_log2_or" (unadjusted log2 odds
+    ratio, for comparison), "gc_log2_or_adj", "gc_cmh_pval", "gc_cmh_qval"}
+    (values None if not available, e.g. too few sites).
+
+    >>> import random
+    >>> random.seed(1)
+    >>> pos = {"p%i" %(i): "".join(random.choice("ACGT") for _ in range(30)) for i in range(60)}
+    >>> neg = {"n%i" %(i): "".join(random.choice("ACGT") for _ in range(30)) for i in range(120)}
+    >>> ph = {"m1": {r: 1 for r in list(pos)[:40]}}
+    >>> nh = {"m1": {r: 1 for r in list(neg)[:20]}}
+    >>> st = enmo_get_gc_adj_stats(pos, neg, ph, nh, ["m1"])
+    >>> st["m1"]["gc_log2_or_adj"] > 2, st["m1"]["gc_cmh_pval"] < 1e-6
+    (True, True)
+
+    """
+    reg_ids = ["fg|" + r for r in pos_seqs_dic] + ["bg|" + r for r in neg_seqs_dic]
+    gc_dic = {}
+    for r in pos_seqs_dic:
+        gc_dic["fg|" + r] = get_seq_gc_perc(pos_seqs_dic[r])
+    for r in neg_seqs_dic:
+        gc_dic["bg|" + r] = get_seq_gc_perc(neg_seqs_dic[r])
+    for r in gc_dic:
+        if gc_dic[r] is None:
+            gc_dic[r] = 0.0
+    labels_dic = {}
+    for r in reg_ids:
+        labels_dic[r] = [r.startswith("fg|")] + [False] * len(motif_ids)
+    for i, motif_id in enumerate(motif_ids):
+        for prefix, hits_dic in [("fg|", pos_hits_dic), ("bg|", neg_hits_dic)]:
+            for r in hits_dic.get(motif_id, {}):
+                if prefix + r in labels_dic:
+                    labels_dic[prefix + r][i + 1] = True
+    hcp_dic = {r: {} for r in reg_ids}
+    pairs = [(0, i + 1) for i in range(len(motif_ids))]
+    st_dic = get_cooc_pair_stats(labels_dic, hcp_dic, pairs,
+                                 reg_len_dic=gc_dic, n_strata=n_strata,
+                                 alternative=alternative)
+    res = {}
+    for i, motif_id in enumerate(motif_ids):
+        st = st_dic[(0, i + 1)]
+        res[motif_id] = {"gc_log2_or": st["log2_or"], "gc_log2_or_adj": st["log2_or_adj"], "gc_cmh_pval": st["cmh_pval"]}
+    add_bh_qvals_to_dics(res, "gc_cmh_pval", "gc_cmh_qval")
+    return res
+
+
+################################################################################
+
+GC_ADJ_ENMO_INFO = """Since motif presence can depend on sequence composition (e.g. GC-rich motifs are found more often in GC-rich sites), 
+and background sites are not matched in sequence composition, the **GC-adjusted** columns compare input and background sites only within 
+GC content quantile strata (up to 5 strata over input + background sites): Mantel-Haenszel log2 odds ratio and Cochran-Mantel-Haenszel (CMH) test 
+(same alternative hypothesis as Fisher's exact test). These columns are informative only, i.e., significance and sorting are based on Fisher's exact test. 
+If the GC-adjusted log2 odds ratio is much closer to 0 than the unadjusted one, the enrichment is largely explained by GC content differences 
+between input and background sites. **NOTE** that for motifs with strong GC content (e.g. GC-rich motifs), the adjustment can be too strong, 
+since motif occurrence itself increases the site GC content (disable via --disable-gc-adj)."""
+
+
+def enmo_get_bg_check_md(pos_seqs_dic, neg_seqs_dic,
+                         pos_reg2annot_dic=None,
+                         neg_reg2annot_dic=None,
+                         bg_info=""):
+    """
+    Markdown table comparing input and background sites (# sites, median
+    length, mean + median GC content, region annotation percentages if
+    given), to check how well the background matches the input.
+
+    >>> md = enmo_get_bg_check_md({"a": "ACGT"}, {"b": "AAAT", "c": "GGCC"})
+    >>> "50.0" in md and "Median length" in md
+    True
+
+    """
+    def seq_stats(seqs_dic):
+        lens = [len(s) for s in seqs_dic.values()]
+        gcs = [g for g in (get_seq_gc_perc(s) for s in seqs_dic.values()) if g is not None]
+        return (len(lens), float(np.median(lens)) if lens else None,
+                float(np.mean(gcs)) if gcs else None, float(np.median(gcs)) if gcs else None)
+    pst = seq_stats(pos_seqs_dic)
+    nst = seq_stats(neg_seqs_dic)
+    rows = [("# sites", "%i" %(pst[0]), "%i" %(nst[0])),
+            ("Median length (nt)", slr_fmt(pst[1], "%g"), slr_fmt(nst[1], "%g")),
+            ("Mean GC content (%)", slr_fmt(pst[2], "%.1f"), slr_fmt(nst[2], "%.1f")),
+            ("Median GC content (%)", slr_fmt(pst[3], "%.1f"), slr_fmt(nst[3], "%.1f"))]
+    if pos_reg2annot_dic and neg_reg2annot_dic:
+        def annot_percs(reg2annot_dic):
+            c = {}
+            for r in reg2annot_dic:
+                a = reg2annot_dic[r][0]
+                c[a] = c.get(a, 0) + 1
+            n = sum(c.values())
+            return {a: 100 * c[a] / n for a in c}
+        pa = annot_percs(pos_reg2annot_dic)
+        na = annot_percs(neg_reg2annot_dic)
+        for a in sorted(set(pa) | set(na), key=lambda x: (-pa.get(x, 0), -na.get(x, 0))):
+            rows.append(("%s (%% sites)" %(a), "%.1f" %(pa.get(a, 0)), "%.1f" %(na.get(a, 0))))
+    md = '<table style="max-width: 600px; width: 100%; border-collapse: collapse; line-height: 0.8;">\n'
+    md += "<thead>\n<tr>\n<th></th>\n<th>Input sites</th>\n<th>Background sites</th>\n</tr>\n</thead>\n<tbody>\n"
+    for name, v1, v2 in rows:
+        md += "<tr>\n<td>%s</td>\n<td>%s</td>\n<td>%s</td>\n</tr>\n" %(name, v1, v2)
+    md += "</tbody>\n</table>\n"
+    return md
+
+
+################################################################################
+
 def enmo_generate_html_report(args,
                               motif_enrich_stats_dic,
                               seq_motif_blocks_dic,
@@ -33863,16 +33995,36 @@ by RBPBench (%s, rbpbench %s):
     legend_in_str = "input sites"
     legend_bg_str = "background sites"
 
+    # GC content-adjusted statistics available?
+    has_gc_adj = any(getattr(motif_enrich_stats_dic[m], "gc_log2_or_adj", None) is not None for m in motif_enrich_stats_dic)
+
     mdtext += """
 ## Motif enrichment statistics ### {#enmo-stats}
 
-**Table:** RBP binding motif enrichment statistics. # of significant motifs = %i. Enrichment is calculated by comparing motif occurrences in input and background dataset. 
+"""
+    # Input vs background sites check table.
+    if pos_seqs_dic and neg_seqs_dic:
+        mdtext += "**Table:** Input vs background sites comparison, to check how well the background sites match the input sites. "
+        mdtext += "Background sites have the same length distribution as input sites (and, for --bg-mode 1, the same region annotation profile). "
+        mdtext += "Sequence composition (e.g. GC content) is not matched, so larger GC content differences can make motifs with corresponding composition "
+        mdtext += "appear enriched (or depleted)%s.\n\n" %(", see GC-adjusted columns in the motif enrichment table below" if has_gc_adj else "")
+        mdtext += enmo_get_bg_check_md(pos_seqs_dic, neg_seqs_dic,
+                                       pos_reg2annot_dic=pos_reg2annot_dic if pos_reg2annot_dic else None,
+                                       neg_reg2annot_dic=neg_reg2annot_dic if neg_reg2annot_dic else None)
+        mdtext += "\n&nbsp;\n\n"
+
+    gc_adj_info = ""
+    if has_gc_adj:
+        gc_adj_info = GC_ADJ_ENMO_INFO
+
+    mdtext += """**Table:** RBP binding motif enrichment statistics. # of significant motifs = %i. Enrichment is calculated by comparing motif occurrences in input and background dataset. 
 Number of input sites = %i, number of background sites = %i.
 Based on the numbers of input and background sites with and without motif hits (i.e., sites with &ge; 1 motif hit, see # in and # bg columns), 
 Fisher's exact test is used to assess the significance of motif enrichment. %s %s %s
 For full motif results list regardless of significance (including the numbers of motif hits), see *motif_enrichment_stats.tsv* output table. %s
+%s
 
-""" %(c_sig_motifs, c_pos_regions_total, c_neg_regions_total, bg_same_genes_info, p_val_info, fisher_mode_info, regex_motif_info)
+""" %(c_sig_motifs, c_pos_regions_total, c_neg_regions_total, bg_same_genes_info, p_val_info, fisher_mode_info, regex_motif_info, gc_adj_info)
 
     mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.8;">' + "\n"
     mdtext += "<thead>\n"
@@ -33886,6 +34038,9 @@ For full motif results list regardless of significance (including the numbers of
     mdtext += "<th>% bg</th>\n"
     mdtext += "<th>log2 enr</th>\n"
     mdtext += "<th>p-value</th>\n"
+    if has_gc_adj:
+        mdtext += '<th style="line-height: 1.2;">log2 OR unadjusted / GC-adjusted</th>\n'
+        mdtext += '<th style="line-height: 1.2;">CMH q-value (GC-adjusted)</th>\n'
     mdtext += "</tr>\n"
     mdtext += "</thead>\n"
     mdtext += "<tbody>\n"
@@ -33948,7 +34103,11 @@ For full motif results list regardless of significance (including the numbers of
         mdtext += "<td>" + str(c_neg_hit_regions) + "</td>\n"
         mdtext += "<td>" + str(perc_neg_hit_regions) + "</td>\n"
         mdtext += "<td>" + "%.3f" %(log2_enr) + "</td>\n"
-        mdtext += "<td>" + str(fisher_pval) + "</td>\n"
+        mdtext += '<td style="white-space: nowrap;">' + str(fisher_pval) + "</td>\n"
+        if has_gc_adj:
+            mdtext += '<td style="white-space: nowrap;">%s / %s</td>\n' %(slr_fmt(getattr(motif_enrich_stats_dic[motif_id], "gc_log2_or", None), "%.2f"),
+                                                                      slr_fmt(getattr(motif_enrich_stats_dic[motif_id], "gc_log2_or_adj", None), "%.2f"))
+            mdtext += '<td style="white-space: nowrap;">%s</td>\n' %(slr_fmt(getattr(motif_enrich_stats_dic[motif_id], "gc_cmh_qval", None), "%.4g"))
         mdtext += '</tr>' + "\n"
 
     mdtext += '</tbody>' + "\n"
@@ -33964,7 +34123,12 @@ For full motif results list regardless of significance (including the numbers of
     mdtext += '**# bg** &rarr; number of %s with motif hits (&ge; 1 hit), ' %(legend_bg_str)
     mdtext += '**%% bg** &rarr; percentage of %s with motif hits, ' %(legend_bg_str)
     mdtext += '**log2 enr** &rarr; log2 enrichment of % in over % bg (positive: motif enriched in input, negative: motif depleted in input). To avoid extreme values for small counts, both percentages are shrunk toward the pooled percentage (pseudocount 0.5), '
-    mdtext += '**p-value** &rarr; Fisher exact test p-value (corrected).' + "\n"
+    if has_gc_adj:
+        mdtext += '**p-value** &rarr; Fisher exact test p-value (corrected), '
+        mdtext += '**log2 OR unadjusted / GC-adjusted** &rarr; log2 odds ratio of motif presence in input vs background sites (0.5 added to each cell), and Mantel-Haenszel log2 odds ratio over GC content strata ("-": not available), '
+        mdtext += '**CMH q-value (GC-adjusted)** &rarr; Cochran-Mantel-Haenszel test p-value over GC content strata, Benjamini-Hochberg corrected over all motifs.' + "\n"
+    else:
+        mdtext += '**p-value** &rarr; Fisher exact test p-value (corrected).' + "\n"
     mdtext += "\n&nbsp;\n"
 
     """
@@ -34296,7 +34460,8 @@ annotation so that the profiles of input sites and background sites are the same
         mdtext += """
 ## k-mer distributions ### {#kmer-plotly}
 
-Frequency distributions of k-mers (in percent) for the input and background dataset.
+Frequency distributions of k-mers (in percent) for the input and background dataset. 
+The hover box also gives the log2 ratio of input over background k-mer percentages (pseudocount: half the smallest non-zero percentage, descriptive only).
 
 """
 
@@ -34312,6 +34477,7 @@ Frequency distributions of k-mers (in percent) for the input and background data
                                            plotly_3mer_plot_out,
                                            pos_label="3-mer % input",
                                            neg_label="3-mer % background",
+                                           ratio_label="log2 ratio input / background",
                                            include_plotlyjs=include_plotlyjs,
                                            full_html=plotly_full_html)
         # Create 4-mer plotly scatter plot.
@@ -34319,6 +34485,7 @@ Frequency distributions of k-mers (in percent) for the input and background data
                                            plotly_4mer_plot_out,
                                            pos_label="4-mer % input",
                                            neg_label="4-mer % background",
+                                           ratio_label="log2 ratio input / background",
                                            include_plotlyjs=include_plotlyjs,
                                            full_html=plotly_full_html)
         # Create 5-mer plotly scatter plot.
@@ -34326,6 +34493,7 @@ Frequency distributions of k-mers (in percent) for the input and background data
                                            plotly_5mer_plot_out,
                                            pos_label="5-mer % input",
                                            neg_label="5-mer % background",
+                                           ratio_label="log2 ratio input / background",
                                            include_plotlyjs=include_plotlyjs,
                                            full_html=plotly_full_html)
         # Plot paths inside html report.

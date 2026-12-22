@@ -181,6 +181,11 @@ run_step "rbpbench enmo"
 rbpbench enmo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
     --rbps PUM1 PUM2 RBFOX2 --ext 10 --random-seed 1 --out enmo_out
 check_file enmo_out/report.rbpbench_enmo.html
+head -1 enmo_out/motif_enrichment_stats.tsv | grep -q "gc_log2_or_adj" || { echo "ERROR: GC-adjusted columns missing in motif_enrichment_stats.tsv"; exit 1; }
+grep -q "Input vs background sites comparison" enmo_out/report.rbpbench_enmo.html || { echo "ERROR: background check table missing in enmo report"; exit 1; }
+rbpbench enmo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps PUM1 PUM2 RBFOX2 --ext 10 --random-seed 1 --disable-gc-adj --out enmo_no_gc_out
+check_file enmo_no_gc_out/report.rbpbench_enmo.html
 
 
 run_step "rbpbench nemo"

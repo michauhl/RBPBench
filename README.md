@@ -2110,6 +2110,18 @@ Similarly to the co-occurrence statistics, p-value threshold and multiple testin
 can be adapted (`--enmo-pval-thr`, `--enmo-pval-mode`, `--nemo-pval-thr`, `--nemo-pval-mode`), 
 and `--fisher-mode` is also available.
 
+The background sites match the input sites in length (and for `--bg-mode 1` in region annotation), but not in sequence composition. 
+`rbpbench enmo` therefore shows a table comparing input and background sites (number, median length, GC content, region annotation percentages), 
+and reports GC content-adjusted statistics in addition to Fisher's exact test: a Mantel-Haenszel log2 odds ratio over up to 5 GC content 
+quantile strata (of input + background sites), next to the unadjusted log2 odds ratio, plus the Cochran-Mantel-Haenszel test q-value 
+(BH-corrected). These are informative only: significance and sorting are still based on Fisher's exact test. If the adjusted log2 odds ratio is much 
+closer to 0 than the unadjusted one, the enrichment is largely explained by GC content differences. E.g., for ELAVL1 eCLIP peaks (K562, `--rbps ALL`, `--ext 10`), 
+input sites had a mean GC content of 34.2% vs 41.8% in the background. The U-rich ELAVL motifs stayed strongly enriched (ELAVL1_2: log2 odds ratio 4.24 vs 4.02 adjusted), 
+while 10 of 105 significant motifs were no longer supported after adjustment (e.g. CAPRIN1_1: 0.36 vs -0.64). For motifs with strong GC content, the adjustment 
+can be too strong, since the motif itself increases the site GC content. The adjusted statistics are not calculated for `--bg-mode 3` (di-nucleotide 
+shuffling keeps GC content) and can be disabled via `--disable-gc-adj` (also output to `motif_enrichment_stats.tsv`). 
+The k-mer distribution plots (input vs background) give the log2 ratio of input over background k-mer percentages in the hover box.
+
 
 
 
