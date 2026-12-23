@@ -1231,11 +1231,27 @@ Note that method differences found this way include all processing differences (
 E.g., comparing CLIPper IDR and Skipper peaks from the same ENCODE eCLIP data (K562 + HepG2, 155 matched groups), 
 Skipper had more sites (median 12,379 vs 3,045 per dataset) and longer sites (median 99 vs 58 nt). 
 With the top 1,000 sites per dataset (116 groups, 81 RBPs), Skipper sites were still less GC-rich (median difference -4.3 percentage points, 
-lower in 74 of 81 RBPs, consistent in K562 (-4.3) and HepG2 (-3.8)), but for all composition features the peak caller explained but for all composition features the method explained &le; 8% of the variance, while the RBP explained 80-90%. le; 8.2% of the variance, while the RBP explained 85-99%. 
+lower in 74 of 81 RBPs, consistent in K562 (-4.3) and HepG2 (-3.8)), but for all composition features the peak caller explained &le; 8.2% of the variance, while the RBP explained 85-99%. 
 The same RBP shared 45% of its sites between the two peak callers, vs 0.7% with other RBPs. 
 Comparing K562 and HepG2 (`--compare data`, top 1,000 sites, 83 groups, 48 RBPs) gave smaller differences 
 (e.g. GC content -3.0 percentage points in K562, -3.4 for CLIPper and -2.2 for Skipper peaks, cell type &le; 3.4% of the variance), 
 and the same RBP shared only 11% of its sites between the two cell types (vs 0.6% with other RBPs).
+
+Comparing protocols, we used PAR-CLIP cluster sets (HEK293, hg19 lifted to hg38) from the 
+[RCAS meta-analysis](https://github.com/BIMSBbioinfo/RCAS_meta-analysis) (Uyar et al. 2019), 
+prepared via `datasets/parclip_rcas/prepare_parclip_rcas.py` (download, cell line annotation via ENA, liftover with `bed_liftover.py`, 
+one run per RBP with the highest T-to-C conversion specificity). 12 RBPs (CPSF6, CSTF2, CSTF2T, FMR1, FXR1, FXR2, IGF2BP1-3, LIN28B, PUM2, QKI) 
+also had ENCODE eCLIP data, so PAR-CLIP, eCLIP CLIPper and eCLIP Skipper sets (K562, or HepG2 if not available) were compared 
+with `--ignore-data-id --top-sites 1000`. Compared to eCLIP (CLIPper), PAR-CLIP sites were much less GC-rich 
+(median 36.1% vs 49.7% GC, lower in all 12 RBPs, also -10.0 percentage points vs Skipper) and more U-rich (33.3% vs 25.5% T, higher in 11 of 12 RBPs), 
+in line with the U (4SU) dependent crosslinking of PAR-CLIP. All GC-containing 3-mers were depleted (e.g. GCC, GGC, GCG lower in all 12 RBPs). 
+PAR-CLIP sites were further more often in 3'UTRs (43.9% vs 21.0%) and less often in CDS (14.2% vs 39.8%), 
+and 7.5% were intergenic (vs 0% for eCLIP, intergenic: 77% of the variance explained by the method). 
+Here the method explained up to 34% of the variance of the nucleotide features (GC: 33%) and up to 44% for 3-mers (vs &le; 8.2% for all composition features in the CLIPper vs Skipper comparison above). 
+The same RBP shared only 0-7% of its top sites between PAR-CLIP and eCLIP, more than with other RBPs in only 6 of 12 RBPs 
+(clearest for the motif-driven RBPs QKI, 7.4% vs 0.4%, and PUM2, 6.4% vs 0.7%), while CLIPper and Skipper sites of the same RBP overlapped by 37-61%. 
+Note that here protocol, cell type (HEK293 vs K562/HepG2), lab, peak caller and genome assembly (lifted vs native hg38) all differ, 
+so apart from the GC/U shift (expected from the PAR-CLIP chemistry) the differences cannot be attributed to the protocol alone.
 
 ##### Additional motif search modes
 
