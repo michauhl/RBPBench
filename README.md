@@ -530,6 +530,10 @@ The statistics for all dataset pairs are stored in `dataset_proximity_stats.tsv`
 the median distance to the closest region in the other dataset, the observed / expected ratio, and the size ratio (number of regions of the bigger set divided by the one of the smaller set).
 The observed / expected ratio compares the number of close region pairs to 
 the number expected from region pairs that are 1 to 10 kb away from each other, i.e., high values mean that the regions are close to each other, and not just located in the same genes.
+Each pair is also tested for an excess of close region pairs (one-sided exact binomial test of the close pairs given all close + 1 to 10 kb pairs, 
+Benjamini-Hochberg corrected over all dataset pairs, columns `pval`, `qval`, plus the counts `c_close_pairs`, `c_bg_pairs`, `exp_close_pairs`). 
+As regions are often clustered (e.g. several regions in the same exon), the pairs are not independent, so q-values tend to be too small. 
+They are mainly useful to filter out pairs with too few close regions for a reliable observed / expected ratio (e.g. obs / exp 1.4 from 4 close pairs, q = 0.39).
 To disable the calculations, set `--no-prox-heatmap`.
 
 **NOTE** that the proximity score gets lower the more the two dataset sizes differ, even if all regions of the smaller dataset are close to a region of the bigger one 

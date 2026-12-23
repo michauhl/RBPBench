@@ -147,6 +147,7 @@ grep -q "Shared regions observed" batch_out/html_report_plots/tr_occ_cooc_heatma
 awk '/id="motif-enrich-stats"/{m=NR} /id="seq-len-stats"/{l=NR} END{exit !(m && l && m < l)}' batch_out/report.rbpbench_batch.html \
     || { echo "ERROR: unexpected batch report section order"; exit 1; }
 check_file batch_out/dataset_proximity_stats.tsv
+head -1 batch_out/dataset_proximity_stats.tsv | grep -q "qval" || { echo "ERROR: q-value column missing in dataset_proximity_stats.tsv"; exit 1; }
 check_file batch_out/html_report_plots/dataset_proximity_heatmap.plotly.html
 # RBP ID not in motif database (motif-independent statistics only).
 printf "PUM1\tclipper_idr\tk562_eclip\t%s\n" "${PUM1_BED}" > batch_in2.txt

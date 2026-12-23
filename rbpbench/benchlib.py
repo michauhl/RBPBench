@@ -24049,6 +24049,16 @@ def get_dataset_proximities(id2centers_dic,
     directions), None if more than half of the regions have no region of the other 
     dataset on the same chromosome + strand.
     oe: observed / expected number of close region pairs (pseudocount 1).
+    c_obs, c_bg, c_exp: number of close region pairs, number of background
+    region pairs (distance > bg_min_dist and <= bg_max_dist), and expected
+    number of close region pairs (c_bg scaled by window sizes).
+    pval, qval: one-sided (enrichment) exact conditional binomial test of
+    c_obs given c_obs + c_bg, with success probability = close window size /
+    (close + background window size), i.e., testing if close region pairs
+    are more frequent than expected from the local (1 to 10 kb) pair density.
+    Benjamini-Hochberg q-values over all dataset pairs. Note that regions
+    cluster (e.g. several regions in the same exon), so p-values tend to be
+    too small, and should be read together with oe.
 
     >>> c1 = {("chr1", "+"): [100, 5000], ("chr1", "-"): [300]}
     >>> c2 = {("chr1", "+"): [120, 300]}
@@ -24057,6 +24067,8 @@ def get_dataset_proximities(id2centers_dic,
     (1, 1, 3, 2, 0.4082)
     >>> res["med_dist"]
     200.0
+    >>> res["c_obs"], res["c_bg"], round(res["pval"], 4)
+    (1, 2, 0.0166)
 
     """
     assert max_dist >= 0, "max_dist needs to be >= 0"
@@ -24085,12 +24097,15 @@ def get_dataset_proximities(id2centers_dic,
         return int((np.searchsorted(pos2, pos1 + dist, "right") - np.searchsorted(pos2, pos1 - dist, "left")).sum())
 
     bg_scale = (2 * max_dist + 1) / (2 * (bg_max_dist - bg_min_dist))
+    # Probability of a pair (within close or background windows) to be close, if uniform density.
+    p_close = (2 * max_dist + 1) / (2 * max_dist + 1 + 2 * (bg_max_dist - bg_min_dist))
 
     pairs_list = []
     for id1, id2 in combinations(id2pos_dic, 2):
         pos1, pos2 = id2pos_dic[id1], id2pos_dic[id2]
         res = {"id1": id1, "id2": id2, "c1": len(pos1), "c2": len(pos2),
-               "near1": 0, "near2": 0, "score": 0.0, "med_dist": None, "oe": 1.0}
+               "near1": 0, "near2": 0, "score": 0.0, "med_dist": None, "oe": 1.0,
+               "c_obs": 0, "c_bg": 0, "c_exp": 0.0, "pval": 1.0, "qval": 1.0}
         pairs_list.append(res)
         if not len(pos1) or not len(pos2):
             continue
@@ -24103,8 +24118,16 @@ def get_dataset_proximities(id2centers_dic,
         if med_dist < gap / 2:
             res["med_dist"] = med_dist
         c_obs = count_pairs(pos1, pos2, max_dist)
-        c_exp = (count_pairs(pos1, pos2, bg_max_dist) - count_pairs(pos1, pos2, bg_min_dist)) * bg_scale
+        c_bg = count_pairs(pos1, pos2, bg_max_dist) - count_pairs(pos1, pos2, bg_min_dist)
+        c_exp = c_bg * bg_scale
         res["oe"] = (c_obs + 1) / (c_exp + 1)
+        res["c_obs"], res["c_bg"], res["c_exp"] = c_obs, c_bg, c_exp
+        if c_obs > 0:
+            res["pval"] = float(binomtest(c_obs, c_obs + c_bg, p_close, alternative="greater").pvalue)
+
+    if pairs_list:
+        for res, qval in zip(pairs_list, bh_qvals([res["pval"] for res in pairs_list])):
+            res["qval"] = qval
 
     return pairs_list
 
@@ -24121,7 +24144,8 @@ def output_dataset_proximities(prox_list, id2infos_dic, out_tsv):
         OUTPROX.write("rbp_id1\tmethod_id1\tdata_id1\trbp_id2\tmethod_id2\tdata_id2\tproximity_score\t"
                       "c_regions1\tc_close_regions1\tperc_close_regions1\t"
                       "c_regions2\tc_close_regions2\tperc_close_regions2\t"
-                      "median_closest_distance\tobs_exp_ratio\tsize_ratio\n")
+                      "median_closest_distance\tobs_exp_ratio\tsize_ratio\t"
+                      "c_close_pairs\tc_bg_pairs\texp_close_pairs\tpval\tqval\n")
         for res in sorted(prox_list, key=lambda x: x["score"], reverse=True):
             row = []
             for id_key in ["id1", "id2"]:
@@ -24136,6 +24160,8 @@ def output_dataset_proximities(prox_list, id2infos_dic, out_tsv):
             # Size ratio: # regions of bigger set / # regions of smaller set.
             c_min, c_max = sorted([res["c1"], res["c2"]])
             row.append("%.2f" %(c_max / c_min) if c_min else "-")
+            row += [str(res.get("c_obs", 0)), str(res.get("c_bg", 0)), "%.2f" %(res.get("c_exp", 0.0)),
+                    "%.4g" %(res.get("pval", 1.0)), "%.4g" %(res.get("qval", 1.0))]
             OUTPROX.write("\t".join(row) + "\n")
 
 
@@ -24182,7 +24208,7 @@ def create_dataset_proximity_plot_plotly(prox_list, id2plot_id_dic, plot_out,
 
     sim = np.eye(n)
     # Hover box infos: % close 1, # close 1, # regions 1, same for 2, median distance, obs / exp.
-    hover = [[["100.0", "-", "-", "100.0", "-", "-", "-", "-"] for _ in range(n)] for _ in range(n)]
+    hover = [[["100.0", "-", "-", "100.0", "-", "-", "-", "-", "-"] for _ in range(n)] for _ in range(n)]
 
     for res in prox_list:
         i, j = id2idx_dic[res["id1"]], id2idx_dic[res["id2"]]
@@ -24191,7 +24217,7 @@ def create_dataset_proximity_plot_plotly(prox_list, id2plot_id_dic, plot_out,
         for nr in ["1", "2"]:
             c_all, c_near = res["c" + nr], res["near" + nr]
             parts.append(["%.1f" %(c_near / c_all * 100 if c_all else 0), c_near, c_all])
-        infos = [format_distance(res["med_dist"]), "%.1f" %(res["oe"])]
+        infos = [format_distance(res["med_dist"]), "%.1f" %(res["oe"]), "%.3g" %(res.get("qval", 1.0))]
         hover[i][j] = parts[0] + parts[1] + infos
         hover[j][i] = parts[1] + parts[0] + infos
 
@@ -24214,7 +24240,8 @@ def create_dataset_proximity_plot_plotly(prox_list, id2plot_id_dic, plot_out,
                                         "<br>4) Dataset 1 regions close to dataset 2: %{customdata[0]}% (%{customdata[1]} of %{customdata[2]})"
                                         "<br>5) Dataset 2 regions close to dataset 1: %{customdata[3]}% (%{customdata[4]} of %{customdata[5]})"
                                         "<br>6) Median distance to closest region: %{customdata[6]}"
-                                        "<br>7) Observed / expected: %{customdata[7]}<extra></extra>"}])
+                                        "<br>7) Observed / expected: %{customdata[7]}"
+                                        "<br>8) q-value (close pairs enrichment): %{customdata[8]}<extra></extra>"}])
     plot.update_layout(plot_bgcolor="white",
                        coloraxis_colorbar=dict(title="Proximity<br>score", tickvals=[0, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8, 1]))
     plot.update_xaxes(title="")
@@ -30206,6 +30233,7 @@ Hover box:
 **5)** Percentage (number) of dataset 2 regions close to a dataset 1 region.
 **6)** Median distance to closest region in the other dataset (on same strand, regions of both datasets taken together).
 **7)** Observed number of close region pairs divided by the number expected from the region pairs 1 to 10 kb away from each other (see table below).
+**8)** Benjamini-Hochberg corrected p-value of close region pairs enrichment (see table below).
 Note that close regions do not prove that two RBPs bind together. Other explanations are e.g. similar binding motifs, 
 common background signals, or that one RBP is co-purified with the other one.
 
@@ -30229,7 +30257,7 @@ common background signals, or that one RBP is co-purified with the other one.
 
             mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 1.0;">' + "\n"
             mdtext += "<thead>\n<tr>\n"
-            for header in ["Dataset 1", "Dataset 2", "Proximity score", "% close 1", "% close 2", "# close 1", "# close 2", "Median distance", "Obs / exp"]:
+            for header in ["Dataset 1", "Dataset 2", "Proximity score", "% close 1", "% close 2", "# close 1", "# close 2", "Median distance", "Obs / exp", "q-value"]:
                 mdtext += "<th>%s</th>\n" %(header)
             mdtext += "</tr>\n</thead>\n<tbody>\n"
             for res in top_list:
@@ -30243,6 +30271,7 @@ common background signals, or that one RBP is co-purified with the other one.
                 mdtext += "<td>%i</td>\n" %(res["near2"])
                 mdtext += "<td>%s</td>\n" %(format_distance(res["med_dist"]))
                 mdtext += "<td>%.1f</td>\n" %(res["oe"])
+                mdtext += "<td>%.3g</td>\n" %(res.get("qval", 1.0))
                 mdtext += "</tr>\n"
             mdtext += "</tbody>\n</table>\n"
 
@@ -30255,7 +30284,14 @@ common background signals, or that one RBP is co-purified with the other one.
             mdtext += "**Obs / exp** &rarr; observed number of close region pairs divided by the expected number. "
             mdtext += "The expected number is estimated from the number of region pairs which are 1 to 10 kb away from each other. "
             mdtext += "High values mean that regions are close to each other, and not just located in the same genes. "
-            mdtext += "Note that datasets binding to short exons or with few regions tend to have high values, so it should not be used for ranking.\n"
+            mdtext += "Note that datasets binding to short exons or with few regions tend to have high values, so it should not be used for ranking. "
+            mdtext += "**q-value** &rarr; Benjamini-Hochberg corrected p-value (over all %i dataset pairs) of a one-sided exact binomial test, " %(len(prox_list))
+            mdtext += "testing whether close region pairs are more frequent than expected from the region pair density 1 to 10 kb away "
+            mdtext += "(given the observed number of close + 1 to 10 kb pairs, success probability = close window size / (close + 1 to 10 kb window size)). "
+            mdtext += "As regions are often clustered (e.g. several regions in the same exon), pairs are not independent and q-values tend to be too small. "
+            mdtext += "Use them to filter out pairs with too few close regions for a reliable obs / exp (q-value &ge; 0.05), rather than for ranking. "
+            c_sig = sum(1 for res in prox_list if res.get("qval", 1.0) < 0.05 and res.get("oe", 1.0) > 1)
+            mdtext += "%i of %i dataset pairs have q-value < 0.05 and obs / exp > 1.\n" %(c_sig, len(prox_list))
         else:
             mdtext += "No close regions found between input datasets.\n"
 
