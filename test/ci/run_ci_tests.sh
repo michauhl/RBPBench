@@ -58,7 +58,9 @@ cmsearch -h | head -2
 run_step "benchlib doctests"
 # Doctests use relative paths to rbpbench/test_data, so run from rbpbench folder.
 (cd "${REPO_DIR}/rbpbench" && python -m doctest benchlib.py)
-python -m doctest "${REPO_DIR}/bin/bed_liftover.py" "${REPO_DIR}/bin/biomart_get_gene2go_table.py"
+python -m doctest "${REPO_DIR}/bin/bed_liftover.py" "${REPO_DIR}/bin/biomart_get_gene2go_table.py" \
+    "${REPO_DIR}/bin/biomart_get_gene_infos_table.py" "${REPO_DIR}/bin/create_gene_regions_folder.py" \
+    "${REPO_DIR}/bin/get_encode_blacklist_bed.py"
 echo "OK: doctests passed"
 
 

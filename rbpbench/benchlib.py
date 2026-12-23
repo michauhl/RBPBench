@@ -6143,7 +6143,8 @@ def get_gene_descriptions(target_reg_annot_file):
     """
     Read in gene descriptions.
 
-    E.g. get from ensembl_gene_infos.biomart.GRCh38.112.tsv.gz:
+    E.g. get from ensembl_gene_infos.biomart.GRCh38.p14.tsv.gz
+    (created by bin/biomart_get_gene_infos_table.py, "#" header lines skipped):
     gene_id	gene_name	gene_synonyms	gene_type	gene_description
     ENSG00000286112	KYAT1	CCBL1;GTK;KAT1;KATI	protein_coding	kynurenine aminotransferase 1 [Source:NCBI gene (formerly Entrezgene);Acc:883]
     ENSG00000171097	KYAT1	CCBL1;GTK;KAT1;KATI;CCBL1;GTK;KATI	protein_coding	kynurenine aminotransferase 1 [Source:HGNC Symbol;Acc:HGNC:1564]
@@ -6155,9 +6156,10 @@ def get_gene_descriptions(target_reg_annot_file):
     gene_desc_dic = {}
     with gzip.open(target_reg_annot_file, 'rt') as f:
         for line in f:
-            if line.startswith("gene_id"):
+            if line.startswith("gene_id") or line.startswith("#") or not line.strip():
                 continue
-            cols = line.strip().split("\t")
+            cols = line.rstrip("\r\n").split("\t")
+            cols += [""] * (5 - len(cols))
             gene_id = cols[0]
             gene_name = cols[1]
             gene_synonyms = cols[2]
@@ -30573,7 +30575,6 @@ def batch_generate_html_report(args,
     Setup plotly .js to support plotly plots.
 
     https://plotly.com/javascript/getting-started/#download
-    plotly-latest.min.js
     Packaged version: plotly-2.20.0.min.js
     
     """
@@ -40499,7 +40500,6 @@ def searchseq_generate_html_report(args,
     Setup plotly .js to support plotly plots.
 
     https://plotly.com/javascript/getting-started/#download
-    plotly-latest.min.js
     Packaged version: plotly-2.20.0.min.js
     
     """
@@ -41227,7 +41227,6 @@ def search_generate_html_report(args,
     Setup plotly .js to support plotly plots.
 
     https://plotly.com/javascript/getting-started/#download
-    plotly-latest.min.js
     Packaged version: plotly-2.20.0.min.js
     
     """

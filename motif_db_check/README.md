@@ -18,6 +18,8 @@ build_motif_db_4.py ──> working version "4" (MEME motifs + info table)
 build_motif_db_1_2.py ──> databases 2 (comprehensive) + 1 (compact), incl. regex motifs
         │
 create_structure_motif_plots.py ──> rbpbench/content/motif_plots/ (structure motif plots)
+create_sequence_motif_plots.py ───> rbpbench/content/motif_plots/ (sequence motif logos)
+create_tomtom_sim_files.py ───────> rbpbench/content/*.tomtom_sim.tsv.gz (motif similarities)
 ```
 
 Tests on ENCODE eCLIP peaks (independent of the build): `g4_eclip_test.py`, `regex_eclip_test.py`.
@@ -36,6 +38,8 @@ Tests on ENCODE eCLIP peaks (independent of the build): `g4_eclip_test.py`, `reg
 | `stem_loop_cm_cross_check.py` | Same test for models without own reads (RBMS2, RBMS3), using reads of the paralog RBMS1 (indirect evidence). |
 | `stem_loop_cm_genomic_rate.py` | Hits per Mb of genomic sequence for every covariance model (cmsearch with RBPBench default settings), to spot models that would flood the reports. |
 | `create_structure_motif_plots.py` | Draws the structure motif plots (consensus structure + nucleotide probabilities) of all covariance models into `rbpbench/content/motif_plots/`. |
+| `create_sequence_motif_plots.py [--db N ...] [--overwrite] [--check]` | Draws the sequence logos (`<RBP>.<motif ID>.png`) of all sequence motifs of databases 1, 2, 11, 12, 13 into `rbpbench/content/motif_plots/` (existing plots are kept unless `--overwrite`). `--check` only reports missing and unused plots, and motif IDs with different matrices in different databases. |
+| `create_tomtom_sim_files.py [--db N ...] [--out-dir DIR] [--check]` | Recomputes the TOMTOM motif similarity files (`<database>.tomtom_sim.tsv.gz`, used for motif similarity heatmaps / clustering) of databases 1, 2, 11, 12, 13, with the same TOMTOM settings as `rbpbench` (all vs. all, `-thresh 1.0 -min-overlap 1 -norc -dist ed`). `--check` compares new and bundled similarities (unordered motif pairs). |
 | `g4_eclip_test.py GENOME_FA TRANSCRIPT_REGIONS_DIR PEAKS_DIR OUT_TSV` | Tests whether eCLIP peak windows contain more G-quadruplex pattern hits (and higher G4Hunter scores) than matched control windows. With `--pattern REGEX`, any single regex can be tested. |
 | `regex_eclip_test.py GENOME_FA TRANSCRIPT_REGIONS_DIR PEAKS_DIR PATTERNS_TSV OUT_TSV` | Same test for several regexes at once (patterns from `regex_candidates.tsv`), used to decide which regex motifs go into the databases. |
 | `summarize_regex_eclip_test.py PATTERNS_TSV RESULTS_TSV ...` | Summarizes `regex_eclip_test.py` results for the target RBPs of each pattern, and compares each pattern with its core element. |
@@ -88,7 +92,9 @@ python build_motif_db_1_2.py DB4_OUT /path/to/RBPBench transcripts.fa hg38.fa TR
 
 Then copy the database files from `DB12_OUT` to `rbpbench/content/` (`human_rbp_motifs_compact.meme`, `human_rbp_motifs_comprehensive.meme`,
 `rbp_motif2name_ids.1.txt`, `rbp_motif2name_ids.2.txt`, `str_motifs.1.cm`, `str_motifs.2.cm`, `regex_motifs.1.tsv`, `regex_motifs.2.tsv`),
-and recompute the TOMTOM similarity files (`*.tomtom_sim.tsv.gz`, not covered by these scripts) and motif plots if motifs changed.
+and recompute the TOMTOM similarity files (`create_tomtom_sim_files.py`) and motif plots (`create_sequence_motif_plots.py`,
+`create_structure_motif_plots.py`) if motifs changed. `create_tomtom_sim_files.py` reproduces the bundled similarity files
+(all motif pairs identical for databases 1 and 13).
 `build_motif_db_1_2.py` reads the covariance models of version 4 from `DB4_OUT/str_motifs.4.cm` (not written by
 `build_motif_db_4.py`). These are all covariance models listed in `DB4_OUT/rbp_motif2name_ids.4.txt`: the Rfam models
 of legacy database 12 (`str_motifs.12.cm`) plus the stem-loop models (`build_stem_loop_cms.py`). Database 2 contains

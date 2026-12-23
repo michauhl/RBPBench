@@ -2478,7 +2478,10 @@ Various helper scripts are available via the command line. Use the `-h` option t
 | `bed_print_last_n_pos.py` | Extracts the last *n* positions of each region in a BED file |
 | `bed_shift_regions.py` | Shifts genomic regions in a BED file by a specified number of nucleotides up- or downstream. |
 | `biomart_get_gene2go_table.py` | Builds a gene ID to GO IDs mapping table from Ensembl BioMart (with source and date header lines), for use with `--goa-gene2go-file` |
+| `biomart_get_gene_infos_table.py` | Builds the gene infos table (gene ID, name, synonyms, biotype, description) from Ensembl BioMart, as bundled (gzipped) in `rbpbench/content/ensembl_gene_infos.biomart.GRCh38.p14.tsv.gz` |
+| `create_gene_regions_folder.py` | Rebuilds the gene regions folder used by `bed_guess_assembly.py` (`rbpbench/content/gene_regions/`) from GENCODE GTFs (human hg38 + lifted hg19, hg18; mouse mm39 + lifted mm10, mm9) |
 | `create_custom_meme_motif_db.py` | Generates a custom MEME motif database for use in all search modes with `--custom-db` option |
+| `get_encode_blacklist_bed.py` | Downloads the ENCODE blacklist (Amemiya et al. 2019) of a genome assembly and converts it to the 6-column BED format (both strands) used for background masking (`--bg-mask-blacklist`), as bundled in `rbpbench/content/hg38-blacklist.v2.6col.bed` |
 | `get_genomic_conservation_scores.py` | Extracts genomic conservation scores for regions provided in a BED file |
 | `gtf_extract_all_annot_kmer_freqs.py` | Calculates k-mer frequencies (k = 1 .. 6) for annotation classes (transcript biotypes, mRNA regions, intron groups, genes) and border classes (UTR/CDS, exon-intron, transcript borders) given a GTF file and corresponding genome FASTA. The output table (`region_kmer_frequencies.tsv`) can be used as k-mer enrichment background via `--kmer-enr-bg-file` |
 | `gtf_extract_exon_intron_border_bed.py` | Extracts exon-intron border positions from a GTF file and stores them in BED file |
