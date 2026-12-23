@@ -28415,6 +28415,750 @@ Gene-level changes include changes in gene expression (e.g. for different cell t
 
 ################################################################################
 
+VARIANT_COLORS = {"loss": "#d1495b", "gain": "#2e86ab", "ns": "#bdbdbd"}
+VARIANT_COMP_DIC = {"A": "T", "C": "G", "G": "C", "T": "A"}
+
+
+################################################################################
+
+def variant_map_chr_id(chr_id, chr_len_dic):
+    """
+    Map VCF chromosome ID to --genome chromosome ID (add or remove "chr",
+    MT <-> chrM).
+
+    >>> chr_len_dic = {"chr1": 100, "chrM": 10}
+    >>> variant_map_chr_id("1", chr_len_dic)
+    'chr1'
+    >>> variant_map_chr_id("MT", chr_len_dic)
+    'chrM'
+    >>> variant_map_chr_id("chr1", {"1": 100})
+    '1'
+    >>> variant_map_chr_id("2", chr_len_dic) is None
+    True
+
+    """
+    if chr_id in chr_len_dic:
+        return chr_id
+    cands = []
+    if chr_id.startswith("chr"):
+        cands.append(chr_id[3:])
+        if chr_id == "chrM":
+            cands.append("MT")
+    else:
+        cands.append("chr" + chr_id)
+        if chr_id == "MT":
+            cands.append("chrM")
+    for c in cands:
+        if c in chr_len_dic:
+            return c
+    return None
+
+
+################################################################################
+
+def variant_read_snvs(in_file, chr_len_dic):
+    """
+    Read SNVs from VCF (.vcf / .vcf.gz) or TSV file (columns: chromosome ID,
+    1-based position, ref base, alt base, optional variant ID).
+    Multi-allelic records are split, non-SNVs skipped, duplicates removed.
+
+    Returns list of [chr_id, pos (0-based), ref, alt, var_id], and
+    dictionary with counts of skipped records.
+
+    >>> import tempfile
+    >>> tf = tempfile.NamedTemporaryFile(mode="w", suffix=".vcf", delete=False)
+    >>> _ = tf.write("##fileformat=VCFv4.2\\n#CHROM\\tPOS\\tID\\tREF\\tALT\\n1\\t5\\trs1\\tA\\tG,T\\n1\\t6\\t.\\tAC\\tA\\n1\\t5\\trs1\\tA\\tG\\nX\\t3\\t.\\tC\\tT\\n")
+    >>> tf.close()
+    >>> snvs, skipped = variant_read_snvs(tf.name, {"chr1": 100})
+    >>> snvs
+    [['chr1', 4, 'A', 'G', 'rs1'], ['chr1', 4, 'A', 'T', 'rs1']]
+    >>> skipped["non_snv"], skipped["chr_id"], skipped["duplicate"]
+    (1, 1, 1)
+
+    """
+    snvs = []
+    seen = set()
+    skipped = {"non_snv": 0, "chr_id": 0, "duplicate": 0, "out_of_range": 0}
+    is_vcf = bool(re.search(r"\.vcf(\.gz)?$", in_file, re.I))
+    opener = gzip.open if in_file.endswith(".gz") else open
+    with opener(in_file, "rt") as f:
+        for line in f:
+            if line.startswith("#") or not line.strip():
+                continue
+            cols = line.rstrip("\n").split("\t")
+            if is_vcf:
+                if len(cols) < 5:
+                    continue
+                chr_id, pos, var_id, ref, alts = cols[0], cols[1], cols[2], cols[3], cols[4]
+            else:
+                if len(cols) < 4:
+                    continue
+                chr_id, pos, ref, alts = cols[0], cols[1], cols[2], cols[3]
+                var_id = cols[4] if len(cols) > 4 else "."
+            if not pos.isdigit():  # Header line.
+                continue
+            ref = ref.upper()
+            for alt in alts.upper().split(","):
+                if len(ref) != 1 or len(alt) != 1 or ref not in "ACGT" or alt not in "ACGT" or ref == alt:
+                    skipped["non_snv"] += 1
+                    continue
+                g_chr = variant_map_chr_id(chr_id, chr_len_dic)
+                if g_chr is None:
+                    skipped["chr_id"] += 1
+                    continue
+                p0 = int(pos) - 1
+                if p0 < 0 or p0 >= chr_len_dic[g_chr]:
+                    skipped["out_of_range"] += 1
+                    continue
+                key = (g_chr, p0, ref, alt)
+                if key in seen:
+                    skipped["duplicate"] += 1
+                    continue
+                seen.add(key)
+                if var_id == ".":
+                    var_id = "%s:%i:%s>%s" %(g_chr, p0 + 1, ref, alt)
+                snvs.append([g_chr, p0, ref, alt, var_id])
+    return snvs, skipped
+
+
+################################################################################
+
+def variant_spectrum(snvs, uniform=False, pseudocount=1):
+    """
+    Substitution spectrum: probability of each alt base given ref base,
+    estimated from the input SNVs (strand-collapsed, i.e. C>T and G>A
+    counted together), with pseudocounts. uniform=True: 1/3 for each alt.
+
+    Returns dictionary ref -> alt -> probability.
+
+    >>> sp = variant_spectrum([["c", 0, "C", "T", "v"], ["c", 1, "G", "A", "v"], ["c", 2, "C", "A", "v"]])
+    >>> round(sp["C"]["T"], 3), round(sp["G"]["A"], 3), round(sp["C"]["G"], 3)
+    (0.5, 0.5, 0.167)
+    >>> variant_spectrum([], uniform=True)["A"]["C"] == 1/3
+    True
+
+    """
+    bases = "ACGT"
+    spec = {}
+    if uniform:
+        for r in bases:
+            spec[r] = {a: 1/3 for a in bases if a != r}
+        return spec
+    counts = {r: {a: pseudocount for a in bases if a != r} for r in "CT"}
+    for snv in snvs:
+        ref, alt = snv[2], snv[3]
+        if ref in "AG":
+            ref, alt = VARIANT_COMP_DIC[ref], VARIANT_COMP_DIC[alt]
+        counts[ref][alt] += 1
+    for r in "CT":
+        tot = sum(counts[r].values())
+        spec[r] = {a: counts[r][a] / tot for a in counts[r]}
+        rc = VARIANT_COMP_DIC[r]
+        spec[rc] = {VARIANT_COMP_DIC[a]: spec[r][a] for a in spec[r]}
+    return spec
+
+
+################################################################################
+
+def variant_motif_effect(hit_type, ref_val, alt_val, thr, margin):
+    """
+    Classify motif effect of a variant from the best reference and
+    alternative allele hit values of a motif overlapping the variant position
+    (None = no hit reported).
+    FIMO: value = p-value (hit if <= thr), loss / gain requires a p-value
+    change of >= margin fold. cmsearch: value = bit score (hit if >= thr),
+    loss / gain requires a bit score change of >= margin. regex: hit / no hit.
+    Unreported hits (None) are assumed to be beyond the reporting threshold
+    (FIMO: thr * margin, cmsearch: thr - margin), i.e., always count as
+    sufficient change.
+
+    Returns one of: loss, gain, kept, near-threshold (crossing the
+    threshold with a change < margin), none.
+
+    >>> variant_motif_effect("fimo", 0.000238, 0.00455, 0.001, 10)
+    'loss'
+    >>> variant_motif_effect("fimo", 0.0009, 0.0012, 0.001, 10)
+    'near-threshold'
+    >>> variant_motif_effect("fimo", None, 0.0005, 0.001, 10)
+    'gain'
+    >>> variant_motif_effect("fimo", 0.0005, 0.0001, 0.001, 10), variant_motif_effect("fimo", 0.002, 0.005, 0.001, 10)
+    ('kept', 'none')
+    >>> variant_motif_effect("cm", 5.0, None, 1.0, 3), variant_motif_effect("cm", 2.0, 0.5, 1.0, 3)
+    ('loss', 'near-threshold')
+    >>> variant_motif_effect("regex", 1, None, None, None)
+    'loss'
+
+    """
+    if hit_type == "regex":
+        ref_hit, alt_hit = ref_val is not None, alt_val is not None
+        big = True
+    elif hit_type == "fimo":
+        ref_hit = ref_val is not None and ref_val <= thr
+        alt_hit = alt_val is not None and alt_val <= thr
+        if ref_val is None or alt_val is None:
+            big = True
+        else:
+            big = max(ref_val, alt_val) / max(min(ref_val, alt_val), 1e-300) >= margin
+    else:
+        ref_hit = ref_val is not None and ref_val >= thr
+        alt_hit = alt_val is not None and alt_val >= thr
+        if ref_val is None or alt_val is None:
+            big = True
+        else:
+            big = abs(ref_val - alt_val) >= margin
+    if ref_hit and alt_hit:
+        return "kept"
+    if not ref_hit and not alt_hit:
+        return "none"
+    if not big:
+        return "near-threshold"
+    return "loss" if ref_hit else "gain"
+
+
+################################################################################
+
+def variant_is_hit(hit_type, value, thr):
+    """
+    Check if motif hit value passes threshold (FIMO: p-value <= thr,
+    cmsearch: bit score >= thr, regex: any match). None = no hit.
+
+    >>> variant_is_hit("fimo", 0.002, 0.001), variant_is_hit("cm", 2.0, 1.0), variant_is_hit("regex", None, None)
+    (False, True, False)
+
+    """
+    if value is None:
+        return False
+    if hit_type == "regex":
+        return True
+    if hit_type == "fimo":
+        return value <= thr
+    return value >= thr
+
+
+################################################################################
+
+def variant_rbp_effect(motif_effects, ref_hits, alt_hits):
+    """
+    RBP effect from the effects of its motifs (see variant_motif_effect()):
+    loss if >= 1 motif is lost and no motif has a hit in the alternative
+    sequence, gain if >= 1 motif is gained and no motif has a hit in the
+    reference sequence, else "other".
+    ref_hits / alt_hits: lists of hit flags of the motifs (same order).
+
+    >>> variant_rbp_effect(["loss", "none"], [True, False], [False, False])
+    'loss'
+    >>> variant_rbp_effect(["loss", "kept"], [True, True], [False, True])
+    'other'
+    >>> variant_rbp_effect(["gain", "near-threshold"], [False, False], [True, True])
+    'gain'
+
+    """
+    if "loss" in motif_effects and not any(alt_hits):
+        return "loss"
+    if "gain" in motif_effects and not any(ref_hits):
+        return "gain"
+    return "other"
+
+
+################################################################################
+
+def poisson_binomial_test(x, ps, max_exact=20000):
+    """
+    Test observed count x against a Poisson binomial distribution (sum of
+    independent Bernoulli variables with probabilities ps).
+    Exact for <= max_exact non-trivial probabilities, else normal
+    approximation with continuity correction.
+
+    Returns (expected count, P(X >= x), P(X <= x), two-sided p-value).
+
+    >>> e, pg, pl, p2 = poisson_binomial_test(3, [0.5, 0.5, 0.5])
+    >>> e, pg, round(pl, 3), p2
+    (1.5, 0.125, 1.0, 0.25)
+    >>> poisson_binomial_test(1, [1.0, 0.0, 0.0])
+    (1.0, 1.0, 1.0, 1.0)
+
+    """
+    n_one = sum(1 for p in ps if p >= 1)
+    pv = np.array([p for p in ps if 0 < p < 1], dtype=float)
+    exp = n_one + float(pv.sum())
+    k = x - n_one
+    if len(pv) == 0 or len(pv) > max_exact:
+        if len(pv) == 0:
+            p_ge = 1.0 if k <= 0 else 0.0
+            p_le = 1.0 if k >= 0 else 0.0
+        else:
+            from scipy.stats import norm
+            mu = float(pv.sum())
+            sd = float(np.sqrt((pv * (1 - pv)).sum()))
+            p_ge = float(norm.sf((k - 0.5 - mu) / sd))
+            p_le = float(norm.cdf((k + 0.5 - mu) / sd))
+    else:
+        dist = np.zeros(len(pv) + 1)
+        dist[0] = 1.0
+        for i, p in enumerate(pv):
+            dist[1:i + 2] = dist[1:i + 2] * (1 - p) + dist[0:i + 1] * p
+            dist[0] *= (1 - p)
+        if k <= 0:
+            p_ge = 1.0
+        elif k > len(pv):
+            p_ge = 0.0
+        else:
+            p_ge = float(min(1.0, dist[k:].sum()))
+        if k < 0:
+            p_le = 0.0
+        elif k >= len(pv):
+            p_le = 1.0
+        else:
+            p_le = float(min(1.0, dist[:k + 1].sum()))
+    p2 = min(1.0, 2 * min(p_ge, p_le))
+    return exp, p_ge, p_le, p2
+
+
+################################################################################
+
+def variant_event_stats(obs_dic, exp_ps_dic, ids, label_key="rbp_id", bg_k=None):
+    """
+    Observed vs expected loss + gain counts per ID (RBP or motif).
+    obs_dic: id -> {"loss": count, "gain": count}
+    exp_ps_dic: id -> {"loss": [per variant probabilities], "gain": [...]}
+    Probabilities of variants without any event are 0 and can be omitted.
+    Benjamini-Hochberg correction over all IDs + both event types.
+
+    bg_k: if None, expected probabilities are exact (all alternative alleles
+    at the variant positions), and the Poisson binomial distribution is used.
+    Else expected probabilities are estimated from bg_k sampled background
+    positions per variant, so the expected count has sampling noise. Then
+    observed X vs background count Y = bg_k * expected is tested
+    conditionally on X + Y (X ~ Binomial(X + Y, 1 / (1 + bg_k)), two-sided,
+    Y rounded).
+
+    >>> rows = variant_event_stats({"R1": {"loss": 3, "gain": 0}}, {"R1": {"loss": [0.5, 0.5, 0.5], "gain": [0.5]}}, ["R1"])
+    >>> [(r["event"], r["c_obs"], r["c_exp"], r["pval"]) for r in rows]
+    [('loss', 3, 1.5, 0.25), ('gain', 0, 0.5, 1.0)]
+    >>> rows = variant_event_stats({"R1": {"loss": 1}}, {}, ["R1"], bg_k=3)
+    >>> [(r["event"], r["c_obs"], r["c_exp"], r["pval"]) for r in rows]
+    [('loss', 1, 0.0, 0.25)]
+
+    """
+    rows = []
+    for i in ids:
+        for ev in ["loss", "gain"]:
+            obs = obs_dic.get(i, {}).get(ev, 0)
+            ps = exp_ps_dic.get(i, {}).get(ev, [])
+            if obs == 0 and not ps:
+                continue
+            if bg_k is None:
+                exp, p_ge, p_le, p2 = poisson_binomial_test(obs, ps)
+            else:
+                exp = float(sum(ps))
+                y = int(round(exp * bg_k))
+                if obs + y == 0:
+                    p2 = 1.0
+                else:
+                    p2 = float(binomtest(obs, obs + y, 1 / (1 + bg_k)).pvalue)
+            log2_ratio = float(np.log2((obs + 0.5) / (exp + 0.5)))
+            rows.append({label_key: i, "event": ev, "c_obs": obs, "c_exp": exp,
+                         "log2_ratio": log2_ratio, "pval": p2, "qval": None})
+    qvals = bh_qvals([r["pval"] for r in rows])
+    for r, q in zip(rows, qvals):
+        r["qval"] = q
+    return rows
+
+
+################################################################################
+
+def variant_create_volcano_plot(rows, label_key, out_html, qval_thr=0.05, max_labels=15,
+                                include_plotlyjs="cdn", full_html=False):
+    """
+    Volcano plot of observed vs expected motif loss / gain counts
+    (log2 ratio vs -log10 p-value), loss + gain as separate dots.
+
+    """
+    import plotly.graph_objects as go
+    rows = [r for r in rows if r["pval"] is not None]
+    if not rows:
+        return 0
+    def nlp(p):
+        return -np.log10(max(p, 1e-300))
+    fig = go.Figure()
+    for name, sel, color in [("loss (q < %s)" %(str(qval_thr)), lambda r: r["event"] == "loss" and r["qval"] < qval_thr, VARIANT_COLORS["loss"]),
+                             ("gain (q < %s)" %(str(qval_thr)), lambda r: r["event"] == "gain" and r["qval"] < qval_thr, VARIANT_COLORS["gain"]),
+                             ("not significant", lambda r: r["qval"] >= qval_thr, VARIANT_COLORS["ns"])]:
+        sub = [r for r in rows if sel(r)]
+        if not sub:
+            continue
+        fig.add_trace(go.Scatter(x=[r["log2_ratio"] for r in sub], y=[nlp(r["pval"]) for r in sub],
+                                 mode="markers", name=name,
+                                 marker=dict(size=8, color=color, opacity=0.8, line=dict(width=1, color="white")),
+                                 text=["%s (%s)<br>observed: %i<br>expected: %.1f<br>log2 ratio: %.2f<br>q-value: %s" %(
+                                     r[label_key], r["event"], r["c_obs"], r["c_exp"], r["log2_ratio"], slr_fmt(r["qval"], "%.3g")) for r in sub],
+                                 hovertemplate="%{text}<extra></extra>"))
+    top = sorted([r for r in rows if r["qval"] < qval_thr], key=lambda r: r["pval"])[:max_labels]
+    for r in top:
+        fig.add_annotation(x=r["log2_ratio"], y=nlp(r["pval"]), text="%s %s" %(r[label_key], r["event"]), showarrow=False,
+                           yshift=10, font=dict(size=11, color="#333333"))
+    fig.update_layout(**bias_plotly_layout_defaults())
+    fig.update_layout(legend=dict(orientation="h", y=1.1))
+    fig.update_xaxes(title="log2 ratio (observed / expected variants with event)", showgrid=True, gridcolor="#eeeeee",
+                     zeroline=True, zerolinecolor="#9e9e9e")
+    fig.update_yaxes(title="-log10(p-value)", showgrid=True, gridcolor="#eeeeee")
+    bias_write_plotly(fig, out_html, include_plotlyjs=include_plotlyjs, full_html=full_html)
+    return len(rows)
+
+
+################################################################################
+
+def variant_create_count_plot(rows, out_html, max_rbps=25,
+                              include_plotlyjs="cdn", full_html=False):
+    """
+    Grouped bar plot: observed vs expected motif loss + gain counts for
+    the RBPs with most observed events.
+
+    """
+    import plotly.graph_objects as go
+    tot = {}
+    for r in rows:
+        tot[r["rbp_id"]] = tot.get(r["rbp_id"], 0) + r["c_obs"]
+    rbps = sorted(tot, key=lambda x: -tot[x])[:max_rbps]
+    if not rbps:
+        return 0
+    lookup = {(r["rbp_id"], r["event"]): r for r in rows}
+    fig = go.Figure()
+    for ev in ["loss", "gain"]:
+        obs = [lookup[(r, ev)]["c_obs"] if (r, ev) in lookup else 0 for r in rbps]
+        exp = [lookup[(r, ev)]["c_exp"] if (r, ev) in lookup else 0 for r in rbps]
+        fig.add_trace(go.Bar(x=rbps, y=obs, name="%s observed" %(ev), marker_color=VARIANT_COLORS[ev],
+                             marker_line=dict(width=2, color="white"),
+                             hovertemplate="%{x}<br>" + ev + " observed: %{y}<extra></extra>"))
+        fig.add_trace(go.Scatter(x=rbps, y=exp, name="%s expected" %(ev), mode="markers",
+                                 marker=dict(symbol="line-ew", size=18, color="#333333" if ev == "loss" else "#7f7f7f",
+                                             line=dict(width=3, color="#333333" if ev == "loss" else "#7f7f7f")),
+                                 hovertemplate="%{x}<br>" + ev + " expected: %{y:.1f}<extra></extra>"))
+    fig.update_layout(**bias_plotly_layout_defaults())
+    fig.update_layout(barmode="group", legend=dict(orientation="h", y=1.12))
+    fig.update_yaxes(title="# variants", showgrid=True, gridcolor="#eeeeee")
+    fig.update_xaxes(tickangle=-45)
+    bias_write_plotly(fig, out_html, include_plotlyjs=include_plotlyjs, full_html=full_html)
+    return len(rbps)
+
+
+################################################################################
+
+def variant_seq_html(seq, center, hit_s=None, hit_e=None, alt=None):
+    """
+    HTML sequence string with variant position (0-based center) marked
+    (ref>alt, bold) and motif hit region (0-based, end exclusive)
+    underlined.
+
+    >>> variant_seq_html("ACGTA", 2, 1, 4, alt="T")
+    'A<u>C<b>[G&gt;T]</b>T</u>A'
+
+    """
+    out = ""
+    for i, nt in enumerate(seq):
+        if hit_s is not None and i == hit_s:
+            out += "<u>"
+        if i == center:
+            out += "<b>[%s&gt;%s]</b>" %(nt, alt) if alt else "<b>%s</b>" %(nt)
+        else:
+            out += nt
+        if hit_e is not None and i == hit_e - 1:
+            out += "</u>"
+    return out
+
+
+################################################################################
+
+def report_setup_assets(args, benchlib_path, plots_subfolder="html_report_plots"):
+    """
+    Set up HTML report plots folder, sorttable + plotly .js (according to
+    --sort-js-mode, --plotly-js-mode) and logo, as used by the bias, diff
+    and variant mode reports.
+
+    Returns dictionary with keys: plots_folder, plots_out_folder,
+    sorttable_js_html, include_plotlyjs, plotly_js_html, logo_path_html.
+
+    """
+    out_folder = args.out_folder
+    if args.plot_abs_paths:
+        out_folder = os.path.abspath(out_folder)
+    plots_folder = plots_subfolder
+    plots_out_folder = os.path.join(out_folder, plots_folder)
+    if args.plot_abs_paths:
+        plots_folder = plots_out_folder
+    if os.path.exists(plots_out_folder):
+        shutil.rmtree(plots_out_folder)
+    os.makedirs(plots_out_folder)
+
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
+    assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
+    sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
+    if args.sort_js_mode == 2:
+        shutil.copy(sorttable_js_path, plots_out_folder)
+        sorttable_js_path = os.path.join(plots_folder, "sorttable.js")
+        sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
+    elif args.sort_js_mode == 3:
+        js_code = read_file_content_into_str_var(sorttable_js_path)
+        sorttable_js_html = "<script>\n" + js_code + "\n</script>\n"
+
+    include_plotlyjs = "cdn"
+    plotly_js_html = ""
+    plotly_js_path = os.path.join(benchlib_path, "content", "plotly-2.20.0.min.js")
+    assert os.path.exists(plotly_js_path), "plotly .js %s not found" %(plotly_js_path)
+    if args.plotly_js_mode == 2:
+        include_plotlyjs = plotly_js_path
+    elif args.plotly_js_mode == 3:
+        shutil.copy(plotly_js_path, plots_out_folder)
+        include_plotlyjs = "plotly-2.20.0.min.js"
+    elif args.plotly_js_mode == 4:
+        include_plotlyjs = True
+    elif args.plotly_js_mode == 5:
+        plotly_js_html = '<script src="https://cdn.plot.ly/plotly-2.25.2.min.js"></script>' + "\n"
+        include_plotlyjs = False
+    elif args.plotly_js_mode == 6:
+        shutil.copy(plotly_js_path, plots_out_folder)
+        plotly_js_html = '<script src="' + os.path.join(plots_folder, "plotly-2.20.0.min.js") + '"></script>' + "\n"
+        include_plotlyjs = False
+    elif args.plotly_js_mode == 7:
+        js_code = read_file_content_into_str_var(plotly_js_path)
+        plotly_js_html = "<script>\n" + js_code + "\n</script>\n"
+        include_plotlyjs = False
+
+    logo_path = os.path.join(benchlib_path, "content", "logo.png")
+    assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
+    shutil.copy(logo_path, plots_out_folder)
+
+    return {"plots_folder": plots_folder, "plots_out_folder": plots_out_folder,
+            "sorttable_js_html": sorttable_js_html, "include_plotlyjs": include_plotlyjs,
+            "plotly_js_html": plotly_js_html, "logo_path_html": os.path.join(plots_folder, "logo.png")}
+
+
+################################################################################
+
+def variant_generate_html_report(args, res, benchlib_path,
+                                 html_report_out="report.rbpbench_variant.html",
+                                 plotly_embed_style=1,
+                                 plotly_full_html=False):
+    """
+    Generate variant effect HTML report (rbpbench variant mode).
+
+    res: dictionary with keys: input_rows, strand_info, spectrum,
+    rbp_rows, motif_rows, top_rows, annot_rows, motif_info,
+    c_variants, c_instances
+
+    """
+    assets = report_setup_assets(args, benchlib_path)
+    plots_folder = assets["plots_folder"]
+    plots_out_folder = assets["plots_out_folder"]
+    include_plotlyjs = assets["include_plotlyjs"]
+    version_str = "v" + args.version
+    qthr = args.qval_thr
+
+    mdtext = """
+
+List of available statistics and plots generated
+by RBPBench (%s, rbpbench variant):
+
+- [Input variants](#var-input)
+- [RBP motif loss and gain](#var-rbps)
+- [Single motif loss and gain](#var-motifs)
+- [Top variants](#var-top)
+""" %(version_str)
+    if res["annot_rows"]:
+        mdtext += "- [Region annotations](#var-regions)\n"
+    mdtext += "\n"
+    toc_style_html, toc_panel_html = get_floating_toc_html(mdtext)
+
+    mdtext += """
+## Input variants ### {#var-input}
+
+**Table:** Input SNV numbers. %s
+
+""" %(res["strand_info"])
+    mdtext += diff_html_table(["Description", "Count"], res["input_rows"], max_width=700)
+    sp = res["spectrum"]
+    sp_rows = [["%s&gt;%s" %(r, a), "%.3f" %(sp[r][a])] for r in "CT" for a in sorted(sp[r])]
+    mdtext += """
+
+&nbsp;
+
+**Table:** Substitution spectrum used for the expected (background) numbers (%s, strand-collapsed, e.g. C&gt;T includes G&gt;A).
+
+""" %("uniform, --bg-mode 2" if args.bg_mode == 2 else "estimated from the input SNVs, --bg-mode %i" %(args.bg_mode))
+    mdtext += diff_html_table(["Substitution", "Probability given ref base"], sp_rows, max_width=500)
+    mdtext += "\n\n&nbsp;\n\n"
+
+    if args.bg_mode == 3:
+        exp_txt = """**Expected** numbers (--bg-mode 3) are the sum over variants of the probability that a nearby position
+(%i random positions within %i nt of the variant with the same reference base, --bg-n, --bg-dist) mutated to an alternative base
+drawn from the substitution spectrum causes the event. This tests whether the variant positions (and alleles) change motifs more often
+than nearby positions, e.g. because variants are enriched in motifs. If --in sites are given, background positions are
+inside the site(s) of the variant. As the expected numbers are estimated from the sampled positions, the p-value comes from
+comparing the observed count X with the background count Y (= expected count * %i positions per variant), conditional on X + Y
+(binomial test, X ~ Binomial(X + Y, 1 / (1 + %i)), two-sided).""" %(args.bg_n, args.bg_dist, args.bg_n, args.bg_n)
+    else:
+        exp_txt = """**Expected** numbers (--bg-mode %i) are the sum over variants of the probability that an alternative base drawn
+from the %s (other alternative bases at the same position) causes the event. This tests whether the observed alleles change motifs
+more often than other alleles at the same positions (allele-specific effect). Note that positional enrichment (variants in motifs) is not
+tested this way, as the background shares the variant positions (use --bg-mode 3). The p-value comes from the Poisson binomial
+distribution of the observed count (two-sided).""" %(args.bg_mode, "substitution spectrum" if args.bg_mode == 1 else "uniform distribution")
+
+    method_txt = """For each variant (and each scanned strand), motif hits overlapping the variant position are determined in the
+reference window and in the windows of all three possible alternative bases (variant &plusmn; %i nt, --win-ext).
+A motif (or RBP, i.e., any of its motifs) is **lost** if it has a hit in the reference sequence and no hit
+in the alternative sequence, and **gained** in the opposite case. Hits are defined by the threshold of each motif type
+(FIMO p-value <= %s, cmsearch bit score >= %s, regex match), so that sequence, structure and regex motifs are treated the same.
+Changes that only cross the threshold by a small margin are not counted (reported as near-threshold): a FIMO motif loss requires
+the alternative p-value to be >= %s times the reference p-value (--flip-margin), a cmsearch motif loss a bit score drop >= %s (--cm-margin),
+and vice versa for gains. An RBP is lost if >= 1 of its motifs is lost and none of its motifs has a hit in the alternative sequence
+(gained vice versa). %s
+q-values are Benjamini-Hochberg corrected over all tested RBPs (or motifs) and both event types.""" %(args.win_ext, str(args.fimo_pval), str(args.cmsearch_bs),
+                                                          "%g" %(args.flip_margin), "%g" %(args.cm_margin), exp_txt)
+
+    mdtext += """
+## RBP motif loss and gain ### {#var-rbps}
+
+"""
+    rr = res["rbp_rows"]
+    if rr:
+        vo_plot = "variant_rbp_volcano.plotly.html"
+        vo_plot_out = os.path.join(plots_out_folder, vo_plot)
+        variant_create_volcano_plot(rr, "rbp_id", vo_plot_out, qval_thr=qthr, include_plotlyjs=include_plotlyjs, full_html=plotly_full_html)
+        mdtext += bias_embed_plot_md(args, vo_plot_out, os.path.join(plots_folder, vo_plot), 550, width=900,
+                                     plotly_embed_style=plotly_embed_style)
+        c_sig_l = sum(1 for r in rr if r["event"] == "loss" and r["qval"] < qthr)
+        c_sig_g = sum(1 for r in rr if r["event"] == "gain" and r["qval"] < qthr)
+        mdtext += """
+
+**Figure:** Observed vs expected numbers of variants causing a motif loss or gain per RBP (%s).
+x-axis: log2 ratio of observed vs expected variants (pseudocount 0.5), y-axis: -log10 p-value.
+%i RBPs with significant loss differences, %i with significant gain differences (q-value < %s).
+%s
+
+&nbsp;
+
+""" %(res["motif_info"], c_sig_l, c_sig_g, str(qthr), method_txt)
+        cnt_plot = "variant_rbp_counts.plotly.html"
+        cnt_plot_out = os.path.join(plots_out_folder, cnt_plot)
+        variant_create_count_plot(rr, cnt_plot_out, include_plotlyjs=include_plotlyjs, full_html=plotly_full_html)
+        mdtext += bias_embed_plot_md(args, cnt_plot_out, os.path.join(plots_folder, cnt_plot), 500, width=1100,
+                                     plotly_embed_style=plotly_embed_style)
+        mdtext += """
+
+**Figure:** Observed (bars) and expected (lines) numbers of variants causing a motif loss or gain, for the RBPs with most observed events.
+
+&nbsp;
+
+"""
+        max_rows = 40
+        srt = sorted(rr, key=lambda r: r["pval"])[:max_rows]
+        rows_ll = [[r["rbp_id"], r["event"], r["c_obs"], "%.1f" %(r["c_exp"]), "%.2f" %(r["log2_ratio"]),
+                    slr_fmt_pval(r["pval"]), slr_fmt(r["qval"], "%.3g")] for r in srt]
+        mdtext += "**Table:** RBP motif loss and gain (top %i of %i tests by p-value, all in *variant_rbp_stats.tsv*).\n\n" %(len(srt), len(rr))
+        mdtext += diff_html_table(["RBP ID", "Event", "# observed", "# expected", "log2 ratio", "p-value", "q-value"], rows_ll, max_width=900)
+        mdtext += "\n\n&nbsp;\n\n"
+    else:
+        mdtext += "No motif loss or gain events found for any RBP (observed or expected).\n\n&nbsp;\n\n"
+
+    mdtext += """
+## Single motif loss and gain ### {#var-motifs}
+
+"""
+    mr = res["motif_rows"]
+    if mr:
+        max_rows = 30
+        srt = sorted(mr, key=lambda r: r["pval"])[:max_rows]
+        rows_ll = [[r["motif_id"], r["rbp_id"], r["motif_type"], r["event"], r["c_obs"], "%.1f" %(r["c_exp"]), "%.2f" %(r["log2_ratio"]),
+                    slr_fmt_pval(r["pval"]), slr_fmt(r["qval"], "%.3g")] for r in srt]
+        mdtext += "**Table:** Single motif loss and gain (top %i of %i tests by p-value, all in *variant_motif_stats.tsv*). Same statistics as for RBPs, but per motif.\n\n" %(len(srt), len(mr))
+        mdtext += diff_html_table(["Motif ID", "RBP ID", "Motif type", "Event", "# observed", "# expected", "log2 ratio", "p-value", "q-value"], rows_ll, max_width=1100)
+        mdtext += "\n\n&nbsp;\n\n"
+    else:
+        mdtext += "No single motif loss or gain events found.\n\n&nbsp;\n\n"
+
+    mdtext += """
+## Top variants ### {#var-top}
+
+"""
+    tr = res["top_rows"]
+    if tr:
+        mdtext += """**Table:** Variants with the strongest motif changes (top %i, sorted by motif type and score change; all variant motif effects in *variant_motif_effects.tsv*).
+Sequence: reference window around the variant (on the scanned strand), variant shown as [ref&gt;alt], best motif hit underlined
+(reference hit for losses, alternative hit for gains). Score change: FIMO -log10(p-value) or cmsearch bit score difference (alt - ref),
+for hits not reported (FIMO p-value > --fimo-pval * --flip-margin, cmsearch bit score < --cmsearch-bs - --cm-margin) these limits are used (i.e., the change is at least that large).
+
+""" %(len(tr))
+        mdtext += diff_html_table(["Variant ID", "Position", "Strand", "Annotation", "Gene", "RBP ID", "Motif ID", "Effect", "Score change", "Sequence"],
+                                  tr, max_width=1400)
+        mdtext += "\n\n&nbsp;\n\n"
+    else:
+        mdtext += "No variants with motif loss or gain.\n\n&nbsp;\n\n"
+
+    if res["annot_rows"]:
+        mdtext += """
+## Region annotations ### {#var-regions}
+
+**Table:** Region annotations of variant positions (most prominent transcripts from --gtf, on scanned strands),
+and percentages of variants with any RBP motif loss or gain.
+
+"""
+        mdtext += diff_html_table(["Annotation", "# variants", "% with loss", "% with gain"], res["annot_rows"], max_width=800)
+        mdtext += "\n\n&nbsp;\n\n"
+
+    md2html = markdown(mdtext, extensions=['attr_list', 'tables'])
+
+    html_head = """<!DOCTYPE html>
+<html>
+<head>
+<title>RBPBench - Variant Effect Report</title>
+%s
+
+<style>
+    body {
+        font-family: sans-serif;
+    }
+    th, td {
+        border: 1px solid black;
+        padding: 8px;
+        text-align: center;
+    }
+    th {
+        background-color: #f2f2f2;
+    }
+    .title-container {
+        display: flex;
+        align-items: center;
+    }
+    .title-container img {
+        margin-right: 10px;
+    }
+%s
+%s
+</style>
+
+</head>
+
+<div class="title-container">
+    <img src="%s" alt="Logo" width="175">
+    <h1>Variant Effect Report</h1>
+</div>
+
+<body>
+%s
+""" %(assets["plotly_js_html"], REPORT_LINK_CSS, toc_style_html, assets["logo_path_html"], toc_panel_html)
+
+    html_tail = """
+%s
+</body>
+</html>
+""" %(assets["sorttable_js_html"])
+
+    with open(html_report_out, "w") as out:
+        out.write("%s\n" %(html_head + md2html + html_tail))
+
+
+################################################################################
+
 def bias_embed_plot_md(args, plot_out, plot_path, height, width=1000,
                         plotly_embed_style=1):
     md = ""

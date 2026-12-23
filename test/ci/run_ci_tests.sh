@@ -470,5 +470,23 @@ rbpbench diff --a "${RBFOX2_K562_BED}" --b "${RBFOX2_HEPG2_BED}" --genome "${GEN
     --gene-mode 3 --exp-genes diff_exp_genes.txt --no-motifs --min-class-sites 5 --out diff_gm3_out
 check_file diff_gm3_out/report.rbpbench_diff.html
 
+
+run_step "rbpbench variant"
+# SNVs at every 7th position of the RBFOX2 sites (alt = next base in ACGT order), as VCF.
+awk 'BEGIN{OFS="\t"} {print $1,$2,$3,"s"NR,0,$6}' "${RBFOX2_K562_BED}" > variant_sites.bed
+bedtools makewindows -b variant_sites.bed -w 1 -s 7 | bedtools getfasta -fi "${GENOME}" -bed - -tab | \
+    awk 'BEGIN{OFS="\t"; print "##fileformat=VCFv4.2"; print "#CHROM\tPOS\tID\tREF\tALT"; n["A"]="C"; n["C"]="G"; n["G"]="T"; n["T"]="A"}
+         {split($1,a,/[:-]/); b=toupper($2); if (b in n) print a[1],a[2]+1,".",b,n[b]}' > variant_test.vcf
+rbpbench variant --vcf variant_test.vcf --in variant_sites.bed --gtf "${GTF}" --genome "${GENOME}" \
+    --rbps RBFOX2 PUM1 QKI --out variant_out
+for f in report.rbpbench_variant.html variant_motif_effects.tsv variant_rbp_effects.tsv variant_rbp_stats.tsv variant_motif_stats.tsv; do
+    check_file "variant_out/${f}"
+done
+grep -q "RBFOX2" variant_out/variant_rbp_stats.tsv || { echo "ERROR: no RBFOX2 statistics in variant_rbp_stats.tsv"; exit 1; }
+# TSV input, no --in / --gtf (both strands scanned), allele-specific background.
+grep -v "^#" variant_test.vcf | awk 'BEGIN{OFS="\t"} {print $1,$2,$4,$5}' > variant_test.tsv
+rbpbench variant --vcf variant_test.tsv --genome "${GENOME}" --rbps RBFOX2 PUM1 --bg-mode 1 --out variant_bg1_out
+check_file variant_bg1_out/report.rbpbench_variant.html
+
 echo ""
 echo "ALL CI TESTS PASSED"

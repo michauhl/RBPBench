@@ -1142,7 +1142,7 @@ To get an overview of the currently available modes:
 ```
 $ rbpbench -h
 usage: rbpbench [-h] [-v]
-                {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,bias,diff,splice,streme,tomtom,goa,optex,dist,info}
+                {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,bias,diff,variant,splice,streme,tomtom,goa,optex,dist,info}
                 ...
 
 Evaluate CLIP-seq and other related genomic region data using a comprehensive
@@ -1157,7 +1157,7 @@ motifs, as well as regular expressions (sequence and structure patterns).
 Moreover, users can easily provide their own motif collections.
 
 positional arguments:
-  {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,bias,diff,splice,streme,tomtom,goa,optex,dist,info}
+  {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,bias,diff,variant,splice,streme,tomtom,goa,optex,dist,info}
                         Program modes
     search              Search motifs in genomic sites
     batch               Search motifs on > 1 dataset
@@ -1177,6 +1177,7 @@ positional arguments:
     bias                Check for RBP-independent method (e.g. CLIP-seq
                         protocol / peak caller) biases
     diff                Compare binding sites of an RBP between two conditions
+    variant             Check SNVs for RBP motif loss and gain
     splice              Check input sites for overlap with splicing events and
                         regions
     streme              Discover motifs in input sites using STREME
@@ -1273,6 +1274,28 @@ Different cell types differ in which genes are expressed, so many lost and gaine
 gave 316 lost and 463 gained sites (of 6,199 compared sites per condition). Gained sites were more UG-rich 
 (UGUGU in 82% vs 59% of site windows, q < 1e-9), while lost sites were more A-rich and enriched in UGAAUG-containing 5-mers 
 (GAAUG 37% vs 13%, q < 1e-10). 
+
+##### Variant effects on RBP motifs
+
+`rbpbench variant` checks SNVs (`--vcf`, VCF or simple TSV format) for RBP motif loss and gain. 
+For each SNV, motif hits overlapping the variant position are determined in the reference sequence and in the sequences with each 
+of the three possible alternative bases (variant &plusmn; 40 nt, `--win-ext`). Variants can be restricted to RBP binding sites (`--in`), 
+whose strand is then scanned (else the strand of overlapping genes from `--gtf`, or both strands). 
+As thresholds and scores of sequence (FIMO), structure (cmsearch), and regex motifs are not comparable, the main readout is the 
+**loss** or **gain** of a motif hit, using the threshold of each motif type. To avoid counting small changes around the threshold, 
+a loss also requires a change of >= `--flip-margin` fold in the FIMO p-value (default: 10), or a bit score drop >= `--cm-margin` for 
+structure motifs (gains vice versa). An RBP is lost if at least one of its motifs is lost and none of its motifs still has a hit. 
+Score changes within each motif type (FIMO -log10 p-value, cmsearch bit score) are reported as secondary information. 
+
+Observed loss / gain numbers per RBP (and per motif) are compared with expected numbers from a matched background (`--bg-mode`): 
+by default (`--bg-mode 3`), nearby positions with the same reference base (within `--bg-dist` nt, inside the same `--in` site(s)), 
+mutated to alternative bases drawn from the substitution spectrum of the input SNVs, i.e., testing whether the SNVs change motifs 
+more often than nearby positions (e.g. because they are enriched in motifs). `--bg-mode 1` instead uses the other two alternative bases at 
+the same positions, testing whether the observed alleles change motifs more than other alleles at the same positions (allele-specific effect). 
+Outputs are tables of variant motif effects, RBP effects, and RBP + motif loss / gain statistics, as well as an HTML report. 
+
+As a check, 5,968 random SNVs inside RBFOX2 eCLIP sites (K562, random alternative bases) gave no significant RBP (all q > 0.05, 2.9% of tests 
+with p < 0.05), while 894 SNVs placed at the C of (U)GCAUG motifs inside the same sites gave an RBFOX2 motif loss for 892 SNVs (31.7 expected). 
 
 ##### Additional motif search modes
 

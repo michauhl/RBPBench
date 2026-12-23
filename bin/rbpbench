@@ -9,6 +9,7 @@ import re
 import gzip
 import shutil
 import statistics
+import random
 import numpy as np
 import sys
 from itertools import combinations
@@ -5263,6 +5264,172 @@ def setup_argument_parser():
                    choices=[1, 2, 3, 4, 5, 6, 7],
                    help = "Define how to provide plotly .js file. 1: use online version via \"cdn\" (requires internet connection). 2: link to packaged plotly .js file. 3: copy plotly .js file to plots output folder. 4: include plotly .js code in plotly HTML. 5: put web version link and plotly plot codes into main HTML. 6: put local version link and plotly plot codes in main HTML. 7: put plotly js and plotly plot codes into main HTML! (default: 1)")
     p_df.add_argument("--sort-js-mode",
+                   dest="sort_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help = "Define how to provide sorttable.js file. 1: link to packaged .js file. 2: copy .js file to plots output folder. 3: include .js code in HTML (default: 1)")
+
+    """
+    Variant effects on RBP motifs.
+
+    """
+
+    p_va = subparsers.add_parser('variant',
+                                  help='Check SNVs for RBP motif loss and gain')
+    p_va.set_defaults(which='variant')
+    p_vam = p_va.add_argument_group("required arguments")
+    p_vam.add_argument("--vcf",
+                   dest="in_vcf",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Input variants file, VCF (.vcf, .vcf.gz) or TSV (columns: chromosome ID, 1-based position, ref base, alt base, optional variant ID). Currently only SNVs are used (other variants are skipped, multi-allelic records are split)")
+    p_vam.add_argument("--genome",
+                   dest="in_genome",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Genomic sequences file (currently supported formats: FASTA). Needs to match the --vcf genome build (reference bases are checked)")
+    p_vam.add_argument("--out",
+                   dest="out_folder",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Results output folder")
+    p_va.add_argument("--in",
+                   dest="in_sites",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Genomic sites BED file (6-column format, e.g. CLIP-seq peaks). If given, only variants inside these sites are used, and the strand of the overlapping site(s) is scanned")
+    p_va.add_argument("--gtf",
+                   dest="in_gtf",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Input GTF file with genomic annotations. Used for region annotations + genes of variants, and (if no --in is given) to scan the strand(s) of overlapping genes (intergenic variants: both strands). Without --in and --gtf, both strands are scanned")
+    p_va.add_argument("--win-ext",
+                   dest="win_ext",
+                   type=int,
+                   metavar='int',
+                   default=40,
+                   help="Up- and downstream extension (nt) of variant positions to define the motif search windows. Only motif hits overlapping the variant position are considered (default: 40)")
+    p_va.add_argument("--flip-margin",
+                   dest="flip_margin",
+                   type=float,
+                   metavar='float',
+                   default=10,
+                   help="FIMO p-value fold change required for loss / gain calls: a loss requires a hit in the reference (p-value <= --fimo-pval), no hit in the alternative sequence, and an alternative p-value >= --flip-margin times the reference p-value (gain vice versa), so that small changes around the threshold are not counted (reported as near-threshold) (default: 10)")
+    p_va.add_argument("--cm-margin",
+                   dest="cm_margin",
+                   type=float,
+                   metavar='float',
+                   default=3,
+                   help="cmsearch bit score change required for loss / gain calls (reference hit with bit score >= --cmsearch-bs, alternative no hit, and bit score drop >= --cm-margin, gain vice versa) (default: 3)")
+    p_va.add_argument("--bg-mode",
+                   dest="bg_mode",
+                   type=int,
+                   default=3,
+                   choices=[1, 2, 3],
+                   help="Background for expected loss / gain numbers. 1: other alternative bases at the same position, weighted by the substitution spectrum of the input SNVs (strand-collapsed, e.g. C>T + G>A), i.e., tests whether the observed alt alleles change motifs more than other alleles at the same positions (allele-specific effect). 2: same as 1, but uniform weights (1/3 for each alternative base). 3: --bg-n nearby positions (within --bg-dist nt, same reference base) with alternative bases weighted by the substitution spectrum, i.e., tests whether the SNV positions change motifs more than nearby positions (positional + allele effect) (default: 3)")
+    p_va.add_argument("--bg-dist",
+                   dest="bg_dist",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help="--bg-mode 3: maximum distance (nt) of background positions from the SNV (default: 50)")
+    p_va.add_argument("--bg-n",
+                   dest="bg_n",
+                   type=int,
+                   metavar='int',
+                   default=3,
+                   help="--bg-mode 3: number of background positions per SNV (default: 3)")
+    p_va.add_argument("--bg-seed",
+                   dest="bg_seed",
+                   type=int,
+                   metavar='int',
+                   default=1,
+                   help="--bg-mode 3: random seed for background position selection (default: 1)")
+    p_va.add_argument("--top-variants",
+                   dest="top_variants",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help="Number of variants with strongest motif changes shown in the HTML report (default: 50)")
+    p_va.add_argument("--qval-thr",
+                   dest="qval_thr",
+                   type=float,
+                   metavar='float',
+                   default=0.05,
+                   help="q-value threshold for significance in report (default: 0.05)")
+    p_va.add_argument("--rbps",
+                   dest="list_rbps",
+                   type=str,
+                   metavar='str',
+                   nargs='+',
+                   default=["ALL"],
+                   help="List of RBP names to define motifs used for variant motif effect statistics (--rbps rbp1 rbp2 ..), or ALL for all database motifs (default: ALL)")
+    p_va.add_argument("--motif-db",
+                   dest="motif_db",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database (see rbpbench search --motif-db for details) (default: 1)")
+    p_va.add_argument("--custom-db",
+                   dest="custom_db",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Provide custom motif database folder (see rbpbench search --custom-db for format)")
+    p_va.add_argument("--fimo-pval",
+                   dest="fimo_pval",
+                   type=float,
+                   metavar='float',
+                   default=0.001,
+                   help="FIMO p-value threshold for sequence motif hits (default: 0.001)")
+    p_va.add_argument("--fimo-ntf-mode",
+                   dest="fimo_ntf_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Set FIMO nucleotide frequencies (see rbpbench search --fimo-ntf-mode) (default: 1)")
+    p_va.add_argument("--cmsearch-bs",
+                   dest="cmsearch_bs",
+                   type=float,
+                   metavar='float',
+                   default=1.0,
+                   help="CMSEARCH bit score threshold for structure motif hits (default: 1.0)")
+    p_va.add_argument("--regex-search-mode",
+                   dest="regex_search_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Regex motif search mode for database regex motifs (see rbpbench search --regex-search-mode) (default: 1)")
+    p_va.add_argument("--keep-tmp",
+                   dest="keep_tmp",
+                   default=False,
+                   action="store_true",
+                   help="Keep temporary files (tmp folder in --out) (default: False)")
+    p_va.add_argument("--plot-abs-paths",
+                   dest="plot_abs_paths",
+                   default = False,
+                   action = "store_true",
+                   help = "Store plot files with absolute paths in HTML files. Default is relative paths (default: False)")
+    p_va.add_argument("--plot-plotly-format",
+                   dest="plot_plotly_format",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["pdf", "svg", "png"],
+                   help="Additionally save plotly plots of HTML report in given image format(s) (next to their .html files in HTML report plots folder). Requires kaleido package (default: False)")
+    p_va.add_argument("--plotly-js-mode",
+                   dest="plotly_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3, 4, 5, 6, 7],
+                   help = "Define how to provide plotly .js file. 1: use online version via \"cdn\" (requires internet connection). 2: link to packaged plotly .js file. 3: copy plotly .js file to plots output folder. 4: include plotly .js code in plotly HTML. 5: put web version link and plotly plot codes into main HTML. 6: put local version link and plotly plot codes in main HTML. 7: put plotly js and plotly plot codes into main HTML! (default: 1)")
+    p_va.add_argument("--sort-js-mode",
                    dest="sort_js_mode",
                    type=int,
                    default=1,
@@ -28197,6 +28364,710 @@ def main_bias(args):
 
 ################################################################################
 
+def get_gtf_annot_data(in_gtf, chr_ids_dic, chr_style, tmp_folder):
+    """
+    Read gene + most prominent transcript infos from GTF, and output
+    intron / exon / gene region annotation BED (for get_region_annotations()).
+
+    Returns gid2gio_dic, tid2tio_dic, annot_bed, gene_regions_bed
+
+    """
+    print("Read in gene features from --gtf ... ")
+    tr2gid_dic = {}
+    tr_types_dic = {}
+    gid2gio_dic = benchlib.gtf_read_in_gene_infos(in_gtf,
+                                                  tr2gid_dic=tr2gid_dic,
+                                                  tr_types_dic=tr_types_dic,
+                                                  check_chr_ids_dic=chr_ids_dic,
+                                                  chr_style=chr_style,
+                                                  empty_check=False)
+    assert gid2gio_dic, "no gene infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
+    tr_ids_dic = benchlib.select_mpts_from_gene_infos(gid2gio_dic,
+                            basic_tag=False,
+                            ensembl_canonical_tag=False,
+                            prior_basic_tag=True,
+                            prior_mane_select=True,
+                            prior_lncrna_primary_tag=True,
+                            only_tsl=False)
+    correct_min_ex_order = benchlib.gtf_check_exon_order(in_gtf)
+    print("Read in transcript infos from --gtf ... ")
+    tid2tio_dic = benchlib.gtf_read_in_transcript_infos(in_gtf,
+                                                        tr_ids_dic=tr_ids_dic,
+                                                        correct_min_ex_order=correct_min_ex_order,
+                                                        chr_style=chr_style,
+                                                        empty_check=False)
+    assert tid2tio_dic, "no transcript infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
+    annot_bed = os.path.join(tmp_folder, "intron_exon_gene_annotations.bed")
+    gene_regions_bed = os.path.join(tmp_folder, "gene_regions.bed")
+    benchlib.output_transcript_info_intron_exon_to_bed(tid2tio_dic, annot_bed,
+                                        output_mode=3,
+                                        report_counts=False,
+                                        add_tr_id=True,
+                                        add_numbers=True,
+                                        number_format=1,
+                                        empty_check=False)
+    benchlib.output_exon_annotations(tid2tio_dic, annot_bed,
+                                     add_numbers=True,
+                                     append=True)
+    benchlib.output_gene_regions_to_bed(gid2gio_dic, gene_regions_bed,
+                                        add_gene_str=True)
+    with open(gene_regions_bed, "r") as src, open(annot_bed, "a") as dst:
+        dst.write(src.read())
+    return gid2gio_dic, tid2tio_dic, annot_bed, gene_regions_bed
+
+
+################################################################################
+
+def annotate_positions(positions, prefix, annot_bed, tid2tio_dic, tmp_folder):
+    """
+    Region annotation + gene ID of single genomic positions.
+    positions: list of (chr_id, 0-based position, strand)
+
+    Returns lists annots, gene IDs (None for intergenic).
+
+    """
+    pos_bed = os.path.join(tmp_folder, "positions.%s.bed" %(prefix))
+    ol_bed = os.path.join(tmp_folder, "positions.%s.annot_ol.bed" %(prefix))
+    reg_ids_dic = {}
+    with open(pos_bed, "w") as OUTC:
+        for pi, (chr_id, c, pol) in enumerate(positions):
+            reg_id = "%s%i" %(prefix, pi)
+            reg_ids_dic[reg_id] = 1
+            OUTC.write("%s\t%i\t%i\t%s\t0\t%s\n" %(chr_id, c, c + 1, reg_id, pol))
+    benchlib.bed_intersect_files(pos_bed, annot_bed, ol_bed, params="-s -wo")
+    reg2annot_dic = benchlib.get_region_annotations(ol_bed, tid2tio_dic, reg_ids_dic=reg_ids_dic)
+    annots, gids = [], []
+    for pi in range(len(positions)):
+        a = reg2annot_dic.get("%s%i" %(prefix, pi), ["intergenic", False])
+        annots.append(a[0])
+        gid = None
+        if a[0] == "unassigned genic":
+            gid = a[1]
+        elif a[0] != "intergenic" and a[1] in tid2tio_dic:
+            gid = tid2tio_dic[a[1]].gene_id
+        gids.append(gid)
+    return annots, gids
+
+
+################################################################################
+
+def main_variant(args):
+    """
+    Variant effects: check SNVs for RBP motif loss and gain, compared to
+    the other possible alternative bases at the same positions.
+
+    """
+
+    print("Running for you in VARIANT mode ... ")
+
+    if args.plot_plotly_format:
+        print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
+        benchlib.set_plotly_export_formats(args.plot_plotly_format)
+
+    assert os.path.exists(args.in_vcf), "--vcf file \"%s\" not found" % (args.in_vcf)
+    assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
+    if args.in_sites:
+        assert os.path.exists(args.in_sites), "--in file \"%s\" not found" % (args.in_sites)
+    if args.in_gtf:
+        assert os.path.exists(args.in_gtf), "--gtf file \"%s\" not found" % (args.in_gtf)
+    assert benchlib.boundary_check(args.win_ext, 10, 200), "set --win-ext expected to be >= 10 and <= 200"
+    assert args.flip_margin >= 1, "set --flip-margin expected to be >= 1"
+    assert args.cm_margin >= 0, "set --cm-margin expected to be >= 0"
+    assert args.fimo_pval > 0 and args.fimo_pval * args.flip_margin <= 1, "set --fimo-pval * --flip-margin expected to be > 0 and <= 1"
+    assert args.qval_thr > 0 and args.qval_thr <= 1, "set --qval-thr expected to be > 0 and <= 1"
+    assert args.top_variants >= 0, "set --top-variants expected to be >= 0"
+    assert benchlib.boundary_check(args.bg_dist, 1, 1000), "set --bg-dist expected to be >= 1 and <= 1000"
+    assert args.bg_n >= 1, "set --bg-n expected to be >= 1"
+    assert benchlib.is_tool("bedtools"), "bedtools not in PATH"
+
+    benchlib_path = os.path.dirname(benchlib.__file__)
+    db_path = os.path.join(benchlib_path, "content")
+
+    if not os.path.exists(args.out_folder):
+        os.makedirs(args.out_folder)
+    tmp_folder = os.path.join(args.out_folder, "tmp")
+    if not os.path.exists(tmp_folder):
+        os.makedirs(tmp_folder)
+
+    settings_file = os.path.join(args.out_folder, "settings.rbpbench_variant.out")
+    effects_out = os.path.join(args.out_folder, "variant_motif_effects.tsv")
+    rbp_eff_out = os.path.join(args.out_folder, "variant_rbp_effects.tsv")
+    rbp_stats_out = os.path.join(args.out_folder, "variant_rbp_stats.tsv")
+    motif_stats_out = os.path.join(args.out_folder, "variant_motif_stats.tsv")
+    html_report_out = os.path.join(args.out_folder, "report.rbpbench_variant.html")
+    if args.plot_abs_paths:
+        html_report_out = os.path.join(os.path.abspath(args.out_folder), "report.rbpbench_variant.html")
+    if os.path.exists(html_report_out):
+        os.remove(html_report_out)
+
+    print("Get --genome chromosome IDs + lengths ... ")
+    chr_len_dic = benchlib.get_fasta_seq_lengths(args.in_genome)
+    assert chr_len_dic, "no sequences found in --genome FASTA"
+    chr_ids_dic = {chr_id: 1 for chr_id in chr_len_dic}
+    chr_style = benchlib.guess_chr_id_style(chr_ids_dic)
+
+    """
+    Read in SNVs.
+
+    """
+    print("Read in SNVs from --vcf ... ")
+    snvs, skipped = benchlib.variant_read_snvs(args.in_vcf, chr_len_dic)
+    c_snvs_read = len(snvs)
+    print("# SNVs read in: %i (skipped: %i non-SNV alleles, %i unknown chromosome IDs, %i duplicates, %i out of range)" %(
+          c_snvs_read, skipped["non_snv"], skipped["chr_id"], skipped["duplicate"], skipped["out_of_range"]))
+    assert snvs, "no SNVs read in from --vcf (only SNVs with chromosome IDs compatible with --genome are used)"
+    input_rows = [["SNV alleles read in", c_snvs_read],
+                  ["Skipped non-SNV alleles (indels etc.)", skipped["non_snv"]],
+                  ["Skipped (chromosome ID not in --genome)", skipped["chr_id"]],
+                  ["Skipped duplicates", skipped["duplicate"]]]
+
+    """
+    Strands to scan per SNV.
+
+    """
+    snv_bed = os.path.join(tmp_folder, "snvs.bed")
+    with open(snv_bed, "w") as OUT:
+        for vi, (chr_id, p0, ref, alt, var_id) in enumerate(snvs):
+            OUT.write("%s\t%i\t%i\tv%i\t0\t+\n" %(chr_id, p0, p0 + 1, vi))
+
+    v2sites_dic = {}  # SNV index -> list of (start, end) of overlapping --in sites.
+
+    def get_ol_strands(b_bed, ol_strand_col, store_sites=False):
+        ol_bed = os.path.join(tmp_folder, "snvs.ol.bed")
+        benchlib.bed_intersect_files(snv_bed, b_bed, ol_bed, params="-wa -wb")
+        v2strands_dic = {}
+        with open(ol_bed) as f:
+            for line in f:
+                cols = line.rstrip("\n").split("\t")
+                pol = cols[ol_strand_col]
+                if pol in ["+", "-"]:
+                    vi = int(cols[3][1:])
+                    v2strands_dic.setdefault(vi, set()).add(pol)
+                    if store_sites:
+                        v2sites_dic.setdefault(vi, []).append((int(cols[7]), int(cols[8])))
+        return v2strands_dic
+
+    gid2gio_dic, tid2tio_dic, annot_bed = {}, {}, None
+    if args.in_gtf:
+        gid2gio_dic, tid2tio_dic, annot_bed, gene_regions_bed = get_gtf_annot_data(args.in_gtf, chr_ids_dic, chr_style, tmp_folder)
+
+    if args.in_sites:
+        print("Get SNVs inside --in sites ... ")
+        sites_bed = os.path.join(tmp_folder, "in_sites.bed")
+        c_sites = 0
+        with open(args.in_sites) as f, open(sites_bed, "w") as OUT:
+            for line in f:
+                if line.startswith(("#", "track", "browser")) or not line.strip():
+                    continue
+                cols = line.rstrip("\n").split("\t")
+                if len(cols) < 6 or cols[5] not in ["+", "-"] or cols[0] not in chr_len_dic:
+                    continue
+                OUT.write("%s\t%s\t%s\ts%i\t0\t%s\n" %(cols[0], cols[1], cols[2], c_sites, cols[5]))
+                c_sites += 1
+        assert c_sites, "no valid sites read in from --in (6-column BED with chromosome IDs compatible with --genome needed)"
+        v2strands_dic = get_ol_strands(sites_bed, 11, store_sites=True)
+        strand_info = "Only SNVs inside --in sites (%i sites) are used, scanning the strand(s) of the overlapping site(s)." %(c_sites)
+        input_rows.append(["SNVs inside --in sites", len(v2strands_dic)])
+    elif args.in_gtf:
+        print("Get strands of genes overlapping SNVs ... ")
+        v2strands_dic = get_ol_strands(gene_regions_bed, 11)
+        c_genic = len(v2strands_dic)
+        for vi in range(len(snvs)):
+            if vi not in v2strands_dic:
+                v2strands_dic[vi] = {"+", "-"}
+        strand_info = "SNVs in genes are scanned on the strand(s) of the overlapping gene(s) (--gtf), intergenic SNVs on both strands."
+        input_rows.append(["SNVs in genes (--gtf)", c_genic])
+    else:
+        v2strands_dic = {vi: {"+", "-"} for vi in range(len(snvs))}
+        strand_info = "All SNVs are scanned on both strands (no --in or --gtf given)."
+
+    """
+    Windows + reference base check (+ nearby background positions for --bg-mode 3).
+
+    """
+    print("Extract variant windows ... ")
+    inst_list = []  # (snv index, strand)
+    for vi in sorted(v2strands_dic):
+        for pol in sorted(v2strands_dic[vi]):
+            inst_list.append((vi, pol))
+    assert inst_list, "no SNVs left to scan (check --in sites)"
+    win_bed = os.path.join(tmp_folder, "windows.bed")
+    win_fa = os.path.join(tmp_folder, "windows.fa")
+    ext = args.win_ext
+    win_len = 2 * ext + 1
+    bgd = args.bg_dist if args.bg_mode == 3 else 0
+    big_ext = ext + bgd
+    with open(win_bed, "w") as OUT:
+        for ii, (vi, pol) in enumerate(inst_list):
+            chr_id, p0 = snvs[vi][0], snvs[vi][1]
+            if p0 - big_ext < 0 or p0 + big_ext + 1 > chr_len_dic[chr_id]:
+                continue
+            OUT.write("%s\t%i\t%i\ti%i\t0\t%s\n" %(chr_id, p0 - big_ext, p0 + big_ext + 1, ii, pol))
+    benchlib.bed_extract_sequences_from_fasta(win_bed, args.in_genome, win_fa, add_param="-nameOnly",
+                                              ignore_errors=True)
+    big_seqs_dic = {}
+    seq_id = None
+    with open(win_fa) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith(">"):
+                seq_id = re.sub(r"(::.*)?\([+-]\)$", "", line[1:])
+                big_seqs_dic[seq_id] = ""
+            elif seq_id is not None:
+                big_seqs_dic[seq_id] += line
+    comp = benchlib.VARIANT_COMP_DIC
+    ref_mm_vis = set()
+    inst_ok = {}  # window ID -> reference window sequence (scanned strand).
+    for ii, (vi, pol) in enumerate(inst_list):
+        bseq = big_seqs_dic.get("i%i" %(ii))
+        if bseq is None or len(bseq) != 2 * big_ext + 1:
+            continue
+        bseq = bseq.upper()
+        c_base = bseq[big_ext]
+        g_base = c_base if pol == "+" else comp.get(c_base, "N")
+        if g_base != snvs[vi][2]:
+            ref_mm_vis.add(vi)
+            continue
+        big_seqs_dic["i%i" %(ii)] = bseq
+        inst_ok["i%i" %(ii)] = bseq[bgd:bgd + win_len]
+    c_ref_mm = len(ref_mm_vis)
+    vi2wids_dic = {}  # SNV index -> list of its window IDs (one per scanned strand).
+    wid2inst_dic = {}
+    for ii, (vi, pol) in enumerate(inst_list):
+        wid = "i%i" %(ii)
+        if wid in inst_ok:
+            vi2wids_dic.setdefault(vi, []).append(wid)
+            wid2inst_dic[wid] = (vi, pol)
+    c_used = len(vi2wids_dic)
+    print("# SNVs with reference base mismatches (skipped): %i" %(c_ref_mm))
+    print("# SNVs used: %i (%i scanned windows)" %(c_used, len(inst_ok)))
+    assert c_used, "no SNVs left after reference base check (--vcf and --genome genome builds compatible?)"
+    if c_ref_mm > 0.1 * (c_used + c_ref_mm):
+        print("WARNING: > 10%% of SNVs have reference base mismatches with --genome (wrong genome build?)")
+    input_rows.append(["Skipped (ref base mismatch with --genome)", c_ref_mm])
+    input_rows.append(["SNVs used", c_used])
+    input_rows.append(["Scanned windows (SNV + strand)", len(inst_ok)])
+
+    # Background positions: same reference base, within --bg-dist nt of the SNV (genomic offsets d).
+    bg_wins_dic = {}  # window ID -> background window sequence (reference base at center).
+    vi2bg_dic = {}  # SNV index -> list of background units (lists of window IDs, one per strand).
+    if args.bg_mode == 3:
+        print("Select nearby background positions (--bg-mode 3) ... ")
+        for vi, wids in vi2wids_dic.items():
+            ref = snvs[vi][2]
+            wid0 = wids[0]
+            pol0 = wid2inst_dic[wid0][1]
+            bseq0 = big_seqs_dic[wid0]
+            cands = []
+            for d in range(-bgd, bgd + 1):
+                if d == 0:
+                    continue
+                j = big_ext + d if pol0 == "+" else big_ext - d
+                g_b = bseq0[j] if pol0 == "+" else comp.get(bseq0[j], "N")
+                if g_b != ref:
+                    continue
+                if vi in v2sites_dic and not any(ss <= snvs[vi][1] + d < se for ss, se in v2sites_dic[vi]):
+                    continue  # Background positions inside --in site(s) of the SNV.
+                cands.append(d)
+            rng = random.Random(args.bg_seed + vi)
+            sel_d = sorted(rng.sample(cands, min(args.bg_n, len(cands))))
+            units = []
+            for k, d in enumerate(sel_d):
+                unit = []
+                for wid in wids:
+                    pol = wid2inst_dic[wid][1]
+                    c = big_ext + d if pol == "+" else big_ext - d
+                    bwid = "%sb%i" %(wid, k)
+                    bg_wins_dic[bwid] = big_seqs_dic[wid][c - ext:c + ext + 1]
+                    wid2inst_dic[bwid] = (vi, pol)
+                    unit.append(bwid)
+                units.append(unit)
+            vi2bg_dic[vi] = units
+        c_bg = sum(len(u) for u in vi2bg_dic.values())
+        print("# background positions: %i (%.2f per SNV)" %(c_bg, c_bg / c_used))
+        input_rows.append(["Nearby background positions (--bg-mode 3)", c_bg])
+    del big_seqs_dic
+
+    """
+    Load motifs.
+
+    """
+    print("Load motifs ... ")
+    if args.custom_db:
+        seq_motifs_db_file, str_motifs_db_file, rbp2ids_file = specify_custom_motif_db(args.custom_db)
+        motif_db_str = "custom"
+    else:
+        seq_motifs_db_file, str_motifs_db_file, rbp2ids_file, motif_db_str = specify_motif_db(args.motif_db, db_path=db_path)
+    name2ids_dic, id2type_dic, _, _, _, _ = benchlib.get_rbp_id_mappings(rbp2ids_file)
+    id2name_dic = {}
+    for rbp_id in name2ids_dic:
+        for motif_id in name2ids_dic[rbp_id]:
+            id2name_dic[motif_id] = rbp_id
+    if "ALL" in args.list_rbps:
+        sel_rbps = list(name2ids_dic)
+    else:
+        for rbp_id in args.list_rbps:
+            assert rbp_id in name2ids_dic, "--rbps ID %s not in motif database" %(rbp_id)
+        sel_rbps = args.list_rbps
+    loaded_motif_ids_dic = {}
+    for rbp_id in sel_rbps:
+        for motif_id in name2ids_dic[rbp_id]:
+            loaded_motif_ids_dic[motif_id] = motif_db_str
+    seq_motif_blocks_dic = {}
+    if seq_motifs_db_file and os.path.exists(seq_motifs_db_file):
+        seq_motif_blocks_dic = benchlib.read_in_meme_motifs(seq_motifs_db_file, empty_check=False)
+    str_motif_blocks_dic = {}
+    if str_motifs_db_file and os.path.exists(str_motifs_db_file):
+        str_motif_blocks_dic = benchlib.read_in_cm_blocks(str_motifs_db_file, empty_check=False)
+    regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
+    sel_seq = {m: 1 for m in loaded_motif_ids_dic if m in seq_motif_blocks_dic}
+    sel_str = {m: 1 for m in loaded_motif_ids_dic if m in str_motif_blocks_dic}
+    sel_regex = {m: 1 for m in loaded_motif_ids_dic if m in regex_motifs_dic}
+    motif_ids = sorted(set(sel_seq) | set(sel_str) | set(sel_regex))
+    assert motif_ids, "no motifs selected (check --rbps)"
+    motif2type_dic = {}
+    for m in motif_ids:
+        motif2type_dic[m] = "fimo" if m in sel_seq else ("cm" if m in sel_str else "regex")
+    type2str_dic = {"fimo": "sequence", "cm": "structure", "regex": "regex"}
+
+    """
+    Search motifs in all 4 base versions of each window.
+
+    """
+    bases = "ACGT"
+    all_seqs_dic = {}
+    for wins_dic in [inst_ok, bg_wins_dic]:
+        for wid, seq in wins_dic.items():
+            pol = wid2inst_dic[wid][1]
+            for b in bases:
+                # Sequence ID: window ID + genomic base (window base = complement on minus strand).
+                wb = b if pol == "+" else comp[b]
+                all_seqs_dic["%s_%s" %(wid, b)] = seq[:ext] + wb + seq[ext + 1:]
+    search_fa = os.path.join(tmp_folder, "windows.search.fa")
+    with open(search_fa, "w") as OUT:
+        for sid, seq in all_seqs_dic.items():
+            OUT.write(">%s\n%s\n" %(sid, seq))
+
+    # best[(sid, motif_id)] = [value, hit_s (0-based), hit_e]
+    best = {}
+    vpos = ext + 1  # 1-based variant position in windows.
+
+    def add_hit(sid, motif_id, value, s1, e1, better):
+        if not (s1 <= vpos <= e1):
+            return
+        key = (sid, motif_id)
+        if key not in best or better(value, best[key][0]):
+            best[key] = [value, s1 - 1, e1]
+
+    if sel_seq:
+        seq_motifs_meme = os.path.join(tmp_folder, "seq_motifs.meme")
+        fimo_res_tsv = os.path.join(tmp_folder, "fimo_results.tsv")
+        out_str, _ = benchlib.blocks_to_meme_txt_string(seq_motif_blocks_dic, sel_seq)
+        benchlib.output_string_to_file(out_str, seq_motifs_meme)
+        fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt.txt")
+        if args.fimo_ntf_mode == 2:
+            fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt_with_introns.txt")
+        elif args.fimo_ntf_mode == 3:
+            fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.uniform.txt")
+        print("Run FIMO (%i sequence motifs, %i sequences) ... " %(len(sel_seq), len(all_seqs_dic)))
+        benchlib.run_fast_fimo(search_fa, seq_motifs_meme, fimo_res_tsv,
+                               pval_thr=args.fimo_pval * args.flip_margin,
+                               nt_freqs_file=fimo_freqs_file,
+                               params="--norc --verbosity 1 --skip-matched-sequence --text --no-qvalue --no-pgc",
+                               error_check=False)
+        if os.path.exists(fimo_res_tsv):
+            for h in benchlib.read_in_fimo_results(fimo_res_tsv, seq_based=True):
+                add_hit(h.seq_name, h.motif_id, h.pval, h.seq_s, h.seq_e, lambda a, b: a < b)
+    if sel_str:
+        str_motifs_cm = os.path.join(tmp_folder, "str_motifs.cm")
+        cmsearch_res_txt = os.path.join(tmp_folder, "cmsearch_results.txt")
+        benchlib.output_cm_blocks_to_file(str_motif_blocks_dic, sel_str, str_motifs_cm)
+        cm_t = args.cmsearch_bs - args.cm_margin
+        print("Run cmsearch (%i structure motifs, %i sequences) ... " %(len(sel_str), len(all_seqs_dic)))
+        benchlib.run_cmsearch(search_fa, str_motifs_cm, cmsearch_res_txt, error_check=False,
+                              params="-g --tformat fasta --toponly --incT %s -T %s --default" %(cm_t, cm_t))
+        if os.path.exists(cmsearch_res_txt):
+            cms_hits, _ = benchlib.read_in_cmsearch_results(cmsearch_res_txt, seq_based=True, check=False)
+            for h in cms_hits:
+                add_hit(h.seq_name, h.motif_id, h.score, h.seq_s, h.seq_e, lambda a, b: a > b)
+    if sel_regex:
+        print("Search %i database regex motifs ... " %(len(sel_regex)))
+        for h in benchlib.get_db_regex_hits(regex_motifs_dic, sel_regex, all_seqs_dic, args, seq_based=True):
+            add_hit(h.seq_name, h.motif_id, 1, h.seq_s, h.seq_e, lambda a, b: False)
+
+    """
+    Motif + RBP states and effects.
+
+    """
+    print("Determine motif loss / gain ... ")
+    def mval(sid, m):
+        v = best.get((sid, m))
+        return v[0] if v else None
+
+    def mthr(m):
+        t = motif2type_dic[m]
+        return args.fimo_pval if t == "fimo" else (args.cmsearch_bs if t == "cm" else None)
+
+    def mmargin(m):
+        t = motif2type_dic[m]
+        return args.flip_margin if t == "fimo" else (args.cm_margin if t == "cm" else None)
+
+    # Motifs with any hit per window (any base).
+    wid2motifs_dic = {}
+    for (sid, m) in best:
+        wid2motifs_dic.setdefault(sid.rsplit("_", 1)[0], set()).add(m)
+
+    def get_unit_events(wids, ref, effect_rows=None):
+        """
+        Loss / gain events of motifs + RBPs for all alternative bases at
+        one position (union over scanned strands = window IDs).
+        Returns dictionary (level, key) -> base -> set of events.
+        """
+        ev_dic = {}
+        for wid in wids:
+            if wid not in wid2motifs_dic:
+                continue
+            # RBP -> base -> [motif effects, ref hit flags, alt hit flags]
+            rbp_infos = {}
+            for m in wid2motifs_dic[wid]:
+                t = motif2type_dic[m]
+                thr, margin = mthr(m), mmargin(m)
+                vals = {b: mval("%s_%s" %(wid, b), m) for b in bases}
+                hits = {b: benchlib.variant_is_hit(t, vals[b], thr) for b in bases}
+                rbp = id2name_dic.get(m, "-")
+                effs = {}
+                for b in bases:
+                    if b == ref:
+                        continue
+                    eff = benchlib.variant_motif_effect(t, vals[ref], vals[b], thr, margin)
+                    effs[b] = eff
+                    ri = rbp_infos.setdefault(rbp, {}).setdefault(b, [[], [], []])
+                    ri[0].append(eff)
+                    ri[1].append(hits[ref])
+                    ri[2].append(hits[b])
+                    if eff in ["loss", "gain"]:
+                        ev_dic.setdefault(("motif", m), {}).setdefault(b, set()).add(eff)
+                if effect_rows is None:
+                    continue
+                vi, pol = wid2inst_dic[wid]
+                alt = snvs[vi][3]
+                eff = effs[alt]
+                if eff == "none":
+                    continue
+                vr, va = vals[ref], vals[alt]
+                delta = None
+                if t == "fimo":
+                    lim = -np.log10(args.fimo_pval * args.flip_margin)
+                    sr = -np.log10(max(vr, 1e-300)) if vr is not None else lim
+                    sa = -np.log10(max(va, 1e-300)) if va is not None else lim
+                    delta = sa - sr
+                elif t == "cm":
+                    lim = args.cmsearch_bs - args.cm_margin
+                    sr = vr if vr is not None else lim
+                    sa = va if va is not None else lim
+                    delta = sa - sr
+                hit_b = alt if eff == "gain" or (eff == "near-threshold" and hits[alt]) else ref
+                effect_rows.append({"vi": vi, "wid": wid, "strand": pol, "motif_id": m, "rbp_id": rbp, "type": t,
+                                    "ref_val": vr, "alt_val": va, "effect": eff, "delta": delta,
+                                    "hit": best.get(("%s_%s" %(wid, hit_b), m))})
+            for rbp, b2info in rbp_infos.items():
+                for b, (effs_l, ref_hits, alt_hits) in b2info.items():
+                    eff = benchlib.variant_rbp_effect(effs_l, ref_hits, alt_hits)
+                    if eff in ["loss", "gain"]:
+                        ev_dic.setdefault(("rbp", rbp), {}).setdefault(b, set()).add(eff)
+        return ev_dic
+
+    """
+    Observed vs expected statistics.
+
+    """
+    print("Calculate observed vs expected loss / gain statistics ... ")
+    used_snvs = sorted(vi2wids_dic)
+    spec = benchlib.variant_spectrum([snvs[vi] for vi in used_snvs], uniform=(args.bg_mode == 2))
+    obs_dic = {"rbp": {}, "motif": {}}
+    exp_ps_dic = {"rbp": {}, "motif": {}}
+    snv2rbp_eff_dic = {}
+    effect_rows = []
+    c_no_bg = 0
+    for vi in used_snvs:
+        ref, alt = snvs[vi][2], snvs[vi][3]
+        ev_dic = get_unit_events(vi2wids_dic[vi], ref, effect_rows=effect_rows)
+        no_bg = args.bg_mode == 3 and not vi2bg_dic.get(vi)
+        # Observed events.
+        for (level, key), b2ev in ev_dic.items():
+            for ev in b2ev.get(alt, set()):
+                if level == "rbp":
+                    snv2rbp_eff_dic.setdefault(vi, []).append((key, ev))
+                if not no_bg:
+                    obs_dic[level].setdefault(key, {}).setdefault(ev, 0)
+                    obs_dic[level][key][ev] += 1
+        if no_bg:
+            c_no_bg += 1  # No background positions: exclude SNV from statistics.
+            continue
+        # Expected event probabilities.
+        if args.bg_mode == 3:
+            units = vi2bg_dic.get(vi, [])
+            if not units:
+                continue
+            unit_evs = [get_unit_events(u, ref) for u in units]
+        else:
+            unit_evs = [ev_dic]
+        keys = set()
+        for ued in unit_evs:
+            keys |= set(ued)
+        for (level, key) in keys:
+            for ev in ["loss", "gain"]:
+                p = 0.0
+                for ued in unit_evs:
+                    b2ev = ued.get((level, key), {})
+                    p += sum(spec[ref][b] for b in b2ev if ev in b2ev[b])
+                p /= len(unit_evs)
+                if p > 0:
+                    exp_ps_dic[level].setdefault(key, {}).setdefault(ev, []).append(min(1.0, p))
+    if c_no_bg:
+        print("# SNVs without background positions (excluded from statistics): %i" %(c_no_bg))
+        input_rows.append(["SNVs without background positions (excluded from statistics)", c_no_bg])
+    rbp_ids = sorted(set(obs_dic["rbp"]) | set(exp_ps_dic["rbp"]))
+    bg_k = None
+    if args.bg_mode == 3:
+        c_stat = sum(1 for vi in used_snvs if vi2bg_dic.get(vi))
+        bg_k = sum(len(vi2bg_dic[vi]) for vi in used_snvs if vi2bg_dic.get(vi)) / c_stat if c_stat else args.bg_n
+    rbp_rows = benchlib.variant_event_stats(obs_dic["rbp"], exp_ps_dic["rbp"], rbp_ids, label_key="rbp_id", bg_k=bg_k)
+    m_ids = sorted(set(obs_dic["motif"]) | set(exp_ps_dic["motif"]))
+    motif_rows = benchlib.variant_event_stats(obs_dic["motif"], exp_ps_dic["motif"], m_ids, label_key="motif_id", bg_k=bg_k)
+    for r in motif_rows:
+        r["rbp_id"] = id2name_dic.get(r["motif_id"], "-")
+        r["motif_type"] = type2str_dic[motif2type_dic[r["motif_id"]]]
+
+    """
+    Annotations.
+
+    """
+    annot_rows = []
+    inst2annot_dic = {}
+    if args.in_gtf:
+        print("Get region annotations of variants ... ")
+        ok_wids = sorted(inst_ok)
+        positions = [(snvs[wid2inst_dic[w][0]][0], snvs[wid2inst_dic[w][0]][1], wid2inst_dic[w][1]) for w in ok_wids]
+        annots, gids = annotate_positions(positions, "v", annot_bed, tid2tio_dic, tmp_folder)
+        for wid, a, g in zip(ok_wids, annots, gids):
+            gname = gid2gio_dic[g].gene_name if g and g in gid2gio_dic else "-"
+            inst2annot_dic[wid] = (a, g if g else "-", gname)
+        # Per SNV: annotation of first scanned window with genic annotation (else intergenic).
+        snv2annot_dic = {}
+        for wid in ok_wids:
+            vi = wid2inst_dic[wid][0]
+            a = inst2annot_dic[wid][0]
+            if vi not in snv2annot_dic or snv2annot_dic[vi] == "intergenic":
+                snv2annot_dic[vi] = a
+        a_cnt, a_loss, a_gain = {}, {}, {}
+        for vi, a in snv2annot_dic.items():
+            a_cnt[a] = a_cnt.get(a, 0) + 1
+            evs = {ev for _, ev in snv2rbp_eff_dic.get(vi, [])}
+            if "loss" in evs:
+                a_loss[a] = a_loss.get(a, 0) + 1
+            if "gain" in evs:
+                a_gain[a] = a_gain.get(a, 0) + 1
+        for a in sorted(a_cnt, key=lambda x: -a_cnt[x]):
+            annot_rows.append([a, a_cnt[a], "%.1f" %(100 * a_loss.get(a, 0) / a_cnt[a]), "%.1f" %(100 * a_gain.get(a, 0) / a_cnt[a])])
+
+    """
+    Output tables.
+
+    """
+    def fmt_val(t, v):
+        if v is None:
+            return "-"
+        if t == "regex":
+            return "match"
+        return "%.4g" %(v)
+
+    with open(effects_out, "w") as OUT:
+        OUT.write("variant_id\tchr_id\tpos\tref\talt\tstrand\tannotation\tgene_id\tgene_name\trbp_id\tmotif_id\tmotif_type\tref_value\talt_value\tscore_change\teffect\n")
+        for r in sorted(effect_rows, key=lambda x: (x["vi"], x["strand"], x["rbp_id"], x["motif_id"])):
+            chr_id, p0, ref, alt, var_id = snvs[r["vi"]]
+            a, g, gn = inst2annot_dic.get(r["wid"], ("-", "-", "-"))
+            OUT.write("%s\t%s\t%i\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(var_id, chr_id, p0 + 1, ref, alt, r["strand"], a, g, gn,
+                      r["rbp_id"], r["motif_id"], type2str_dic[r["type"]], fmt_val(r["type"], r["ref_val"]), fmt_val(r["type"], r["alt_val"]),
+                      "%.4g" %(r["delta"]) if r["delta"] is not None else "-", r["effect"]))
+    with open(rbp_eff_out, "w") as OUT:
+        OUT.write("variant_id\tchr_id\tpos\tref\talt\trbp_id\teffect\n")
+        for vi in sorted(snv2rbp_eff_dic):
+            chr_id, p0, ref, alt, var_id = snvs[vi]
+            for rbp, ev in sorted(snv2rbp_eff_dic[vi]):
+                OUT.write("%s\t%s\t%i\t%s\t%s\t%s\t%s\n" %(var_id, chr_id, p0 + 1, ref, alt, rbp, ev))
+    with open(rbp_stats_out, "w") as OUT:
+        OUT.write("rbp_id\tevent\tc_observed\tc_expected\tlog2_ratio\tpval\tqval\n")
+        for r in sorted(rbp_rows, key=lambda x: x["pval"]):
+            OUT.write("%s\t%s\t%i\t%.4g\t%.4g\t%.4g\t%.4g\n" %(r["rbp_id"], r["event"], r["c_obs"], r["c_exp"], r["log2_ratio"], r["pval"], r["qval"]))
+    with open(motif_stats_out, "w") as OUT:
+        OUT.write("motif_id\trbp_id\tmotif_type\tevent\tc_observed\tc_expected\tlog2_ratio\tpval\tqval\n")
+        for r in sorted(motif_rows, key=lambda x: x["pval"]):
+            OUT.write("%s\t%s\t%s\t%s\t%i\t%.4g\t%.4g\t%.4g\t%.4g\n" %(r["motif_id"], r["rbp_id"], r["motif_type"], r["event"], r["c_obs"], r["c_exp"],
+                      r["log2_ratio"], r["pval"], r["qval"]))
+
+    """
+    Top variants for report (loss / gain, by score change; regex last).
+
+    """
+    top_rows = []
+    if args.top_variants:
+        cands = [r for r in effect_rows if r["effect"] in ["loss", "gain"]]
+        cands.sort(key=lambda r: (r["type"] == "regex", -abs(r["delta"]) if r["delta"] is not None else 0))
+        for r in cands[:args.top_variants]:
+            chr_id, p0, ref, alt, var_id = snvs[r["vi"]]
+            seq = inst_ok[r["wid"]]
+            hit = r["hit"]
+            wa = alt if r["strand"] == "+" else comp[alt]
+            seq_html = benchlib.variant_seq_html(seq, ext, hit[1], hit[2], alt=wa)
+            a, g, gn = inst2annot_dic.get(r["wid"], ("-", "-", "-"))
+            top_rows.append([var_id, "%s:%i %s&gt;%s" %(chr_id, p0 + 1, ref, alt), r["strand"], a, gn if gn != "-" else g,
+                             r["rbp_id"], r["motif_id"], r["effect"],
+                             "%+.2f" %(r["delta"]) if r["delta"] is not None else "-",
+                             '<span style="font-family: monospace; white-space: nowrap;">%s</span>' %(seq_html)])
+
+    """
+    Report.
+
+    """
+    n_types = []
+    if sel_seq:
+        n_types.append("%i sequence motifs" %(len(sel_seq)))
+    if sel_str:
+        n_types.append("%i structure motifs" %(len(sel_str)))
+    if sel_regex:
+        n_types.append("%i regex motifs" %(len(sel_regex)))
+    motif_info = "%s, %s of %i RBPs" %(motif_db_str if args.custom_db else "motif database " + str(args.motif_db), ", ".join(n_types), len(sel_rbps))
+    res = {"input_rows": input_rows, "strand_info": strand_info, "spectrum": spec,
+           "rbp_rows": rbp_rows, "motif_rows": motif_rows, "top_rows": top_rows,
+           "annot_rows": annot_rows, "motif_info": motif_info}
+    print("Create report ... ")
+    benchlib.variant_generate_html_report(args, res, benchlib_path,
+                                          html_report_out=html_report_out)
+
+    with open(settings_file, "w") as SETOUT:
+        for arg in vars(args):
+            SETOUT.write("%s\t%s\n" %(arg, str(getattr(args, arg))))
+
+    if not args.keep_tmp:
+        shutil.rmtree(tmp_folder)
+
+    c_loss = sum(1 for vi in snv2rbp_eff_dic if any(ev == "loss" for _, ev in snv2rbp_eff_dic[vi]))
+    c_gain = sum(1 for vi in snv2rbp_eff_dic if any(ev == "gain" for _, ev in snv2rbp_eff_dic[vi]))
+    print("# SNVs with any RBP motif loss: %i, with any RBP motif gain: %i (of %i)" %(c_loss, c_gain, c_used))
+    print("")
+    print("OUTPUT FILES")
+    print("============")
+    print("Variant motif effects .tsv:\n%s" %(effects_out))
+    print("Variant RBP effects .tsv:\n%s" %(rbp_eff_out))
+    print("RBP loss / gain statistics .tsv:\n%s" %(rbp_stats_out))
+    print("Motif loss / gain statistics .tsv:\n%s" %(motif_stats_out))
+    print("Variant effect report .html:\n%s" %(html_report_out))
+    print("")
+
+
+################################################################################
+
 def main_diff(args):
     """
     Differential binding: compare binding sites of an RBP between two
@@ -28299,72 +29170,12 @@ def main_diff(args):
     Gene / transcript annotations.
 
     """
-    print("Read in gene features from --gtf ... ")
-    tr2gid_dic = {}
-    tr_types_dic = {}
-    gid2gio_dic = benchlib.gtf_read_in_gene_infos(args.in_gtf,
-                                                  tr2gid_dic=tr2gid_dic,
-                                                  tr_types_dic=tr_types_dic,
-                                                  check_chr_ids_dic=chr_ids_dic,
-                                                  chr_style=chr_style,
-                                                  empty_check=False)
-    assert gid2gio_dic, "no gene infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
-    tr_ids_dic = benchlib.select_mpts_from_gene_infos(gid2gio_dic,
-                            basic_tag=False,
-                            ensembl_canonical_tag=False,
-                            prior_basic_tag=True,
-                            prior_mane_select=True,
-                            prior_lncrna_primary_tag=True,
-                            only_tsl=False)
-    correct_min_ex_order = benchlib.gtf_check_exon_order(args.in_gtf)
-    print("Read in transcript infos from --gtf ... ")
-    tid2tio_dic = benchlib.gtf_read_in_transcript_infos(args.in_gtf,
-                                                        tr_ids_dic=tr_ids_dic,
-                                                        correct_min_ex_order=correct_min_ex_order,
-                                                        chr_style=chr_style,
-                                                        empty_check=False)
-    assert tid2tio_dic, "no transcript infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
-    annot_bed = os.path.join(tmp_folder, "intron_exon_gene_annotations.bed")
-    gene_regions_bed = os.path.join(tmp_folder, "gene_regions.bed")
-    benchlib.output_transcript_info_intron_exon_to_bed(tid2tio_dic, annot_bed,
-                                        output_mode=3,
-                                        report_counts=False,
-                                        add_tr_id=True,
-                                        add_numbers=True,
-                                        number_format=1,
-                                        empty_check=False)
-    benchlib.output_exon_annotations(tid2tio_dic, annot_bed,
-                                     add_numbers=True,
-                                     append=True)
-    benchlib.output_gene_regions_to_bed(gid2gio_dic, gene_regions_bed,
-                                        add_gene_str=True)
-    with open(gene_regions_bed, "r") as src, open(annot_bed, "a") as dst:
-        dst.write(src.read())
+    gid2gio_dic, tid2tio_dic, annot_bed, gene_regions_bed = get_gtf_annot_data(args.in_gtf, chr_ids_dic, chr_style, tmp_folder)
 
     def get_site_annotations(sites, prefix):
         """Region annotation + gene ID of site centers."""
-        center_bed = os.path.join(tmp_folder, "centers.%s.bed" %(prefix))
-        ol_bed = os.path.join(tmp_folder, "centers.%s.annot_ol.bed" %(prefix))
-        reg_ids_dic = {}
-        with open(center_bed, "w") as OUTC:
-            for si, (chr_id, s, e, pol, _) in enumerate(sites):
-                c = benchlib.diff_site_center(s, e, pol)
-                reg_id = "%s%i" %(prefix, si)
-                reg_ids_dic[reg_id] = 1
-                OUTC.write("%s\t%i\t%i\t%s\t0\t%s\n" %(chr_id, c, c + 1, reg_id, pol))
-        benchlib.bed_intersect_files(center_bed, annot_bed, ol_bed, params="-s -wo")
-        reg2annot_dic = benchlib.get_region_annotations(ol_bed, tid2tio_dic, reg_ids_dic=reg_ids_dic)
-        annots, gids = [], []
-        for si in range(len(sites)):
-            a = reg2annot_dic.get("%s%i" %(prefix, si), ["intergenic", False])
-            annots.append(a[0])
-            gid = None
-            if a[0] == "unassigned genic":
-                gid = a[1]
-            elif a[0] != "intergenic" and a[1] in tid2tio_dic:
-                gid = tid2tio_dic[a[1]].gene_id
-            gids.append(gid)
-        return annots, gids
+        positions = [(chr_id, benchlib.diff_site_center(s, e, pol), pol) for chr_id, s, e, pol, _ in sites]
+        return annotate_positions(positions, prefix, annot_bed, tid2tio_dic, tmp_folder)
 
     print("Get region annotations of compared sites ... ")
     annots_dic, gids_dic = {}, {}
@@ -31541,6 +32352,8 @@ if __name__ == '__main__':
         main_bias(args)
     elif args.which == 'diff':
         main_diff(args)
+    elif args.which == 'variant':
+        main_variant(args)
     elif args.which == 'splice':
         main_splice(args)
     elif args.which == 'streme':
