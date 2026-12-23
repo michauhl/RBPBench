@@ -679,7 +679,7 @@ heat map for the enriched motifs. Note that we can further control what motifs a
 by additional parameters, most importantly `--cooc-pval-thr`, `--min-motif-dist`, and `--motif-sim-thr`.
 The first is simply the p-value threshold (by default Benjamini-Hochberg corrected, change via `--cooc-pval-mode`), 
 while `--min-motif-dist` is the median minimum motif distance between the pair of motifs in all input regions containing both, 
-and `--motif-sim-thr` is the maximum motif pair similarity (calculated using TOMTOM). The later two thus allow 
+and `--motif-sim-thr` is the maximum motif pair similarity (by default calculated using TOMTOM, only for sequence motifs; `--motif-sim-mode 2` compares motifs of all types by their hit overlaps). The later two thus allow 
 us to e.g. focus on motif pairs that are on average not too close to each other, and are also not too similar 
 to each other. Note that for pairs that do not meet the set thresholds, their hover box in the heat map informs 
 about the reason for filtering out the pair. **Fig. 10c** plots the motifs arranged by their similarity and 
@@ -2057,8 +2057,19 @@ Considering the single motif level co-occurrences (`rbpbench enmo`, `rbpbench ne
 co-occurrence attribution is more strict, since it is only checked for motifs which are significantly enriched 
 in the input regions (details [here](#input-region-motif-enrichment-statistics)). 
 Furthermore, in addition to `--min-motif-dist`, co-occurrences can be filtered 
-by motif pair similarity (only for MEME motif formatted sequence motifs, `--motif-sim-thr`), which 
+by motif pair similarity (`--motif-sim-thr`), which 
 allows us to focus on co-occurrences with more dissimilar motifs. 
+How similarity is measured is set by `--motif-sim-mode`:
+
+- `--motif-sim-mode 1` (default): TOMTOM similarity (-log10 p-value) between MEME sequence motifs (PWMs).
+Structure (CM) and regex motifs cannot be compared this way, so pairs involving them are never filtered, and they are left out of the
+motif similarity PCA plots. The reports list the significant motifs this applies to.
+- `--motif-sim-mode 2`: hit overlap similarity between motifs of all types (sequence, structure, regex), calculated from the
+hits found in the input and background regions of the run. For motifs A and B, similarity = (# A hits overlapping a B hit + # B hits overlapping an A hit) / (# A hits + # B hits),
+ranging from 0 (hits never overlap) to 1 (every hit overlaps a hit of the other motif). Two hits overlap if the overlap covers at least
+`--motif-sim-min-ol` (default 0.5) of the shorter hit. `--motif-sim-thr` then is a value between 0 and 1 (e.g. 0.5).
+Note that this similarity measures shared binding sites in the given data, not similar motif definitions: motifs with
+few hits give noisy values, and a long structure motif hit can contain hits of unrelated short sequence motifs.
 
 
 #### K-mer enrichment statistics

@@ -3782,7 +3782,19 @@ def setup_argument_parser():
                    type=float,
                    metavar='float',
                    default=None,
-                   help="Set motif pair similarity threshold for to filter out significantly co-occurring motifs that are similar to each other. Similarity between motifs is measured in -log10(TOMTOM p-value), so the larger the pair similarity value of two motifs, the more similar they are. E.g., --motif-sim-thr 2 corresponds to TOMTOM p-value of 0.01, to filter out motif pairs > 2 similarity (default: None)")
+                   help="Set motif pair similarity threshold for to filter out significantly co-occurring motifs that are similar to each other. --motif-sim-mode 1: similarity between MEME sequence motifs is measured in -log10(TOMTOM p-value), so the larger the pair similarity value of two motifs, the more similar they are. E.g., --motif-sim-thr 2 corresponds to TOMTOM p-value of 0.01, to filter out motif pairs > 2 similarity. Pairs with structure (CM) or regex motifs are not filtered (listed in the report). --motif-sim-mode 2: hit overlap similarity (0 .. 1) of motifs of all types, e.g. --motif-sim-thr 0.5 (default: None)")
+    p_em.add_argument("--motif-sim-mode",
+                   dest="motif_sim_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Set how motif similarities are measured (used for motif similarity PCA plots and --motif-sim-thr filter). 1: TOMTOM similarity between MEME sequence motifs (PWMs), -log10(TOMTOM p-value). Significant structure (CM) and regex motifs are not compared (listed in the report). 2: hit overlap similarity between motifs of all types (sequence, structure, regex), i.e., fraction of the two motifs' hits (in input + background regions) that overlap a hit of the other motif (0 .. 1) (default: 1)")
+    p_em.add_argument("--motif-sim-min-ol",
+                   dest="motif_sim_min_ol",
+                   type=float,
+                   metavar='float',
+                   default=0.5,
+                   help="--motif-sim-mode 2: minimum overlap of two hits, as fraction of the shorter hit, to count hits as overlapping (default: 0.5)")
     p_em.add_argument("--motif-sim-cap",
                    dest="motif_sim_cap",
                    type=float,
@@ -4244,7 +4256,19 @@ def setup_argument_parser():
                    type=float,
                    metavar='float',
                    default=None,
-                   help="Set motif pair similarity threshold for to filter out significantly co-occurring motifs that are similar to each other. Similarity between motifs is measured in -log10(TOMTOM p-value), so the larger the pair similarity value of two motifs, the more similar they are. E.g., --motif-sim-thr 2 corresponds to TOMTOM p-value of 0.01, to filter out motif pairs > 2 similarity (default: None)")
+                   help="Set motif pair similarity threshold for to filter out significantly co-occurring motifs that are similar to each other. --motif-sim-mode 1: similarity between MEME sequence motifs is measured in -log10(TOMTOM p-value), so the larger the pair similarity value of two motifs, the more similar they are. E.g., --motif-sim-thr 2 corresponds to TOMTOM p-value of 0.01, to filter out motif pairs > 2 similarity. Pairs with structure (CM) or regex motifs are not filtered (listed in the report). --motif-sim-mode 2: hit overlap similarity (0 .. 1) of motifs of all types, e.g. --motif-sim-thr 0.5 (default: None)")
+    p_nm.add_argument("--motif-sim-mode",
+                   dest="motif_sim_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Set how motif similarities are measured (used for motif similarity PCA plots and --motif-sim-thr filter). 1: TOMTOM similarity between MEME sequence motifs (PWMs), -log10(TOMTOM p-value). Significant structure (CM) and regex motifs are not compared (listed in the report). 2: hit overlap similarity between motifs of all types (sequence, structure, regex), i.e., fraction of the two motifs' hits (in input + background regions) that overlap a hit of the other motif (0 .. 1) (default: 1)")
+    p_nm.add_argument("--motif-sim-min-ol",
+                   dest="motif_sim_min_ol",
+                   type=float,
+                   metavar='float',
+                   default=0.5,
+                   help="--motif-sim-mode 2: minimum overlap of two hits, as fraction of the shorter hit, to count hits as overlapping (default: 0.5)")
     p_nm.add_argument("--motif-sim-cap",
                    dest="motif_sim_cap",
                    type=float,
@@ -21438,6 +21462,9 @@ def main_enmo(args):
     if args.motif_sim_thr is not None:
         assert benchlib.boundary_check(args.motif_sim_thr, 0.0, 1000), "set --motif-sim-thr expected to be >= 0 and <= 1000"
     assert benchlib.boundary_check(args.motif_sim_cap, 0.5, 500), "set --motif-sim-cap expected to be >= 0.5 and <= 500"
+    assert 0 < args.motif_sim_min_ol <= 1, "set --motif-sim-min-ol expected to be > 0 and <= 1"
+    if args.motif_sim_mode == 2 and args.motif_sim_thr is not None:
+        assert args.motif_sim_thr <= 1, "set --motif-sim-thr expected to be <= 1 for --motif-sim-mode 2 (hit overlap similarity 0 .. 1)"
 
     """
     Library path.
@@ -23092,6 +23119,17 @@ def main_enmo(args):
 
 
     """
+    Motif similarities from hit overlaps (--motif-sim-mode 2, all motif types).
+
+    """
+    if args.motif_sim_mode == 2:
+        print("Calculate motif similarities from hit overlaps (--motif-sim-mode 2) ... ")
+        motif_pair2sim_dic = benchlib.calc_hit_overlap_sim([pos_fimo_hits_list + pos_cmsearch_hits_list,
+                                                            neg_fimo_hits_list + neg_cmsearch_hits_list],
+                                                           min_ol_frac=args.motif_sim_min_ol)
+        print("# motif pairs with overlapping hits:", int((len(motif_pair2sim_dic) - sum(1 for k in motif_pair2sim_dic if k.split(",")[0] == k.split(",")[1])) / 2))
+
+    """
     Get motif to region hit counts.
 
     pos_hits_dic / neg_hits_dic format: 
@@ -23700,12 +23738,15 @@ def main_enmo(args):
                 pval_cont_lll[idx2][idx1][7] = cooc_filter_info
 
             if args.motif_sim_thr is not None:
-                if id2type_dic[pair[0]] == "meme" and id2type_dic[pair[1]] == "meme":
+                sim_score = None
+                if args.motif_sim_mode == 2:
+                    sim_score = motif_pair2sim_dic.get(pair_str, 0.0)
+                elif id2type_dic[pair[0]] == "meme" and id2type_dic[pair[1]] == "meme":
                     assert pair_str in motif_pair2sim_dic, "No similarity score found for motif pair \"%s\"" %(pair_str)
                     sim_score = motif_pair2sim_dic[pair_str]
-                    if sim_score > args.motif_sim_thr:
-                        p_value_plotted = 1.0
-                        pval_cont_lll[idx2][idx1][7] = "(Filter: motif similarity > %s)<br>" %(str(args.motif_sim_thr))
+                if sim_score is not None and sim_score > args.motif_sim_thr:
+                    p_value_plotted = 1.0
+                    pval_cont_lll[idx2][idx1][7] = "(Filter: motif similarity > %s)<br>" %(str(args.motif_sim_thr))
 
             c_all_fisher_pval += 1
             or_plot_val = benchlib.get_cooc_effect(pair_stats_dic[(idx1, idx2)], args)
@@ -23983,6 +24024,9 @@ def main_nemo(args):
     if args.motif_sim_thr is not None:
         assert benchlib.boundary_check(args.motif_sim_thr, 0.0, 1000), "set --motif-sim-thr expected to be >= 0 and <= 1000"
     assert benchlib.boundary_check(args.motif_sim_cap, 0.5, 500), "set --motif-sim-cap expected to be >= 0.5 and <= 500"
+    assert 0 < args.motif_sim_min_ol <= 1, "set --motif-sim-min-ol expected to be > 0 and <= 1"
+    if args.motif_sim_mode == 2 and args.motif_sim_thr is not None:
+        assert args.motif_sim_thr <= 1, "set --motif-sim-thr expected to be <= 1 for --motif-sim-mode 2 (hit overlap similarity 0 .. 1)"
 
     """
     Library path.
@@ -25786,6 +25830,17 @@ def main_nemo(args):
 
 
     """
+    Motif similarities from hit overlaps (--motif-sim-mode 2, all motif types).
+
+    """
+    if args.motif_sim_mode == 2:
+        print("Calculate motif similarities from hit overlaps (--motif-sim-mode 2) ... ")
+        motif_pair2sim_dic = benchlib.calc_hit_overlap_sim([flt_pos_fimo_hits_list + flt_pos_cmsearch_hits_list,
+                                                            flt_neg_fimo_hits_list + flt_neg_cmsearch_hits_list],
+                                                           min_ol_frac=args.motif_sim_min_ol)
+        print("# motif pairs with overlapping hits:", int((len(motif_pair2sim_dic) - sum(1 for k in motif_pair2sim_dic if k.split(",")[0] == k.split(",")[1])) / 2))
+
+    """
     Get motif to region hit counts.
 
     pos_hits_dic / neg_hits_dic format: 
@@ -26523,12 +26578,15 @@ def main_nemo(args):
                 pval_cont_lll[idx2][idx1][7] = cooc_filter_info
 
             if args.motif_sim_thr is not None:
-                if id2type_dic[pair[0]] == "meme" and id2type_dic[pair[1]] == "meme":
+                sim_score = None
+                if args.motif_sim_mode == 2:
+                    sim_score = motif_pair2sim_dic.get(pair_str, 0.0)
+                elif id2type_dic[pair[0]] == "meme" and id2type_dic[pair[1]] == "meme":
                     assert pair_str in motif_pair2sim_dic, "No similarity score found for motif pair \"%s\"" %(pair_str)
                     sim_score = motif_pair2sim_dic[pair_str]
-                    if sim_score > args.motif_sim_thr:
-                        p_value_plotted = 1.0
-                        pval_cont_lll[idx2][idx1][7] = "(Filter: motif similarity > %s)<br>" %(str(args.motif_sim_thr))
+                if sim_score is not None and sim_score > args.motif_sim_thr:
+                    p_value_plotted = 1.0
+                    pval_cont_lll[idx2][idx1][7] = "(Filter: motif similarity > %s)<br>" %(str(args.motif_sim_thr))
 
             c_all_fisher_pval += 1
             or_plot_val = benchlib.get_cooc_effect(pair_stats_dic[(idx1, idx2)], args)
@@ -30744,7 +30802,7 @@ def main_tomtom(args):
 
         shutil.copy(args.motif_in, query_motif_file)
 
-        query_motif_blocks_dic = benchlib.read_in_meme_motifs(seq_motifs_db_file,
+        query_motif_blocks_dic = benchlib.read_in_meme_motifs(args.motif_in,
                                                              empty_check=True)
         assert query_motif_blocks_dic, "No motifs found in --in MEME motif file \"%s\". Please provide motifs file in MEME motif format" % (args.motif_in)
 

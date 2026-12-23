@@ -114,6 +114,10 @@ check_file batch_regex_db_out/report.rbpbench_batch.html
 rbpbench enmo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
     --rbps ALL --custom-db "${REGEX_DB}" --ext 10 --random-seed 1 --out enmo_regex_db_out
 check_file enmo_regex_db_out/report.rbpbench_enmo.html
+rbpbench enmo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps ALL --custom-db "${REGEX_DB}" --ext 10 --random-seed 1 --motif-sim-mode 2 --motif-sim-thr 0.5 --out enmo_sim_mode2_out
+check_file enmo_sim_mode2_out/report.rbpbench_enmo.html
+grep -q "Motif similarity vs significance PCA plot" enmo_sim_mode2_out/report.rbpbench_enmo.html || { echo "ERROR: motif similarity section missing in enmo --motif-sim-mode 2 report"; exit 1; }
 rbpbench nemo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
     --rbps ALL --custom-db "${REGEX_DB}" --ext 30 --random-seed 1 --out nemo_regex_db_out
 check_file nemo_regex_db_out/report.rbpbench_nemo.html

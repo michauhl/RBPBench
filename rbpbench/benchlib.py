@@ -36307,7 +36307,8 @@ def get_sequence_length_statistics(seq_dic):
 ################################################################################
 
 def get_motif_similarites_ll(motif_ids_list, motif_pair2sim_dic,
-                             min_max_norm=False):
+                             min_max_norm=False,
+                             missing_val=None):
     """
     Get motif similarities list of lists, in order of sorted motif IDs list.
     So e.g. 3 motifs: A, B, C, then list of lists with entry format A-A: similarity of A with A, ...
@@ -36321,6 +36322,13 @@ def get_motif_similarites_ll(motif_ids_list, motif_pair2sim_dic,
     >>> motif_pair2sim_dic = {"A,A": 1.0, "A,B": 0.6, "B,A": 0.6, "B,B": 1.0}
     >>> get_motif_similarites_ll(motif_ids_list, motif_pair2sim_dic)
     [[1.0, 0.6], [0.6, 1.0]]
+    >>> get_motif_similarites_ll(["A", "C"], {"A,A": 1.0, "C,C": 1.0}, missing_val=0.0)
+    [[1.0, 0.0], [0.0, 1.0]]
+
+    missing_val:
+        Value used for motif pairs not in motif_pair2sim_dic (default: None,
+        i.e., all pairs need to be present). Hit overlap similarities
+        (calc_hit_overlap_sim()) only store pairs with overlapping hits.
 
     """
     assert motif_ids_list, "motif_ids_list empty"
@@ -36334,8 +36342,11 @@ def get_motif_similarites_ll(motif_ids_list, motif_pair2sim_dic,
         motif_sim_list = []
         for m2 in motif_ids_list:
             m1m2_id = m1 + "," + m2
-            assert m1m2_id in motif_pair2sim_dic, "no similarity score stored for motif pair %s" %(m1m2_id)
-            m1m2_sim = motif_pair2sim_dic[m1m2_id]
+            if missing_val is not None:
+                m1m2_sim = motif_pair2sim_dic.get(m1m2_id, missing_val)
+            else:
+                assert m1m2_id in motif_pair2sim_dic, "no similarity score stored for motif pair %s" %(m1m2_id)
+                m1m2_sim = motif_pair2sim_dic[m1m2_id]
             motif_sim_list.append(m1m2_sim)
         motif_sim_ll.append(motif_sim_list)
 
@@ -36343,6 +36354,167 @@ def get_motif_similarites_ll(motif_ids_list, motif_pair2sim_dic,
         motif_sim_ll = min_max_normalize_list_of_lists(motif_sim_ll)
 
     return motif_sim_ll
+
+
+################################################################################
+
+def calc_hit_overlap_sim(hits_lists, min_ol_frac=0.5):
+    """
+    Calculate motif similarities from motif hit overlaps, for all motif types
+    (MEME / FIMO, CM / cmsearch, regex). Two hits overlap if they are on the
+    same sequence and the overlap covers >= min_ol_frac of the shorter hit.
+    Similarity of motifs A and B:
+
+    sim(A, B) = (# A hits overlapping B hit + # B hits overlapping A hit) / (# A hits + # B hits)
+
+    i.e., 0 (hits never overlap) .. 1 (every hit overlaps a hit of the other motif).
+    Hit coordinates are taken from hit.seq_name, hit.seq_s, hit.seq_e
+    (1-based sequence coordinates). Hits of different lists (e.g. input + background
+    hits) are kept apart, even if sequence names are shared. Identical hits
+    (same motif, sequence, start, end) are counted once.
+
+    Returns motif_pair2sim_dic with format "motif_id1,motif_id2" -> similarity
+    (both orders), only for pairs with similarity > 0, plus "motif_id,motif_id" -> 1.0
+    for every motif with hits.
+
+    >>> h = [SeqHit("s1", 1, 6, "+", 0, "A", "s1", 0.0, seq_s=1, seq_e=6),
+    ...      SeqHit("s1", 3, 8, "+", 0, "B", "s1", 0.0, seq_s=3, seq_e=8),
+    ...      SeqHit("s1", 20, 25, "+", 0, "A", "s1", 0.0, seq_s=20, seq_e=25),
+    ...      SeqHit("s1", 24, 29, "+", 0, "C", "s1", 0.0, seq_s=24, seq_e=29)]
+    >>> sim = calc_hit_overlap_sim([h])
+    >>> sim["A,B"], sim["B,A"], sim["A,A"], "A,C" in sim
+    (0.6667, 0.6667, 1.0, False)
+    >>> calc_hit_overlap_sim([h], min_ol_frac=0.3)["A,C"]
+    0.6667
+    >>> sim = calc_hit_overlap_sim([h[:1], h[1:2]])  # same sequence name, different lists.
+    >>> "A,B" in sim
+    False
+
+    """
+    assert 0 < min_ol_frac <= 1, "min_ol_frac needs to be > 0 and <= 1"
+
+    # (list index, sequence name) -> set of (start, end, motif_id).
+    seq2hits_dic = {}
+    for list_idx, hits_list in enumerate(hits_lists):
+        for hit in hits_list:
+            key = (list_idx, hit.seq_name)
+            if key not in seq2hits_dic:
+                seq2hits_dic[key] = set()
+            seq2hits_dic[key].add((hit.seq_s, hit.seq_e, hit.motif_id))
+
+    hit_c_dic = {}  # motif_id -> # hits.
+    ol_c_dic = {}  # (motif_id1, motif_id2) -> # hits of motif_id1 overlapping a motif_id2 hit.
+
+    for key in seq2hits_dic:
+        hits = sorted(seq2hits_dic[key])
+        ol_sets = [set() for _ in hits]
+        for i in range(len(hits)):
+            s1, e1, m1 = hits[i]
+            for j in range(i + 1, len(hits)):
+                s2, e2, m2 = hits[j]
+                if s2 > e1:
+                    break
+                if m1 == m2:
+                    continue
+                ol_len = min(e1, e2) - s2 + 1
+                min_len = min(e1 - s1 + 1, e2 - s2 + 1)
+                if ol_len >= min_ol_frac * min_len:
+                    ol_sets[i].add(m2)
+                    ol_sets[j].add(m1)
+        for i, (s1, e1, m1) in enumerate(hits):
+            hit_c_dic[m1] = hit_c_dic.get(m1, 0) + 1
+            for m2 in ol_sets[i]:
+                ol_c_dic[(m1, m2)] = ol_c_dic.get((m1, m2), 0) + 1
+
+    motif_pair2sim_dic = {}
+    for motif_id in hit_c_dic:
+        motif_pair2sim_dic[motif_id + "," + motif_id] = 1.0
+    for (m1, m2) in ol_c_dic:
+        if m1 + "," + m2 in motif_pair2sim_dic:
+            continue
+        ol_c = ol_c_dic[(m1, m2)] + ol_c_dic.get((m2, m1), 0)
+        sim = round(ol_c / (hit_c_dic[m1] + hit_c_dic[m2]), 4)
+        motif_pair2sim_dic[m1 + "," + m2] = sim
+        motif_pair2sim_dic[m2 + "," + m1] = sim
+
+    return motif_pair2sim_dic
+
+
+################################################################################
+
+def get_motif_sim_ids(motif_enrich_stats_dic, pval_thr, sim_mode=1):
+    """
+    Get significant motif IDs used for motif similarity plots (sorted),
+    and significant motif IDs excluded from them (sorted).
+    sim_mode 1 (TOMTOM similarities): only MEME sequence motifs used,
+    CM and regex motifs excluded. sim_mode 2 (hit overlap similarities): all
+    motif types used.
+
+    >>> class S:
+    ...     def __init__(self, p, t):
+    ...         self.fisher_pval_corr, self.motif_type = p, t
+    >>> d = {"M2": S(0.01, "meme"), "M1": S(0.001, "meme"), "R1": S(0.01, "regex"), "C1": S(0.01, "cm"), "M3": S(0.5, "meme")}
+    >>> get_motif_sim_ids(d, 0.05)
+    (['M1', 'M2'], ['C1', 'R1'])
+    >>> get_motif_sim_ids(d, 0.05, sim_mode=2)
+    (['C1', 'M1', 'M2', 'R1'], [])
+
+    """
+    sim_ids_list = []
+    excl_ids_list = []
+    for motif_id in motif_enrich_stats_dic:
+        stats = motif_enrich_stats_dic[motif_id]
+        if stats.fisher_pval_corr > pval_thr:
+            continue
+        if sim_mode == 2 or stats.motif_type == "meme":
+            sim_ids_list.append(motif_id)
+        else:
+            excl_ids_list.append(motif_id)
+    sim_ids_list.sort()
+    excl_ids_list.sort()
+    return sim_ids_list, excl_ids_list
+
+
+################################################################################
+
+def get_motif_sim_excl_info(excl_ids_list, motif_enrich_stats_dic, what):
+    """
+    Report note listing significant motifs (CM, regex) left out of
+    TOMTOM-based similarity plot / filter (what).
+
+    >>> class S:
+    ...     def __init__(self, t):
+    ...         self.motif_type = t
+    >>> get_motif_sim_excl_info(["C1", "R1"], {"C1": S("cm"), "R1": S("regex")}, "this plot")
+    '**Note:** 2 significant motifs are not included in this plot, as TOMTOM similarities are only defined between MEME sequence motifs (PWMs): C1 (structure motif), R1 (regex). Use --motif-sim-mode 2 to compare all motif types by their hit overlaps.'
+    >>> get_motif_sim_excl_info([], {}, "this plot")
+    ''
+
+    """
+    if not excl_ids_list:
+        return ""
+    type2str = {"cm": "structure motif", "regex": "regex"}
+    excl_strs = []
+    for motif_id in excl_ids_list:
+        motif_type = motif_enrich_stats_dic[motif_id].motif_type
+        excl_strs.append("%s (%s)" %(motif_id, type2str.get(motif_type, motif_type)))
+    c_excl = len(excl_ids_list)
+    info = "**Note:** %i significant motif%s %s not included in %s, as TOMTOM similarities are only defined between MEME sequence motifs (PWMs): %s. Use --motif-sim-mode 2 to compare all motif types by their hit overlaps." %(
+        c_excl, "s" if c_excl > 1 else "", "are" if c_excl > 1 else "is", what, ", ".join(excl_strs))
+    return info
+
+
+################################################################################
+
+def get_motif_sim_method_info(args):
+    """
+    Report text describing how motif similarities were calculated
+    (--motif-sim-mode).
+
+    """
+    if getattr(args, "motif_sim_mode", 1) == 2:
+        return "Motif similarity is measured by hit overlap (--motif-sim-mode 2): the fraction of hits of the two motifs that overlap a hit of the other motif (overlap >= %s of the shorter hit, input and background regions), so motifs of all types (sequence, structure, regex) can be compared. Rows of the motif similarity matrix are used for 2-dimensional PCA." %(str(args.motif_sim_min_ol))
+    return "Motif similarity is measured using TOMTOM's euclidean distance measure between motif position weight matrices (PWMs), and motif similarity vectors are used for 2-dimensional PCA."
 
 
 ################################################################################
@@ -36805,7 +36977,7 @@ by RBPBench (%s, rbpbench %s):
 - [Motif enrichment statistics](#enmo-stats)
 - [Motif hit cluster and density statistics](#enmo-clust-stats)
 - [Motif co-occurrences heat map](#cooc-heat-map)
-- [Sequence motif similarity vs significance PCA plot](#motif-sim-sig-plot)""" %(version_str, rbpbench_mode)
+- [Motif similarity vs significance PCA plot](#motif-sim-sig-plot)""" %(version_str, rbpbench_mode)
 
     mdtext += "\n"
 
@@ -36865,10 +37037,12 @@ by RBPBench (%s, rbpbench %s):
         pval_dic[motif_id] = pval
         if pval <= args.enmo_pval_thr_corr:
             c_sig_motifs += 1
-            if motif_enrich_stats_dic[motif_id].motif_type == "meme":
-                sig_seq_motif_ids_list.append(motif_id)
 
-    sig_seq_motif_ids_list.sort()
+    # Significant motifs used for / excluded from motif similarity plots (--motif-sim-mode).
+    sig_seq_motif_ids_list, sim_excl_motif_ids_list = get_motif_sim_ids(motif_enrich_stats_dic,
+                                                                        args.enmo_pval_thr_corr,
+                                                                        sim_mode=getattr(args, "motif_sim_mode", 1))
+    sim_missing_val = 0.0 if getattr(args, "motif_sim_mode", 1) == 2 else None
 
     # Total # of input / background sites (identical for all motifs).
     c_pos_regions_total = 0
@@ -37122,6 +37296,11 @@ COOC_HOVER_INFO
 
 """ %(motif_add_info, p_val_info, fisher_mode_info, str(args.cooc_pval_thr), site_type, regex_motif_info)
         mdtext = mdtext.replace("COOC_COLOR_INFO", cooc_color_info).replace("COOC_HOVER_INFO", cooc_hover_info)
+        if args.motif_sim_thr is not None and getattr(args, "motif_sim_mode", 1) == 1:
+            sim_excl_info = get_motif_sim_excl_info(sim_excl_motif_ids_list, motif_enrich_stats_dic,
+                                                    "the motif similarity filter (--motif-sim-thr %s), so their pairs are never filtered" %(str(args.motif_sim_thr)))
+            if sim_excl_info:
+                mdtext += sim_excl_info + "\n\n&nbsp;\n\n"
 
 
     else:
@@ -37141,7 +37320,7 @@ No co-occurrences calculated as there are no significant motifs (see upper table
     """
 
     mdtext += """
-## Sequence motif similarity vs significance PCA plot ### {#motif-sim-sig-plot}
+## Motif similarity vs significance PCA plot ### {#motif-sim-sig-plot}
 
 """
 
@@ -37150,7 +37329,8 @@ No co-occurrences calculated as there are no significant motifs (see upper table
     motif_sim_stats_dic = {}
     if motif_pair2sim_dic and len(sig_seq_motif_ids_list) > 2:  # at least 3 significant sequence motifs needed.
         motif_sim_ll = get_motif_similarites_ll(sig_seq_motif_ids_list, motif_pair2sim_dic,
-                                                min_max_norm=args.motif_sim_norm)
+                                                min_max_norm=args.motif_sim_norm,
+                                                missing_val=sim_missing_val)
 
         for motif_id in sig_seq_motif_ids_list:
             conseq = motif_enrich_stats_dic[motif_id].consensus_seq
@@ -37191,10 +37371,10 @@ No co-occurrences calculated as there are no significant motifs (see upper table
 
         mdtext += """
 
-**Figure:** Sequence motif similarity vs significance PCA plot. Motifs are arranged by their similarity and colored by their significance, i.e., their -log10 p-value (used as legend color, i.e., the higher the more significant).
+**Figure:** Motif similarity vs significance PCA plot. Motifs are arranged by their similarity and colored by their significance, i.e., their -log10 p-value (used as legend color, i.e., the higher the more significant).
 Motifs closer together in the plot translates to higher motif similarity.
-Motif similarity is measured using TOMTOM's euclidean distance measure between motif position weight matrices (PWMs), and motif similarity vectors are used for 2-dimensional PCA.
-Only motifs that are sequence motifs and that are significantly %s (from upper table, sequence logos shown as well) are used for the comparison.
+MOTIF_SIM_METHOD_INFO
+Only motifs that are MOTIF_SIM_TYPE_INFO and that are significantly %s (from upper table, sequence logos shown as well) are used for the comparison.
 Hover box: 
 **Motif** &rarr; Motif ID.
 **Consensus** &rarr; Consensus sequence derived from PWM (PWM sequence logo can be found in upper motif enrichment statistics table).
@@ -37210,16 +37390,24 @@ D: # background regions without motif hits.
 &nbsp;
 
 """ %(motif_add_info)
+        mdtext = mdtext.replace("MOTIF_SIM_METHOD_INFO", get_motif_sim_method_info(args))
+        mdtext = mdtext.replace("MOTIF_SIM_TYPE_INFO", "sequence motifs" if sim_missing_val is None else "motifs of any type (sequence, structure, regex)")
+        sim_excl_info = get_motif_sim_excl_info(sim_excl_motif_ids_list, motif_enrich_stats_dic, "this plot")
+        if sim_excl_info:
+            mdtext += sim_excl_info + "\n\n&nbsp;\n\n"
 
     else:
 
         mdtext += """
 
-No motif similarity vs significance plot generated since there are < 3 significant sequence motifs.
+No motif similarity vs significance plot generated since there are < 3 significant motifs to compare.
         
 &nbsp;
 
 """
+        sim_excl_info = get_motif_sim_excl_info(sim_excl_motif_ids_list, motif_enrich_stats_dic, "this plot")
+        if sim_excl_info:
+            mdtext += sim_excl_info + "\n\n&nbsp;\n\n"
 
 
 
@@ -37669,8 +37857,8 @@ by RBPBench (%s, rbpbench %s):
 - [Neighboring motif enrichment statistics](#nemo-stats)
 - [Motif hit cluster and density statistics](#nemo-clust-stats)
 - [Motif co-occurrences heat map](#cooc-heat-map)
-- [Sequence motif similarity vs significance PCA plot](#motif-sim-sig-plot)
-- [Sequence motif similarity vs direction PCA plot](#motif-sim-dir-plot)""" %(version_str, rbpbench_mode)
+- [Motif similarity vs significance PCA plot](#motif-sim-sig-plot)
+- [Motif similarity vs direction PCA plot](#motif-sim-dir-plot)""" %(version_str, rbpbench_mode)
 
     mdtext += "\n"
 
@@ -37746,10 +37934,12 @@ by RBPBench (%s, rbpbench %s):
         pval_dic[motif_id] = pval
         if pval <= args.nemo_pval_thr_corr:
             c_sig_motifs += 1
-            if motif_enrich_stats_dic[motif_id].motif_type == "meme":
-                sig_seq_motif_ids_list.append(motif_id)
 
-    sig_seq_motif_ids_list.sort()
+    # Significant motifs used for / excluded from motif similarity plots (--motif-sim-mode).
+    sig_seq_motif_ids_list, sim_excl_motif_ids_list = get_motif_sim_ids(motif_enrich_stats_dic,
+                                                                        args.nemo_pval_thr_corr,
+                                                                        sim_mode=getattr(args, "motif_sim_mode", 1))
+    sim_missing_val = 0.0 if getattr(args, "motif_sim_mode", 1) == 2 else None
 
     # Total # of input / background context regions (identical for all motifs).
     c_pos_regions_total = 0
@@ -38090,6 +38280,11 @@ COOC_HOVER_INFO
 
 """ %(motif_add_info, p_val_info, fisher_mode_info, str(args.cooc_pval_thr), site_type, regex_motif_info)
         mdtext = mdtext.replace("COOC_COLOR_INFO", cooc_color_info).replace("COOC_HOVER_INFO", cooc_hover_info)
+        if args.motif_sim_thr is not None and getattr(args, "motif_sim_mode", 1) == 1:
+            sim_excl_info = get_motif_sim_excl_info(sim_excl_motif_ids_list, motif_enrich_stats_dic,
+                                                    "the motif similarity filter (--motif-sim-thr %s), so their pairs are never filtered" %(str(args.motif_sim_thr)))
+            if sim_excl_info:
+                mdtext += sim_excl_info + "\n\n&nbsp;\n\n"
 
 
     else:
@@ -38110,7 +38305,7 @@ No co-occurrences calculated as no significant context region motifs were found 
     """
 
     mdtext += """
-## Sequence motif similarity vs significance PCA plot ### {#motif-sim-sig-plot}
+## Motif similarity vs significance PCA plot ### {#motif-sim-sig-plot}
 
 """
 
@@ -38119,7 +38314,8 @@ No co-occurrences calculated as no significant context region motifs were found 
     motif_sim_stats_dic = {}
     if motif_pair2sim_dic and len(sig_seq_motif_ids_list) > 2:  # at least 3 significant sequence motifs needed.
         motif_sim_ll = get_motif_similarites_ll(sig_seq_motif_ids_list, motif_pair2sim_dic,
-                                                min_max_norm=args.motif_sim_norm)
+                                                min_max_norm=args.motif_sim_norm,
+                                                missing_val=sim_missing_val)
 
         for motif_id in sig_seq_motif_ids_list:
             conseq = motif_enrich_stats_dic[motif_id].consensus_seq
@@ -38160,10 +38356,10 @@ No co-occurrences calculated as no significant context region motifs were found 
 
         mdtext += """
 
-**Figure:** Sequence motif similarity vs significance PCA plot. Motifs are arranged by their similarity and colored by their significance, i.e., their -log10 p-value (used as legend color, i.e., the higher the more significant).
+**Figure:** Motif similarity vs significance PCA plot. Motifs are arranged by their similarity and colored by their significance, i.e., their -log10 p-value (used as legend color, i.e., the higher the more significant).
 Motifs closer together in the plot translates to higher motif similarity.
-Motif similarity is measured using TOMTOM's euclidean distance measure between motif position weight matrices (PWMs), and motif similarity vectors are used for 2-dimensional PCA.
-Only motifs that are sequence motifs and that are significantly %s (from upper table, sequence logos shown as well) are used for the comparison.
+MOTIF_SIM_METHOD_INFO
+Only motifs that are MOTIF_SIM_TYPE_INFO and that are significantly %s (from upper table, sequence logos shown as well) are used for the comparison.
 Hover box: 
 **Motif** &rarr; Motif ID.
 **Consensus** &rarr; Consensus sequence derived from PWM (PWM sequence logo can be found in upper motif enrichment statistics table).
@@ -38179,16 +38375,24 @@ D: # background regions without motif hits.
 &nbsp;
 
 """ %(motif_add_info)
+        mdtext = mdtext.replace("MOTIF_SIM_METHOD_INFO", get_motif_sim_method_info(args))
+        mdtext = mdtext.replace("MOTIF_SIM_TYPE_INFO", "sequence motifs" if sim_missing_val is None else "motifs of any type (sequence, structure, regex)")
+        sim_excl_info = get_motif_sim_excl_info(sim_excl_motif_ids_list, motif_enrich_stats_dic, "this plot")
+        if sim_excl_info:
+            mdtext += sim_excl_info + "\n\n&nbsp;\n\n"
 
     else:
 
         mdtext += """
 
-No motif similarity vs significance plot generated since there are < 3 significant sequence motifs.
+No motif similarity vs significance plot generated since there are < 3 significant motifs to compare.
         
 &nbsp;
 
 """
+        sim_excl_info = get_motif_sim_excl_info(sim_excl_motif_ids_list, motif_enrich_stats_dic, "this plot")
+        if sim_excl_info:
+            mdtext += sim_excl_info + "\n\n&nbsp;\n\n"
 
 
 
@@ -38201,7 +38405,7 @@ No motif similarity vs significance plot generated since there are < 3 significa
     """
 
     mdtext += """
-## Sequence motif similarities vs direction PCA plot ### {#motif-sim-dir-plot}
+## Motif similarity vs direction PCA plot ### {#motif-sim-dir-plot}
 
 """
 
@@ -38210,7 +38414,8 @@ No motif similarity vs significance plot generated since there are < 3 significa
     motif_sim_stats_dic = {}
     if motif_pair2sim_dic and len(sig_seq_motif_ids_list) > 2:  # at least 3 significant sequence motifs needed.
         motif_sim_ll = get_motif_similarites_ll(sig_seq_motif_ids_list, motif_pair2sim_dic,
-                                                min_max_norm=args.motif_sim_norm)
+                                                min_max_norm=args.motif_sim_norm,
+                                                missing_val=sim_missing_val)
 
         for motif_id in sig_seq_motif_ids_list:
             conseq = motif_enrich_stats_dic[motif_id].consensus_seq
@@ -38270,13 +38475,13 @@ No motif similarity vs significance plot generated since there are < 3 significa
 
         mdtext += """
 
-**Figure:** Sequence motif similarity vs direction PCA plot. Motifs are arranged by their similarity and colored by their preferred binding direction relative to the provided central sites (up- or downstream context). 
+**Figure:** Motif similarity vs direction PCA plot. Motifs are arranged by their similarity and colored by their preferred binding direction relative to the provided central sites (up- or downstream context). 
 Significance of directional preference is given as the -log10 of the Wilcoxon rank sum-test p-value (used as legend color, i.e., the more negative or positive the value the more significant the preference).
 A negative -log10 p-value indicates a preference for upstream context, whereas a positive value indicates a preference for downstream context.
 A -log10 p-value close to 0 indicates no significant directional preference.
 Motifs closer together in the plot translates to higher motif similarity.
-Motif similarity is measured using TOMTOM's euclidean distance measure between motif position weight matrices (PWMs), and motif similarity vectors are used for 2-dimensional PCA.
-Only motifs that are sequence motifs and that are significantly %s (from upper table, also containing their sequence logos) are used for the comparison.
+MOTIF_SIM_METHOD_INFO
+Only motifs that are MOTIF_SIM_TYPE_INFO and that are significantly %s (from upper table, also containing their sequence logos) are used for the comparison.
 Hover box: 
 **Motif** &rarr; Motif ID.
 **Consensus** &rarr; Consensus sequence derived from PWM (PWM sequence logo can be found in upper motif enrichment statistics table).
@@ -38295,16 +38500,24 @@ The smaller of the two WRS p-values is taken. A negative value indicates upstrea
 &nbsp;
 
 """ %(motif_add_info)
+        mdtext = mdtext.replace("MOTIF_SIM_METHOD_INFO", get_motif_sim_method_info(args))
+        mdtext = mdtext.replace("MOTIF_SIM_TYPE_INFO", "sequence motifs" if sim_missing_val is None else "motifs of any type (sequence, structure, regex)")
+        sim_excl_info = get_motif_sim_excl_info(sim_excl_motif_ids_list, motif_enrich_stats_dic, "this plot")
+        if sim_excl_info:
+            mdtext += sim_excl_info + "\n\n&nbsp;\n\n"
 
     else:
 
         mdtext += """
 
-No motif similarity vs direction plot generated since there are < 3 significant sequence motifs.
+No motif similarity vs direction plot generated since there are < 3 significant motifs to compare.
         
 &nbsp;
 
 """
+        sim_excl_info = get_motif_sim_excl_info(sim_excl_motif_ids_list, motif_enrich_stats_dic, "this plot")
+        if sim_excl_info:
+            mdtext += sim_excl_info + "\n\n&nbsp;\n\n"
 
 
     """
