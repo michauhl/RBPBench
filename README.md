@@ -2339,7 +2339,23 @@ only shows the representative of each cluster (hover over the **# terms** column
 The output .tsv table always contains all significant terms, including cluster assignments.
 
 **Reproducibility.** The HTML report lists the GO release (from the obo file), the gene ID to GO ID mapping file, 
-the number of target genes without GO annotation (not used), and the number of tested terms.
+the number of target genes without GO annotation (not used), and the number of tested terms. 
+By default (`--goa-obo-mode 1`), the most recent GO release (go-basic.obo) is downloaded for each run, so results can change between runs 
+with new GO releases. If the download fails, the GO release bundled with RBPBench is used instead (noted in the report). 
+`--goa-obo-mode 2` always uses the bundled GO release. The gene ID to GO ID mapping is always a local file: by default the bundled 
+Ensembl BioMart mapping (GRCh38.p14), or a file given via `--goa-gene2go-file` (format: `gene_id<tab>go_id1,go_id2,...`, plain or gzipped). 
+The report lists the mapping source and date (for user files taken from optional header lines `# source: ...` and `# date: YYYY-MM-DD`), 
+the number of gene-GO annotations dropped because their GO IDs are not in the GO release (e.g. obsolete terms), 
+and notes if the GO release is newer than the mapping (GO terms added since then have no gene annotations).
+To build an up-to-date mapping table from Ensembl BioMart (incl. source and date header lines), use:
+
+```
+biomart_get_gene2go_table.py --out ensembl_gene_id2go_ids.biomart.tsv.gz
+rbpbench goa ... --goa-gene2go-file ensembl_gene_id2go_ids.biomart.tsv.gz
+```
+
+`--dataset` selects other species (e.g. `mmusculus_gene_ensembl`), and `--host` a fixed Ensembl release via its archive host 
+(e.g. `https://jun2026.archive.ensembl.org`). The BioMart query can take more than 10 minutes. Incomplete downloads are detected (completion stamp) and retried.
 
 
 #### Most prominent transcript selection
@@ -2387,10 +2403,12 @@ Various helper scripts are available via the command line. Use the `-h` option t
 | `batch_get_common_dataset_gene_ids.py` | Extracts gene IDs shared across all datasets from the `gene_region_occupancies.tsv` file in an RBPBench batch output folder |
 | `bed_extend_regions.py` | Extends genomic regions in a BED file by a specified number of nucleotides up- and downstream |
 | `bed_guess_assembly.py` | Guesses the genome assembly associated with a BED file |
+| `bed_liftover.py` | Lifts over BED regions between genome assemblies (default: `--source hg19 --target hg38`) using UCSC liftOver (`conda install -c bioconda ucsc-liftover`). Downloads the UCSC chain file if not present, removes regions that change length or map to non-standard chromosomes |
 | `bed_merge_ol_reg.py` | Merges overlapping or bookended genomic regions in a BED file and outputs merged regions to new BED file |
 | `bed_print_first_n_pos.py` | Extracts the first *n* positions of each region in a BED file |
 | `bed_print_last_n_pos.py` | Extracts the last *n* positions of each region in a BED file |
 | `bed_shift_regions.py` | Shifts genomic regions in a BED file by a specified number of nucleotides up- or downstream. |
+| `biomart_get_gene2go_table.py` | Builds a gene ID to GO IDs mapping table from Ensembl BioMart (with source and date header lines), for use with `--goa-gene2go-file` |
 | `create_custom_meme_motif_db.py` | Generates a custom MEME motif database for use in all search modes with `--custom-db` option |
 | `get_genomic_conservation_scores.py` | Extracts genomic conservation scores for regions provided in a BED file |
 | `gtf_extract_all_annot_kmer_freqs.py` | Calculates k-mer frequencies (k = 1 .. 6) for annotation classes (transcript biotypes, mRNA regions, intron groups, genes) and border classes (UTR/CDS, exon-intron, transcript borders) given a GTF file and corresponding genome FASTA. The output table (`region_kmer_frequencies.tsv`) can be used as k-mer enrichment background via `--kmer-enr-bg-file` |

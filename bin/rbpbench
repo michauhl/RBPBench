@@ -837,7 +837,7 @@ def setup_argument_parser():
                    type=str,
                    metavar='str',
                    default = False,
-                   help = "Provide gene ID to GO IDs mapping table (row format: gene_id<tab>go_id1,go_id2). By default, a local file with ENSEMBL gene IDs is used. NOTE that gene IDs need to be compatible with --gtf (default: False)")
+                   help = "Provide gene ID to GO IDs mapping table (row format: gene_id<tab>go_id1,go_id2, plain or gzipped, optional header lines \"# source: ...\" and \"# date: YYYY-MM-DD\" are listed in HTML report). By default, a local file with ENSEMBL gene IDs is used. NOTE that gene IDs need to be compatible with --gtf (default: False)")
     p_s.add_argument("--goa-pval",
                    dest="goa_pval",
                    type=float,
@@ -1370,7 +1370,7 @@ def setup_argument_parser():
                    type=str,
                    metavar='str',
                    default = False,
-                   help = "Provide gene ID to GO IDs mapping table (row format: gene_id<tab>go_id1,go_id2). By default, a local file with ENSEMBL gene IDs is used. NOTE that gene IDs need to be compatible with --gtf (default: False)")
+                   help = "Provide gene ID to GO IDs mapping table (row format: gene_id<tab>go_id1,go_id2, plain or gzipped, optional header lines \"# source: ...\" and \"# date: YYYY-MM-DD\" are listed in HTML report). By default, a local file with ENSEMBL gene IDs is used. NOTE that gene IDs need to be compatible with --gtf (default: False)")
     p_b.add_argument("--goa-pval",
                    dest="goa_pval",
                    type=float,
@@ -2873,7 +2873,7 @@ def setup_argument_parser():
                    type=str,
                    metavar='str',
                    default = False,
-                   help = "Provide gene ID to GO IDs mapping table (row format: gene_id<tab>go_id1,go_id2). By default, a local file with ENSEMBL gene IDs is used. NOTE that gene IDs need to be compatible with --gtf (default: False)")
+                   help = "Provide gene ID to GO IDs mapping table (row format: gene_id<tab>go_id1,go_id2, plain or gzipped, optional header lines \"# source: ...\" and \"# date: YYYY-MM-DD\" are listed in HTML report). By default, a local file with ENSEMBL gene IDs is used. NOTE that gene IDs need to be compatible with --gtf (default: False)")
     p_scr.add_argument("--goa-pval",
                    dest="goa_pval",
                    type=float,
@@ -3261,7 +3261,7 @@ def setup_argument_parser():
                    type=str,
                    metavar='str',
                    default = False,
-                   help = "Provide gene ID to GO IDs mapping table (row format: gene_id<tab>go_id1,go_id2). By default, a local file with ENSEMBL gene IDs is used. NOTE that gene IDs need to be compatible with --gtf (default: False)")
+                   help = "Provide gene ID to GO IDs mapping table (row format: gene_id<tab>go_id1,go_id2, plain or gzipped, optional header lines \"# source: ...\" and \"# date: YYYY-MM-DD\" are listed in HTML report). By default, a local file with ENSEMBL gene IDs is used. NOTE that gene IDs need to be compatible with --gtf (default: False)")
     p_smr.add_argument("--goa-pval",
                    dest="goa_pval",
                    type=float,
@@ -5496,7 +5496,7 @@ def setup_argument_parser():
                    type=str,
                    metavar='str',
                    default = False,
-                   help = "Provide gene ID to GO IDs mapping table (row format: gene_id<tab>go_id1,go_id2). By default, a local file with ENSEMBL gene IDs is used. NOTE that gene IDs need to be compatible with --gtf (default: False)")
+                   help = "Provide gene ID to GO IDs mapping table (row format: gene_id<tab>go_id1,go_id2, plain or gzipped, optional header lines \"# source: ...\" and \"# date: YYYY-MM-DD\" are listed in HTML report). By default, a local file with ENSEMBL gene IDs is used. NOTE that gene IDs need to be compatible with --gtf (default: False)")
     p_goa.add_argument("--goa-pval",
                    dest="goa_pval",
                    type=float,

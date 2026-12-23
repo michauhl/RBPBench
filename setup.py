@@ -38,6 +38,8 @@ setup(
              'bin/bed_guess_assembly.py',
              'bin/gtf_extract_all_annot_kmer_freqs.py',
              'bin/bed_sample_background_regions.py',
+             'bin/biomart_get_gene2go_table.py',
+             'bin/bed_liftover.py',
              ],
     packages=['rbpbench'],
     package_data={'rbpbench': ['content/*', 'content/motif_plots/*', 'content/gene_regions/*']},

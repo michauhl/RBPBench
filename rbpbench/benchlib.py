@@ -5987,34 +5987,34 @@ def seq_to_motif_block(seq,
 ################################################################################
 
 def get_godag_obo_file_online(godag_obo_file,
-                              godag_obo_url="https://purl.obolibrary.org/obo/go/go-basic.obo"):
+                              godag_obo_url="https://purl.obolibrary.org/obo/go/go-basic.obo",
+                              timeout=120):
     """
-    Try to download godag obo file via given godag_obo_url. Store file in path:
-    godag_obo_file
+    Try to download GO DAG obo file via given godag_obo_url and store it in
+    godag_obo_file. Checks HTTP status and file format (first line starts
+    with "format-version"). Return True if successful, otherwise False
+    (no file left at godag_obo_file).
 
     """
 
     import requests
     from requests.exceptions import RequestException
 
-    # Check if file is available via given URL.
+    ok = False
     try:
-        response = requests.head(godag_obo_url)
-        # if response.status_code == 200:
-        #     print("go-basic.obo file is available.")
-        # else:
-        #     print("go-basic.obo File is not available.")
+        response = requests.get(godag_obo_url, timeout=timeout)
+        response.raise_for_status()
+        if not response.content.lstrip().startswith(b"format-version"):
+            print("Downloaded go-basic.obo file has unexpected format (first line: %s)" %(response.content[:60]))
+        else:
+            with open(godag_obo_file, 'wb') as f:
+                f.write(response.content)
+            ok = True
     except RequestException as e:
-        print("Internet connection for downloading go-basic.obo file not available")
-        print(f"Error details: {e}")
-
-    # Download the file.
-    try:
-        response = requests.get(godag_obo_url)
-        with open(godag_obo_file, 'wb') as f:
-            f.write(response.content)
-    except RequestException as e:
-        print(f"Error downloading go-basic.obo file: {e}")
+        print("Downloading go-basic.obo file from %s failed: %s" %(godag_obo_url, e))
+    if not ok and os.path.exists(godag_obo_file):
+        os.remove(godag_obo_file)
+    return ok
 
 
 ################################################################################
@@ -6032,10 +6032,17 @@ def get_godag_obo_file_local(godag_obo_gz_file, godag_obo_file):
 
 ################################################################################
 
+GID2GO_BUNDLED_INFO = {
+    "ensembl_gene_id2go_ids.biomart.GRCh38.p14.tsv.gz": {"source": "Ensembl BioMart (GRCh38.p14), bundled with RBPBench", "date": "2026-05"}
+}
+
+
 def get_gid2go_mapping(gid2go_file,
                        go_dag=False,
                        remove_version_numbers=False,
-                       list2set=True):
+                       list2set=True,
+                       meta_dic=None,
+                       stats_dic=None):
     """
     Given an (Ensembl) gene ID to GO ID mapping file, read the file and return a 
     dictionary with gene IDs as keys and GO ID list as values.
@@ -6049,26 +6056,49 @@ def get_gid2go_mapping(gid2go_file,
     go_dag:
         If go_dag (get via: go_dag = GODag(godag_obo_file)) provided, only 
         keep GO IDs that are present in the GO DAG.
+    meta_dic:
+        If dictionary given, store header comment infos in format
+        "# key: value" (e.g. "# source: Ensembl BioMart", "# date: 2026-12-23").
+    stats_dic:
+        If dictionary given, store # of annotations (gene-GO ID pairs) read
+        ("c_gid2go_annot") and dropped as not present in go_dag
+        ("c_gid2go_annot_not_in_dag").
+    File can be gzipped or plain text.
 
     """
 
     # Gene ID -> GO IDs list mapping.
     gid2go_dic = {}
-    with gzip.open(gid2go_file, 'rt') as f:
+    c_annot = 0
+    c_not_in_dag = 0
+    with open(gid2go_file, "rb") as fb:
+        is_gz = fb.read(2) == b"\x1f\x8b"
+    f_open = gzip.open if is_gz else open
+    with f_open(gid2go_file, 'rt') as f:
         for line in f:
-            if line.startswith("gene_id"):
+            if line.startswith("#"):
+                m = re.match(r"^#\s*([^:]+):\s*(.+)$", line.strip())
+                if m and meta_dic is not None:
+                    meta_dic[m.group(1).strip().lower()] = m.group(2).strip()
+                continue
+            if line.startswith("gene_id") or not line.strip():
                 continue
             columns = line.strip().split('\t')
             gene_id = columns[0]
             if remove_version_numbers:
                 gene_id = re.sub(r"\.\d+$", "", gene_id)
 
+            if len(columns) < 2 or not columns[1]:
+                continue
             go_ids = columns[1].split(",")
             filtered_go_ids = []
             for go_id in go_ids:
+                c_annot += 1
                 if go_dag:
                     if go_id in go_dag:
                         filtered_go_ids.append(go_id)
+                    else:
+                        c_not_in_dag += 1
                 else:
                     filtered_go_ids.append(go_id)
             if not filtered_go_ids:
@@ -6078,6 +6108,10 @@ def get_gid2go_mapping(gid2go_file,
             gid2go_dic[gene_id] = filtered_go_ids
 
     assert gid2go_dic, "gid2go_dic empty. No GO terms stored for any gene ID. Make sure %s file has correct row format: gene_id<tab>go_id1,go_id2,..." %(gid2go_file)
+
+    if stats_dic is not None:
+        stats_dic["c_gid2go_annot"] = c_annot
+        stats_dic["c_gid2go_annot_not_in_dag"] = c_not_in_dag
 
     return gid2go_dic
 
@@ -6551,6 +6585,20 @@ No significant GO terms found due to no GO IDs associated with target genes. # o
 
     """
     obo_mode_info = {1: "downloaded", 2: "local file", 3: "provided via --goa-obo-file"}
+    obo_mode_str = obo_mode_info.get(getattr(args, "goa_obo_mode", 1), "-")
+    if goa_stats_dic.get("obo_fallback"):
+        obo_mode_str = "download failed, bundled local file used instead"
+    gid2go_str = goa_stats_dic.get("gid2go_file", "-")
+    gid2go_add = [x for x in [goa_stats_dic.get("gid2go_source"), goa_stats_dic.get("gid2go_date")] if x]
+    if gid2go_add:
+        gid2go_str += " (%s)" %(", ".join(gid2go_add))
+    if goa_stats_dic.get("c_gid2go_annot"):
+        gid2go_str += ", %i of %i gene-GO annotations not in GO release (obsolete or unknown GO IDs, not used)" %(
+            goa_stats_dic.get("c_gid2go_annot_not_in_dag", 0), goa_stats_dic["c_gid2go_annot"])
+    go_rel = str(goa_stats_dic.get("go_release", "-"))
+    map_date = goa_stats_dic.get("gid2go_date")
+    if map_date and re.match(r"^\d{4}-\d{2}", go_rel) and go_rel[:len(map_date)] > map_date:
+        gid2go_str += ". NOTE that the GO release is newer than the gene ID to GO ID mapping, i.e., GO terms added after the mapping date have no gene annotations (use --goa-gene2go-file for a more recent mapping, or --goa-obo-mode 2 for the bundled GO release)"
     test_info = "Fisher's exact test"
     if goa_stats_dic.get("len_corr_failed", False):
         test_info = "Fisher's exact test (--goa-len-corr was set, but gene length correction was not applied due to missing gene lengths or too few background genes (< 20))"
@@ -6576,8 +6624,8 @@ No significant GO terms found due to no GO IDs associated with target genes. # o
     mdtext += """
 **GOA settings:** GO release: %s (%s). Gene ID to GO ID mapping: %s. # of target genes: %i, of which %i have no GO annotation (not used). # of target genes used: %i. # of background genes used: %i.%s Tested: %s (%i of %i terms). Test: %s, BH multiple testing correction, corrected p-value threshold = %s.%s
 
-""" %(goa_stats_dic.get("go_release", "-"), obo_mode_info.get(getattr(args, "goa_obo_mode", 1), "-"),
-      goa_stats_dic.get("gid2go_file", "-"),
+""" %(goa_stats_dic.get("go_release", "-"), obo_mode_str,
+      gid2go_str,
       goa_stats_dic.get("c_target_genes_pre_filter", goa_stats_dic["c_target_genes_goa"]), goa_stats_dic.get("c_target_genes_no_go", 0),
       goa_stats_dic["c_target_genes_goa"], goa_stats_dic["c_background_genes_goa"], cooc_bg_info,
       size_str, goa_stats_dic.get("c_terms_tested", 0), goa_stats_dic.get("c_terms_all", 0),
@@ -6826,8 +6874,12 @@ def run_go_analysis(target_genes_dic, background_genes_dic,
     if goa_obo_mode == 1:
 
         print("Get GO DAG obo file online ...")
-        get_godag_obo_file_online(godag_obo_file)
-        assert os.path.exists(godag_obo_file), "Downloaded GO DAG file not found in output folder. Please check internet connection or use local file via --goa_obo_mode 2"
+        if not get_godag_obo_file_online(godag_obo_file):
+            assert goa_obo_file and os.path.exists(goa_obo_file), "Downloading GO DAG obo file failed. Please check internet connection or use local file via --goa-obo-mode 2"
+            print("WARNING: GO DAG obo file download failed, using local (bundled) GO DAG obo file instead ... ")
+            get_godag_obo_file_local(goa_obo_file, godag_obo_file)
+            assert os.path.exists(godag_obo_file), "Local GO DAG file not found in output folder. Please contact developers"
+            stats_dic["obo_fallback"] = True
 
     elif goa_obo_mode == 2:
 
@@ -6848,6 +6900,7 @@ def run_go_analysis(target_genes_dic, background_genes_dic,
 
     stats_dic["go_release"] = goa_get_obo_version(godag_obo_file)
     stats_dic["gid2go_file"] = os.path.basename(gid2go_file)
+    gid2go_meta_dic = {}
 
     # Check if gene IDs have version numbers.
     id_has_version = False
@@ -6863,7 +6916,13 @@ def run_go_analysis(target_genes_dic, background_genes_dic,
     gid2go_dic = get_gid2go_mapping(gid2go_file,
                                     remove_version_numbers=id_has_version,
                                     go_dag=go_dag,  # Filter out GO terms not present in GO DAG.
-                                    list2set=True)  # Convert GO ID lists to sets.
+                                    list2set=True,  # Convert GO ID lists to sets.
+                                    meta_dic=gid2go_meta_dic,
+                                    stats_dic=stats_dic)
+    # Mapping source + date (bundled file or "# source:" / "# date:" header lines).
+    bundled_info = GID2GO_BUNDLED_INFO.get(stats_dic["gid2go_file"], {})
+    stats_dic["gid2go_source"] = gid2go_meta_dic.get("source", bundled_info.get("source"))
+    stats_dic["gid2go_date"] = gid2go_meta_dic.get("date", bundled_info.get("date"))
 
     print("# genes in gene ID to GO ID mapping:", len(gid2go_dic))
 
