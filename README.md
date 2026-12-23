@@ -1153,7 +1153,7 @@ motifs, as well as regular expressions (sequence and structure patterns).
 Moreover, users can easily provide their own motif collections.
 
 positional arguments:
-  {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,splice,streme,tomtom,goa,optex,dist,info}
+  {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,bias,splice,streme,tomtom,goa,optex,dist,info}
                         Program modes
     search              Search motifs in genomic sites
     batch               Search motifs on > 1 dataset
@@ -1170,6 +1170,8 @@ positional arguments:
     isocomp             Compare motif hits on transcript isoforms
     reps                Repeat element overlap analysis of genomic input
                         regions
+    bias                Check for RBP-independent method (e.g. CLIP-seq
+                        protocol / peak caller) biases
     splice              Check input sites for overlap with splicing events and
                         regions
     streme              Discover motifs in input sites using STREME
@@ -1204,6 +1206,36 @@ then be input into `rbpbench compare` in order to benchmark peak callers, or gen
 between different cell types and CLIP-seq protocols. Again an HTML report is produced with plots 
 for each possible comparison found in the input files.
 
+
+
+##### Method and protocol bias check
+
+`rbpbench bias` checks for RBP-independent differences (biases) between methods, e.g. CLIP-seq protocols or peak callers. 
+Input is a table file in the same format as for `rbpbench batch` (columns: RBP ID, method ID, data ID, BED file path), 
+e.g. with the protocol + peak caller as method ID (`eclip_clipper`, `eclip_skipper`, `parclip_paralyzer`) and the cell type as data ID. 
+Datasets of the same RBP and data ID form a matched group, and features are compared between the method IDs over these groups. 
+`--ignore-data-id` matches datasets by RBP ID only (e.g. PAR-CLIP in HEK293 vs eCLIP in K562), 
+and `--compare data` compares data IDs (e.g. K562 vs HepG2) within the same RBP and method instead. 
+Features per dataset are: number of sites, median site length, region annotation of the site centers (`--gtf`), 
+and nucleotide + k-mer composition of fixed-size windows centered on the sites (`--win-ext`, default site center &plusmn; 25 nt), 
+so that composition does not depend on the site lengths. The HTML report contains:
+
+- a variance decomposition per feature (% of variance explained by the method vs by the RBP),
+- a PCA plot of the datasets colored by method,
+- paired comparisons for each pair of methods (median paired difference, Wilcoxon signed-rank test, BH-corrected over features, matched-pairs rank-biserial effect size). Matched groups of the same RBP (e.g. K562 and HepG2) are averaged first, so each RBP counts once in the test,
+- a consistency table per data ID (or per method ID for `--compare data`), showing whether the differences have the same direction in each cell type (median paired difference, number of groups with higher value, uncorrected p-value),
+- a site overlap comparison: overlap of the same RBP between two methods vs overlap with other RBPs within the same method. If different RBPs measured with the same method share more sites than the same RBP measured with different methods, the method dominates the sites.
+
+As datasets with more sites also include weaker sites, `--top-sites` restricts each dataset to its top sites by score (BED column 5 by default). 
+Note that method differences found this way include all processing differences (protocol, peak caller, read mapping), as well as cell type differences if the cell types differ. 
+E.g., comparing CLIPper IDR and Skipper peaks from the same ENCODE eCLIP data (K562 + HepG2, 155 matched groups), 
+Skipper had more sites (median 12,379 vs 3,045 per dataset) and longer sites (median 99 vs 58 nt). 
+With the top 1,000 sites per dataset (116 groups, 81 RBPs), Skipper sites were still less GC-rich (median difference -4.3 percentage points, 
+lower in 74 of 81 RBPs, consistent in K562 (-4.3) and HepG2 (-3.8)), but for all composition features the peak caller explained but for all composition features the method explained &le; 8% of the variance, while the RBP explained 80-90%. le; 8.2% of the variance, while the RBP explained 85-99%. 
+The same RBP shared 45% of its sites between the two peak callers, vs 0.7% with other RBPs. 
+Comparing K562 and HepG2 (`--compare data`, top 1,000 sites, 83 groups, 48 RBPs) gave smaller differences 
+(e.g. GC content -3.0 percentage points in K562, -3.4 for CLIPper and -2.2 for Skipper peaks, cell type &le; 3.4% of the variance), 
+and the same RBP shared only 11% of its sites between the two cell types (vs 0.6% with other RBPs).
 
 ##### Additional motif search modes
 

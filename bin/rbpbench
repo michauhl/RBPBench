@@ -4945,6 +4945,133 @@ def setup_argument_parser():
                    help = "Define how to provide sorttable.js file. 1: link to packaged .js file. 2: copy .js file to plots output folder. 3: include .js code in HTML (default: 1)")
 
     """
+    Method / protocol bias check.
+
+    """
+    p_pb = subparsers.add_parser('bias',
+                                  help='Check for RBP-independent method (e.g. CLIP-seq protocol / peak caller) biases')
+    p_pb.set_defaults(which='bias')
+    p_pbm = p_pb.add_argument_group("required arguments")
+    p_pbm.add_argument("--in",
+                   dest="in_table",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Table file with datasets to compare (4 tab-separated columns: rbp_id method_id data_id path_to_BED_file, same format as rbpbench batch --bed table file). Method ID e.g. protocol + peak caller (eclip_clipper, eclip_skipper, parclip_paralyzer), data ID e.g. cell type (k562, hepg2). Datasets of the same RBP (+ data ID) are compared between method IDs")
+    p_pbm.add_argument("--genome",
+                   dest="in_genome",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Genomic sequences file (currently supported formats: FASTA). Soft-masked genome (e.g. UCSC hg38.fa) additionally gives %% soft-masked (repeat) nucleotides")
+    p_pbm.add_argument("--gtf",
+                   dest="in_gtf",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Input GTF file with genomic annotations (for region annotations of sites)")
+    p_pbm.add_argument("--out",
+                   dest="out_folder",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Results output folder")
+    p_pb.add_argument("--compare",
+                   dest="compare",
+                   type=str,
+                   default="method",
+                   choices=["method", "data"],
+                   help="Define which IDs to compare. method: compare method IDs (column 2) over datasets with same RBP ID + data ID. data: compare data IDs (column 3, e.g. cell types) over datasets with same RBP ID + method ID (default: method)")
+    p_pb.add_argument("--ignore-data-id",
+                   dest="ignore_data_id",
+                   default=False,
+                   action="store_true",
+                   help="Match datasets by RBP ID only (ignore data IDs), e.g. to compare protocols measured in different cell types. Requires one dataset per RBP ID and method ID (default: False)")
+    p_pb.add_argument("--win-ext",
+                   dest="win_ext",
+                   type=int,
+                   metavar='int',
+                   default=25,
+                   help="Nucleotide + k-mer composition is calculated on fixed-size windows centered on the sites (site center +- --win-ext nt), to make composition features independent of site lengths (default: 25)")
+    p_pb.add_argument("--kmer-k",
+                   dest="kmer_k",
+                   type=int,
+                   metavar='int',
+                   default=3,
+                   help="k-mer size for k-mer composition features (default: 3)")
+    p_pb.add_argument("--top-sites",
+                   dest="top_sites",
+                   type=int,
+                   metavar='int',
+                   default=None,
+                   help="Use only the top --top-sites sites (highest BED score, see --bed-score-col) per dataset, to reduce effects of different dataset sizes (sequencing depth, peak caller thresholds) (default: use all sites)")
+    p_pb.add_argument("--bed-score-col",
+                   dest="bed_score_col",
+                   type=int,
+                   metavar='int',
+                   default=5,
+                   help="BED column (1-based) with site scores for --top-sites (higher = better) (default: 5)")
+    p_pb.add_argument("--min-sites",
+                   dest="min_sites",
+                   type=int,
+                   metavar='int',
+                   default=100,
+                   help="Minimum number of sites (after filtering) for a dataset to be included (default: 100)")
+    p_pb.add_argument("--min-pairs",
+                   dest="min_pairs",
+                   type=int,
+                   metavar='int',
+                   default=6,
+                   help="Minimum number of matched groups (with non-zero difference) for paired tests (Wilcoxon signed-rank test, >= 6) (default: 6)")
+    p_pb.add_argument("--qval-thr",
+                   dest="qval_thr",
+                   type=float,
+                   metavar='float',
+                   default=0.05,
+                   help="q-value threshold for counting significant features in report (default: 0.05)")
+    p_pb.add_argument("--max-other",
+                   dest="max_other",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help="Maximum number of other RBPs (randomly selected) per matched group for site overlap comparison (default: 50)")
+    p_pb.add_argument("--random-seed",
+                   dest="random_seed",
+                   type=int,
+                   metavar='int',
+                   default=0,
+                   help="Random seed for selecting other RBPs in site overlap comparison (default: 0)")
+    p_pb.add_argument("--keep-tmp",
+                   dest="keep_tmp",
+                   default=False,
+                   action="store_true",
+                   help="Keep temporary files (tmp folder in --out) (default: False)")
+    p_pb.add_argument("--plot-abs-paths",
+                   dest="plot_abs_paths",
+                   default = False,
+                   action = "store_true",
+                   help = "Store plot files with absolute paths in HTML files. Default is relative paths (default: False)")
+    p_pb.add_argument("--plot-plotly-format",
+                   dest="plot_plotly_format",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["pdf", "svg", "png"],
+                   help="Additionally save plotly plots of HTML report in given image format(s) (next to their .html files in HTML report plots folder). Requires kaleido package (default: False)")
+    p_pb.add_argument("--plotly-js-mode",
+                   dest="plotly_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3, 4, 5, 6, 7],
+                   help = "Define how to provide plotly .js file. 1: use online version via \"cdn\" (requires internet connection). 2: link to packaged plotly .js file. 3: copy plotly .js file to plots output folder. 4: include plotly .js code in plotly HTML. 5: put web version link and plotly plot codes into main HTML. 6: put local version link and plotly plot codes in main HTML. 7: put plotly js and plotly plot codes into main HTML! (default: 1)")
+    p_pb.add_argument("--sort-js-mode",
+                   dest="sort_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help = "Define how to provide sorttable.js file. 1: link to packaged .js file. 2: copy .js file to plots output folder. 3: include .js code in HTML (default: 1)")
+
+    """
     Splicing analysis.
 
     """
@@ -27538,6 +27665,340 @@ def load_seq_motif_db(args, db_path):
 
 ################################################################################
 
+def main_bias(args):
+    """
+    Method / protocol bias check: compare datasets of the same RBPs
+    between different method IDs (e.g. CLIP-seq protocol + peak caller),
+    to detect RBP-independent differences.
+
+    """
+
+    print("Running for you in BIAS mode ... ")
+
+    if args.plot_plotly_format:
+        print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
+        benchlib.set_plotly_export_formats(args.plot_plotly_format)
+
+    assert os.path.exists(args.in_table), "--in file \"%s\" not found" % (args.in_table)
+    assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
+    assert os.path.exists(args.in_gtf), "--gtf file \"%s\" not found" % (args.in_gtf)
+    assert benchlib.boundary_check(args.win_ext, 5, 500), "set --win-ext expected to be >= 5 and <= 500"
+    assert benchlib.boundary_check(args.kmer_k, 1, 5), "set --kmer-k expected to be >= 1 and <= 5"
+    assert benchlib.boundary_check(args.min_sites, 1, 1000000), "set --min-sites expected to be >= 1"
+    if args.top_sites is not None:
+        assert args.top_sites >= 1, "set --top-sites expected to be >= 1"
+    assert args.bed_score_col >= 1, "set --bed-score-col expected to be >= 1"
+    assert benchlib.boundary_check(args.min_pairs, 6, 1000000), "set --min-pairs expected to be >= 6 (Wilcoxon signed-rank test cannot reach p < 0.05 with < 6 pairs)"
+    assert benchlib.boundary_check(args.max_other, 1, 100000), "set --max-other expected to be >= 1"
+    assert args.qval_thr > 0 and args.qval_thr <= 1, "set --qval-thr expected to be > 0 and <= 1"
+    assert benchlib.check_table_file(args.in_table), "--in file \"%s\" is not a valid table file (expected 4 tab-separated columns: rbp_id method_id data_id path_to_BED_file)" %(args.in_table)
+    if args.ignore_data_id:
+        assert args.compare == "method", "--ignore-data-id only supported for --compare method"
+
+    benchlib_path = os.path.dirname(benchlib.__file__)
+
+    if not os.path.exists(args.out_folder):
+        os.makedirs(args.out_folder)
+    tmp_folder = os.path.join(args.out_folder, "tmp")
+    if not os.path.exists(tmp_folder):
+        os.makedirs(tmp_folder)
+
+    settings_file = os.path.join(args.out_folder, "settings.rbpbench_bias.out")
+    feat_out = os.path.join(args.out_folder, "bias_dataset_features.tsv")
+    paired_out = os.path.join(args.out_folder, "bias_paired_stats.tsv")
+    strata_out = os.path.join(args.out_folder, "bias_paired_stats_by_%s.tsv" %("method_id" if args.compare == "data" else "data_id"))
+    var_out = os.path.join(args.out_folder, "bias_variance_decomposition.tsv")
+    ol_out = os.path.join(args.out_folder, "bias_overlap_stats.tsv")
+    html_report_out = os.path.join(args.out_folder, "report.rbpbench_bias.html")
+    if args.plot_abs_paths:
+        html_report_out = os.path.join(os.path.abspath(args.out_folder), "report.rbpbench_bias.html")
+    if os.path.exists(html_report_out):
+        os.remove(html_report_out)
+
+    """
+    Read in datasets + matched groups.
+
+    """
+    dataset_list = benchlib.read_in_table_file(args.in_table)
+    print("# datasets read in from --in: %i" %(len(dataset_list)))
+
+    print("Get --genome chromosome IDs + lengths ... ")
+    chr_len_dic = benchlib.get_fasta_seq_lengths(args.in_genome)
+    assert chr_len_dic, "no sequences found in --genome FASTA"
+    chr_ids_dic = {chr_id: 1 for chr_id in chr_len_dic}
+    chr_style = benchlib.guess_chr_id_style(chr_ids_dic)
+    mito_ids_dic = {"chrM": 1, "MT": 1, "chrMT": 1, "M": 1}
+
+    """
+    Gene / transcript annotations (most prominent transcripts).
+
+    """
+    print("Read in gene features from --gtf ... ")
+    tr2gid_dic = {}
+    tr_types_dic = {}
+    gid2gio_dic = benchlib.gtf_read_in_gene_infos(args.in_gtf,
+                                                  tr2gid_dic=tr2gid_dic,
+                                                  tr_types_dic=tr_types_dic,
+                                                  check_chr_ids_dic=chr_ids_dic,
+                                                  chr_style=chr_style,
+                                                  empty_check=False)
+    assert gid2gio_dic, "no gene infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
+    tr_ids_dic = benchlib.select_mpts_from_gene_infos(gid2gio_dic,
+                            basic_tag=False,
+                            ensembl_canonical_tag=False,
+                            prior_basic_tag=True,
+                            prior_mane_select=True,
+                            prior_lncrna_primary_tag=True,
+                            only_tsl=False)
+    assert tr_ids_dic, "most prominent transcript selection from gene infos failed. Please contact developers"
+    correct_min_ex_order = benchlib.gtf_check_exon_order(args.in_gtf)
+    print("Read in transcript infos from --gtf ... ")
+    tid2tio_dic = benchlib.gtf_read_in_transcript_infos(args.in_gtf,
+                                                        tr_ids_dic=tr_ids_dic,
+                                                        correct_min_ex_order=correct_min_ex_order,
+                                                        chr_style=chr_style,
+                                                        empty_check=False)
+    assert tid2tio_dic, "no transcript infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
+
+    print("Output intron + exon + gene annotations to BED ... ")
+    annot_bed = os.path.join(tmp_folder, "intron_exon_gene_annotations.bed")
+    gene_regions_bed = os.path.join(tmp_folder, "gene_regions.bed")
+    benchlib.output_transcript_info_intron_exon_to_bed(tid2tio_dic, annot_bed,
+                                        output_mode=3,
+                                        report_counts=False,
+                                        add_tr_id=True,
+                                        add_numbers=True,
+                                        number_format=1,
+                                        empty_check=False)
+    benchlib.output_exon_annotations(tid2tio_dic, annot_bed,
+                                     add_numbers=True,
+                                     append=True)
+    benchlib.output_gene_regions_to_bed(gid2gio_dic, gene_regions_bed,
+                                        add_gene_str=True)
+    with open(gene_regions_bed, "r") as src, open(annot_bed, "a") as dst:
+        dst.write(src.read())
+
+    """
+    Dataset features.
+
+    """
+    feat_ll = []
+    sites_arr_ll = []
+    sites_merged_ll = []
+    keep_idxs = []
+    c_sites_list = []
+    med_len_list = []
+    center_bed = os.path.join(tmp_folder, "centers.bed")
+    win_bed = os.path.join(tmp_folder, "windows.bed")
+    win_fa = os.path.join(tmp_folder, "windows.fa")
+    ol_bed = os.path.join(tmp_folder, "center_annot_overlaps.bed")
+
+    for idx, (rbp_id, method_id, data_id, path) in enumerate(dataset_list):
+        print("Process dataset %i of %i (%s, %s, %s) ... " %(idx + 1, len(dataset_list), rbp_id, method_id, data_id))
+        sites = benchlib.bias_read_sites(path, chr_len_dic, top_n=args.top_sites, score_col=args.bed_score_col)
+        c_sites_list.append(len(sites))
+        med_len_list.append(float(np.median([e - s for _, s, e, _ in sites])) if sites else 0.0)
+        if len(sites) < args.min_sites:
+            print("# sites = %i < --min-sites %i, skip dataset ... " %(len(sites), args.min_sites))
+            feat_ll.append({})
+            sites_arr_ll.append({})
+            sites_merged_ll.append({})
+            continue
+        keep_idxs.append(idx)
+        c_mito = 0
+        reg_ids_dic = {}
+        with open(center_bed, "w") as OUTC, open(win_bed, "w") as OUTW:
+            for si, (chr_id, s, e, pol) in enumerate(sites):
+                if chr_id in mito_ids_dic:
+                    c_mito += 1
+                c, ws, we = benchlib.bias_get_center_window(s, e, pol, args.win_ext, chr_len_dic[chr_id])
+                reg_id = "s%i" %(si)
+                reg_ids_dic[reg_id] = 1
+                OUTC.write("%s\t%i\t%i\t%s\t0\t%s\n" %(chr_id, c, c + 1, reg_id, pol))
+                OUTW.write("%s\t%i\t%i\t%s\t0\t%s\n" %(chr_id, ws, we, reg_id, pol))
+        # Region annotations of site centers.
+        benchlib.bed_intersect_files(center_bed, annot_bed, ol_bed, params="-s -wo")
+        reg2annot_dic = benchlib.get_region_annotations(ol_bed, tid2tio_dic, reg_ids_dic=reg_ids_dic)
+        feat_dic = benchlib.bias_get_annot_features(reg2annot_dic, mito_c=c_mito, c_sites=len(sites))
+        # Window sequence composition (keep soft-masking).
+        benchlib.bed_extract_sequences_from_fasta(win_bed, args.in_genome, win_fa, add_param="-nameOnly",
+                                                  ignore_errors=True)
+        seqs_list = []
+        with open(win_fa) as f:
+            for line in f:
+                if not line.startswith(">"):
+                    seqs_list.append(line.strip())
+        feat_dic.update(benchlib.bias_get_seq_features(seqs_list, k=args.kmer_k))
+        feat_dic["log10 # sites"] = float(np.log10(len(sites)))
+        feat_dic["Median site length (nt)"] = med_len_list[-1]
+        feat_ll.append(feat_dic)
+        sites_arr_ll.append(benchlib.bias_sites_to_arrays(sites))
+        sites_merged_ll.append(benchlib.bias_sites_to_merged_arrays(sites))
+
+    assert keep_idxs, "no datasets with >= --min-sites %i sites" %(args.min_sites)
+
+    # Union of features (missing = 0, e.g. annotation not present in dataset).
+    feats_dic = {}
+    for idx in keep_idxs:
+        for f in feat_ll[idx]:
+            feats_dic[f] = 1
+    feats = benchlib.bias_sort_features(list(feats_dic))
+    # Drop "% soft-masked nt" if genome is not soft-masked.
+    if all(feat_ll[idx].get("% soft-masked nt", 0.0) == 0.0 for idx in keep_idxs):
+        feats = [f for f in feats if f != "% soft-masked nt"]
+    for idx in keep_idxs:
+        for f in feats:
+            if f not in feat_ll[idx]:
+                feat_ll[idx][f] = 0.0
+
+    """
+    Matched groups (only kept datasets).
+
+    """
+    kept_list = [dataset_list[i] if i in keep_idxs else None for i in range(len(dataset_list))]
+    groups_all, levels_all = benchlib.bias_get_matched_groups(dataset_list, ignore_data_id=args.ignore_data_id, compare=args.compare)
+    keep_dic = {i: 1 for i in keep_idxs}
+    groups_dic = {}
+    for g in groups_all:
+        d = {l: i for l, i in groups_all[g].items() if i in keep_dic}
+        if len(d) >= 2:
+            groups_dic[g] = d
+    levels = sorted({l for g in groups_dic for l in groups_dic[g]})
+    assert len(levels) >= 2, "no matched groups (same RBP ID%s) with >= 2 different %s IDs found. Please provide datasets of the same RBPs for different %s IDs" %("" if args.ignore_data_id else " + data ID", args.compare, args.compare)
+    print("# matched groups: %i" %(len(groups_dic)))
+    print("# compared %s IDs: %i (%s)" %(args.compare, len(levels), ", ".join(levels)))
+
+    # Context for other-RBP overlap (same data ID, or same method ID for --compare data, unless data IDs are ignored).
+    # (group ID format: rbp_id,data_id or rbp_id,method_id for --compare data, or rbp_id for --ignore-data-id).
+    group2ctx_dic = {}
+    for g in groups_dic:
+        group2ctx_dic[g] = "all" if args.ignore_data_id else g.split(",", 1)[1]
+    # Group ID -> RBP ID (groups of the same RBP are averaged in paired tests).
+    group2rbp_dic = {}
+    for g in groups_dic:
+        group2rbp_dic[g] = dataset_list[list(groups_dic[g].values())[0]][0]
+
+    """
+    Statistics.
+
+    """
+    print("Calculate paired statistics ... ")
+    var_dic = benchlib.bias_var_decomp(groups_dic, feat_ll, levels, feats)
+    pair_res = []
+    for i in range(len(levels)):
+        for j in range(i + 1, len(levels)):
+            la, lb = levels[i], levels[j]
+            stats, gids = benchlib.bias_paired_stats(groups_dic, feat_ll, la, lb, feats, min_pairs=args.min_pairs,
+                                                      group2rbp_dic=group2rbp_dic,
+                                                      group2ctx_dic=group2ctx_dic)
+            if not gids:
+                continue
+            print("Site overlap statistics (%s vs %s) ... " %(la, lb))
+            ol_rows, ol_pval = benchlib.bias_overlap_stats(groups_dic, sites_arr_ll, sites_merged_ll, dataset_list,
+                                                            la, lb, group2ctx_dic,
+                                                            max_other=args.max_other, random_seed=args.random_seed,
+                                                            min_pairs=args.min_pairs)
+            pair_res.append({"level_a": la, "level_b": lb, "stats": stats, "gids": gids,
+                             "ol_rows": ol_rows, "ol_pval": ol_pval})
+
+    # PCA over kept datasets of compared levels (composition + annotation features).
+    pca = None
+    pca_idxs = sorted({i for g in groups_dic for i in groups_dic[g].values()})
+    pca_feats = [f for f in feats if f not in ["log10 # sites", "Median site length (nt)"]]
+    pca_res = benchlib.bias_pca_coords(feat_ll, pca_feats, pca_idxs)
+    if pca_res:
+        coords, v1, v2 = pca_res
+        lvl_col = 1 if args.compare == "method" else 2
+        labels_list = [dataset_list[i][lvl_col] for i in pca_idxs]
+        hover_list = ["%s<br>method: %s<br>data: %s<br># sites: %i" %(dataset_list[i][0], dataset_list[i][1], dataset_list[i][2], c_sites_list[i]) for i in pca_idxs]
+        pca = (coords.tolist(), v1, v2, labels_list, hover_list)
+
+    """
+    Output tables.
+
+    """
+    with open(feat_out, "w") as OUT:
+        OUT.write("rbp_id\tmethod_id\tdata_id\tpath\tc_sites\tmedian_site_len\tused\t" + "\t".join(feats) + "\n")
+        for idx, (rbp_id, method_id, data_id, path) in enumerate(dataset_list):
+            used = idx in keep_dic
+            vals = [benchlib.slr_fmt(feat_ll[idx].get(f), "%.6g") if used else "-" for f in feats]
+            OUT.write("%s\t%s\t%s\t%s\t%i\t%g\t%s\t%s\n" %(rbp_id, method_id, data_id, path, c_sites_list[idx], med_len_list[idx], "yes" if used else "no", "\t".join(vals)))
+    with open(var_out, "w") as OUT:
+        OUT.write("feature\tn_groups\tperc_%s\tperc_rbp\tperc_resid\n" %(args.compare))
+        for f in feats:
+            d = var_dic.get(f)
+            if d:
+                OUT.write("%s\t%i\t%.4g\t%.4g\t%.4g\n" %(f, d["n_groups"], d["perc_level"], d["perc_group"], d["perc_resid"]))
+    with open(paired_out, "w") as OUT:
+        OUT.write("level_a\tlevel_b\tfeature\tn_pairs\tn_rbps\tmedian_a\tmedian_b\tmedian_diff\tc_b_gt_a\tc_b_lt_a\teffect_size\tpval\tqval\n")
+        for pr in pair_res:
+            for d in pr["stats"]:
+                OUT.write("%s\t%s\t%s\t%i\t%i\t%s\t%s\t%s\t%i\t%i\t%s\t%s\t%s\n" %(pr["level_a"], pr["level_b"], d["feature"], d["n_pairs"], d["n_rbps"],
+                          benchlib.slr_fmt(d["med_a"], "%.6g"), benchlib.slr_fmt(d["med_b"], "%.6g"), benchlib.slr_fmt(d["med_diff"], "%.6g"),
+                          d["c_b_gt_a"], d["c_b_lt_a"], benchlib.slr_fmt(d["eff_size"], "%.4g"),
+                          benchlib.slr_fmt(d["pval"], "%.4g"), benchlib.slr_fmt(d.get("qval"), "%.4g")))
+    c_strata_rows = 0
+    with open(strata_out, "w") as OUT:
+        OUT.write("level_a\tlevel_b\tfeature\t%s\tn_pairs\tmedian_diff\tc_b_gt_a\teffect_size\tpval\n" %("method_id" if args.compare == "data" else "data_id"))
+        for pr in pair_res:
+            for d in pr["stats"]:
+                for ctx in sorted(d["strata"]):
+                    st = d["strata"][ctx]
+                    c_strata_rows += 1
+                    OUT.write("%s\t%s\t%s\t%s\t%i\t%s\t%i\t%s\t%s\n" %(pr["level_a"], pr["level_b"], d["feature"], ctx, st["n"],
+                              benchlib.slr_fmt(st["med_diff"], "%.6g"), st["c_b_gt_a"], benchlib.slr_fmt(st["eff_size"], "%.4g"),
+                              benchlib.slr_fmt(st["pval"], "%.4g")))
+    if not c_strata_rows:
+        os.remove(strata_out)
+    with open(ol_out, "w") as OUT:
+        OUT.write("level_a\tlevel_b\tgroup_id\tol_a_in_b\tol_b_in_a\tol_same_rbp\tol_other_rbps\n")
+        for pr in pair_res:
+            for r in pr["ol_rows"]:
+                OUT.write("%s\t%s\t%s\t%.4g\t%.4g\t%.4g\t%s\n" %(pr["level_a"], pr["level_b"], r["group_id"], r["ol_a_in_b"], r["ol_b_in_a"],
+                          r["ol_same"], benchlib.slr_fmt(r["ol_other"], "%.4g")))
+
+    """
+    Report.
+
+    """
+    level_info_rows = []
+    lvl_col = 1 if args.compare == "method" else 2
+    other_col = 2 if args.compare == "method" else 1
+    for lvl in levels:
+        idxs = [i for i in keep_idxs if dataset_list[i][lvl_col] == lvl]
+        others = sorted({dataset_list[i][other_col] for i in idxs})
+        level_info_rows.append([lvl, len(idxs), "%g" %(np.median([c_sites_list[i] for i in idxs])) if idxs else "-",
+                                "%g" %(np.median([med_len_list[i] for i in idxs])) if idxs else "-",
+                                ", ".join(others) if len(others) <= 10 else "%i IDs" %(len(others))])
+    res = {"dataset_list": dataset_list, "feat_ll": feat_ll, "keep_idxs": keep_idxs, "levels": levels,
+           "compare_label": args.compare, "pair_res": pair_res, "var_dic": var_dic, "feats": feats,
+           "level_info_rows": level_info_rows, "pca": pca}
+    print("Create report ... ")
+    benchlib.bias_generate_html_report(args, res, benchlib_path,
+                                        html_report_out=html_report_out)
+
+    with open(settings_file, "w") as SETOUT:
+        for arg in vars(args):
+            SETOUT.write("%s\t%s\n" %(arg, str(getattr(args, arg))))
+
+    if not args.keep_tmp:
+        shutil.rmtree(tmp_folder)
+
+    print("")
+    print("OUTPUT FILES")
+    print("============")
+    print("Dataset features .tsv:\n%s" %(feat_out))
+    print("Paired statistics .tsv:\n%s" %(paired_out))
+    if c_strata_rows:
+        print("Paired statistics per %s .tsv:\n%s" %("method ID" if args.compare == "data" else "data ID", strata_out))
+    print("Variance decomposition .tsv:\n%s" %(var_out))
+    print("Site overlap statistics .tsv:\n%s" %(ol_out))
+    print("Method bias check report .html:\n%s" %(html_report_out))
+    print("")
+
+
+################################################################################
+
 def main_reps(args):
     """
     Repeat element overlap analysis of genomic input regions
@@ -30399,6 +30860,8 @@ if __name__ == '__main__':
         main_isocomp(args)
     elif args.which == 'reps':
         main_reps(args)
+    elif args.which == 'bias':
+        main_bias(args)
     elif args.which == 'splice':
         main_splice(args)
     elif args.which == 'streme':

@@ -431,5 +431,24 @@ rbpbench optex --in "${PUM2_BED}" --genome "${GENOME}" --motif-ids RF00032 PUM2_
 check_file optex_motif_ids_out/optex_motif_profiles.png
 
 
+
+run_step "rbpbench bias"
+# Second "method": same sites, extended by 20 nt on both sides (simulating a peak caller with wider peaks).
+: > bias_in.txt
+for spec in "PUM1:k562:${PUM1_BED}" "PUM2:k562:${PUM2_BED}" "RBFOX2:k562:${RBFOX2_K562_BED}" "RBFOX2:hepg2:${RBFOX2_HEPG2_BED}"; do
+    IFS=":" read -r rbp ct bed <<< "${spec}"
+    awk 'BEGIN{OFS="\t"} {s=$2-20; if (s<0) s=0; print $1,s,$3+20,$4,$5,$6}' "${bed}" > "bias_${rbp}_${ct}.wide.bed"
+    printf "%s\tcaller_a\t%s\t%s\n%s\tcaller_b\t%s\t%s\n" "${rbp}" "${ct}" "${bed}" "${rbp}" "${ct}" "${OUT_DIR}/bias_${rbp}_${ct}.wide.bed" >> bias_in.txt
+done
+rbpbench bias --in bias_in.txt --genome "${GENOME}" --gtf "${GTF}" --min-sites 10 --out bias_out
+check_file bias_out/report.rbpbench_bias.html
+check_file bias_out/bias_dataset_features.tsv
+check_file bias_out/bias_paired_stats.tsv
+check_file bias_out/bias_overlap_stats.tsv
+check_file bias_out/bias_paired_stats_by_data_id.tsv
+grep -q "Median site length" bias_out/bias_paired_stats.tsv || { echo "ERROR: site length feature missing in bias paired stats"; exit 1; }
+rbpbench bias --in bias_in.txt --genome "${GENOME}" --gtf "${GTF}" --min-sites 10 --top-sites 20 --compare data --out bias_data_out
+check_file bias_data_out/report.rbpbench_bias.html
+
 echo ""
 echo "ALL CI TESTS PASSED"

@@ -26856,6 +26856,1042 @@ Flanking exons: positions within %i nt of the splice site (--exon-flank-len). In
 
 ################################################################################
 
+################################################################################
+
+"""
+bias mode (method / protocol bias check).
+
+"""
+
+BIAS_COLORS = ["#257de0", "#f47230", "#1baf7a", "#ab5bd6", "#e04b77", "#8c6e00", "#00a3c4", "#6f6f6f"]
+
+
+def bias_get_matched_groups(dataset_list, ignore_data_id=False, compare="method"):
+    """
+    Get matched groups of datasets from dataset list (rows: rbp_id, method_id,
+    data_id, path). Compared ID (compare="method": method_id, "data": data_id)
+    defines the compared levels, while the remaining IDs define the matched
+    group (RBP ID + data ID, or RBP ID + method ID for compare="data",
+    or RBP ID only if ignore_data_id=True). Return dictionary
+    group_id -> level_id -> dataset index, and sorted list of level IDs.
+
+    >>> dl = [["A", "m1", "k", "p1"], ["A", "m2", "k", "p2"], ["B", "m1", "k", "p3"], ["A", "m1", "h", "p4"]]
+    >>> g, l = bias_get_matched_groups(dl)
+    >>> g["A,k"], l
+    ({'m1': 0, 'm2': 1}, ['m1', 'm2'])
+    >>> g, l = bias_get_matched_groups(dl, compare="data")
+    >>> g["A,m1"]
+    {'k': 0, 'h': 3}
+
+    """
+    assert compare in ["method", "data"], "invalid compare mode %s" %(compare)
+    groups_dic = {}
+    levels_dic = {}
+    for idx, (rbp_id, method_id, data_id, path) in enumerate(dataset_list):
+        if compare == "method":
+            level_id = method_id
+            group_id = rbp_id if ignore_data_id else "%s,%s" %(rbp_id, data_id)
+        else:
+            level_id = data_id
+            group_id = "%s,%s" %(rbp_id, method_id)
+        levels_dic[level_id] = 1
+        if group_id not in groups_dic:
+            groups_dic[group_id] = {}
+        assert level_id not in groups_dic[group_id], "more than one dataset for matched group %s and %s ID %s (dataset rows %i and %i). Please provide one dataset per group and %s ID (e.g. remove --ignore-data-id or duplicate rows)" %(group_id, compare, level_id, groups_dic[group_id][level_id] + 1, idx + 1, compare)
+        groups_dic[group_id][level_id] = idx
+    return groups_dic, sorted(levels_dic)
+
+
+################################################################################
+
+def bias_read_sites(in_bed, chr_len_dic, top_n=None, score_col=5):
+    """
+    Read sites from BED (6-column) into list of [chr_id, s, e, strand]
+    (0-based start), keeping only sites on chromosomes in chr_len_dic,
+    with valid coordinates, removing duplicates. If top_n is set, keep
+    only the top_n sites with highest score (BED column score_col,
+    1-based, ties keep file order).
+
+    """
+    sites = []
+    seen_dic = {}
+    with open(in_bed) as f:
+        for line in f:
+            if line.startswith("#") or line.startswith("track") or line.startswith("browser"):
+                continue
+            cols = line.strip().split("\t")
+            if len(cols) < 6:
+                continue
+            chr_id = cols[0]
+            if chr_id not in chr_len_dic:
+                continue
+            s = int(cols[1])
+            e = int(cols[2])
+            pol = cols[5]
+            if pol not in ["+", "-"] or s < 0 or e <= s or e > chr_len_dic[chr_id]:
+                continue
+            key = "%s:%i-%i(%s)" %(chr_id, s, e, pol)
+            if key in seen_dic:
+                continue
+            seen_dic[key] = 1
+            sc = 0.0
+            if top_n:
+                assert len(cols) >= score_col, "BED file %s has < %i columns (score column for --top-sites)" %(in_bed, score_col)
+                sc = float(cols[score_col - 1])
+            sites.append([chr_id, s, e, pol, sc])
+    if top_n and len(sites) > top_n:
+        sites = sorted(sites, key=lambda x: -x[4])[:top_n]
+    return [x[:4] for x in sites]
+
+
+################################################################################
+
+def bias_get_center_window(s, e, pol, win_ext, chr_len):
+    """
+    Get center position (0-based) of site + window (center +- win_ext)
+    clipped to chromosome. For even site lengths, the center is the
+    upstream (strand-aware) one of the two middle positions.
+
+    >>> bias_get_center_window(10, 20, "+", 2, 100)
+    (14, 12, 17)
+    >>> bias_get_center_window(10, 20, "-", 2, 100)
+    (15, 13, 18)
+    >>> bias_get_center_window(0, 3, "+", 5, 4)
+    (1, 0, 4)
+
+    """
+    l = e - s
+    if pol == "+":
+        c = s + (l - 1) // 2
+    else:
+        c = e - 1 - (l - 1) // 2
+    ws = max(0, c - win_ext)
+    we = min(chr_len, c + win_ext + 1)
+    return c, ws, we
+
+
+################################################################################
+
+def bias_get_seq_features(seqs_list, k=3):
+    """
+    Nucleotide composition (% A, C, G, T, GC, soft-masked nt) + k-mer
+    percentages (DNA, over all k-mers without N) of given sequences
+    (soft-masked = lowercase, e.g. repeats in UCSC genomes).
+    Return feature dictionary (feature name -> value).
+
+    >>> f = bias_get_seq_features(["ACGt", "aaaa"], k=2)
+    >>> f["% A"], f["% GC"], f["% soft-masked nt"], f["2-mer AA"]
+    (62.5, 25.0, 62.5, 50.0)
+
+    """
+    import itertools
+    joined = "N".join(seqs_list)
+    raw = np.frombuffer(joined.encode("ascii"), dtype=np.uint8)
+    c_all = sum(len(x) for x in seqs_list)
+    c_lc = int(np.sum((raw >= 97) & (raw <= 122)))
+    lut = np.full(256, -1, dtype=np.int64)
+    for i, nt in enumerate("ACGT"):
+        lut[ord(nt)] = i
+        lut[ord(nt.lower())] = i
+    lut[ord("U")] = 3
+    lut[ord("u")] = 3
+    codes = lut[raw]
+    nt_c = np.bincount(codes[codes >= 0], minlength=4)
+    feat_dic = {}
+    c_acgt = int(nt_c.sum())
+    for i, nt in enumerate("ACGT"):
+        feat_dic["% " + nt] = 100 * int(nt_c[i]) / c_acgt if c_acgt else 0.0
+    feat_dic["% GC"] = 100 * int(nt_c[1] + nt_c[2]) / c_acgt if c_acgt else 0.0
+    feat_dic["% soft-masked nt"] = 100 * c_lc / c_all if c_all else 0.0
+    kmers = ["".join(p) for p in itertools.product("ACGT", repeat=k)]
+    kc = np.zeros(4 ** k, dtype=np.int64)
+    if len(codes) >= k:
+        n = len(codes) - k + 1
+        kcode = np.zeros(n, dtype=np.int64)
+        valid = np.ones(n, dtype=bool)
+        for j in range(k):
+            cj = codes[j:j+n]
+            valid &= cj >= 0
+            kcode = kcode * 4 + np.maximum(cj, 0)
+        kc = np.bincount(kcode[valid], minlength=4 ** k)
+    c_kmers = int(kc.sum())
+    for i, km in enumerate(kmers):
+        feat_dic["%i-mer %s" %(k, km)] = 100 * int(kc[i]) / c_kmers if c_kmers else 0.0
+    return feat_dic
+
+
+################################################################################
+
+def bias_get_annot_features(reg2annot_dic, mito_c=0, c_sites=0):
+    """
+    Region annotation percentages (site centers) from region annotations
+    dictionary (region ID -> [annotation, transcript ID]).
+
+    >>> f = bias_get_annot_features({"a": ["intron", "t1"], "b": ["CDS", "t2"], "c": ["intron", "t3"], "d": ["intergenic", False]})
+    >>> f["% sites intron"], f["% sites CDS"]
+    (50.0, 25.0)
+
+    """
+    feat_dic = {}
+    n = len(reg2annot_dic)
+    if not n:
+        return feat_dic
+    c_dic = {}
+    for reg_id in reg2annot_dic:
+        a = reg2annot_dic[reg_id][0]
+        c_dic[a] = c_dic.get(a, 0) + 1
+    for a in c_dic:
+        feat_dic["% sites " + a] = 100 * c_dic[a] / n
+    if c_sites:
+        feat_dic["% sites mitochondrial"] = 100 * mito_c / c_sites
+    return feat_dic
+
+
+################################################################################
+
+def bias_feature_unit(feat):
+    """
+    Return unit / type of feature (for plotting + report).
+
+    >>> bias_feature_unit("% GC"), bias_feature_unit("Median site length (nt)"), bias_feature_unit("3-mer AAA")
+    ('perc', 'nt', 'perc')
+
+    """
+    if feat == "Median site length (nt)":
+        return "nt"
+    if feat == "log10 # sites":
+        return "log10"
+    return "perc"
+
+
+################################################################################
+
+def bias_sort_features(feats):
+    """
+    Sort feature names: site features, annotations, composition, k-mers.
+
+    >>> bias_sort_features(["3-mer AAA", "% GC", "% sites CDS", "log10 # sites", "% A"])
+    ['log10 # sites', '% sites CDS', '% A', '% GC', '3-mer AAA']
+
+    """
+    def key(f):
+        if f in ["log10 # sites", "Median site length (nt)"]:
+            return (0, f)
+        if f.startswith("% sites"):
+            return (1, f)
+        if f.startswith("% "):
+            order = ["% A", "% C", "% G", "% T", "% GC", "% soft-masked nt"]
+            return (2, "%02i" %(order.index(f)) if f in order else f)
+        return (3, f)
+    return sorted(feats, key=key)
+
+
+################################################################################
+
+def bias_signed_rank(diffs, min_pairs=6):
+    """
+    Matched-pairs rank-biserial correlation (effect size, -1 .. 1) and
+    Wilcoxon signed-rank test p-value (two-sided, None if < min_pairs
+    non-zero differences) for given paired differences.
+
+    >>> bias_signed_rank([1, 2, 3, 4, 5, 6])[0]
+    1.0
+    >>> bias_signed_rank([1, -2, 3])[1] is None
+    True
+
+    """
+    from scipy.stats import wilcoxon
+    diffs = np.array(diffs, dtype=float)
+    nz = diffs[diffs != 0]
+    eff = None
+    pval = None
+    if len(nz):
+        abs_nz = np.abs(nz)
+        ranks = np.argsort(np.argsort(abs_nz)) + 1.0
+        for v in np.unique(abs_nz):
+            m = abs_nz == v
+            ranks[m] = np.mean(ranks[m])
+        w_pos = float(np.sum(ranks[nz > 0]))
+        w_neg = float(np.sum(ranks[nz < 0]))
+        eff = (w_pos - w_neg) / (w_pos + w_neg)
+    if len(nz) >= min_pairs:
+        pval = float(wilcoxon(nz, alternative="two-sided").pvalue)
+    return eff, pval
+
+
+################################################################################
+
+def bias_rbp_mean_diffs(gids, diffs, group2rbp_dic=None):
+    """
+    Average paired differences per RBP (groups of the same RBP, e.g. from
+    different data IDs, are not independent). Return list of
+    (rbp_id, mean difference), sorted by RBP ID.
+
+    >>> bias_rbp_mean_diffs(["A,k", "A,h", "B,k"], [1.0, 3.0, -1.0], {"A,k": "A", "A,h": "A", "B,k": "B"})
+    [('A', 2.0), ('B', -1.0)]
+
+    """
+    rbp2d = {}
+    for g, d in zip(gids, diffs):
+        rbp_id = group2rbp_dic[g] if group2rbp_dic else g
+        rbp2d.setdefault(rbp_id, []).append(d)
+    return [(r, float(np.mean(rbp2d[r]))) for r in sorted(rbp2d)]
+
+
+################################################################################
+
+def bias_paired_stats(groups_dic, feat_ll, level_a, level_b, feats,
+                       min_pairs=6,
+                       group2rbp_dic=None,
+                       group2ctx_dic=None):
+    """
+    Paired comparison of features between two levels (e.g. methods) over
+    matched groups having both levels. feat_ll: dataset index -> feature
+    dictionary. Paired differences (b - a) of groups of the same RBP
+    (group2rbp_dic: group ID -> RBP ID, e.g. same RBP in different data IDs)
+    are averaged, so each RBP counts once. For each feature: median values
+    of level_a and level_b (over groups), median paired difference (over
+    RBPs), # RBPs with b > a / b < a, Wilcoxon signed-rank test (two-sided,
+    only if >= min_pairs RBPs with non-zero difference), matched-pairs
+    rank-biserial correlation (effect size, -1 .. 1, positive: b > a),
+    BH-corrected q-values over tested features.
+    If group2ctx_dic (group ID -> context, e.g. data ID) is given and there
+    are >= 2 contexts, per-context results are added ("strata": context ->
+    {"n", "med_diff", "c_b_gt_a", "pval"}, no averaging needed within context).
+    Return list of result dictionaries (one per feature) + list of
+    matched group IDs.
+
+    >>> g = {"r%i" %(i): {"a": 2*i, "b": 2*i + 1} for i in range(8)}
+    >>> fl = [{"x": 1.0 if i % 2 == 0 else 3.0, "y": float(i)} for i in range(16)]
+    >>> res, gids = bias_paired_stats(g, fl, "a", "b", ["x", "y"])
+    >>> res[0]["feature"], res[0]["med_diff"], res[0]["c_b_gt_a"], res[0]["eff_size"], res[0]["pval"] < 0.01, res[0]["n_rbps"]
+    ('x', 2.0, 8, 1.0, True, 8)
+    >>> g2r = {"r%i" %(i): "R%i" %(i // 2) for i in range(8)}
+    >>> res, gids = bias_paired_stats(g, fl, "a", "b", ["x"], group2rbp_dic=g2r)
+    >>> res[0]["n_pairs"], res[0]["n_rbps"], res[0]["pval"] is None
+    (8, 4, True)
+
+    """
+    gids = sorted(g for g in groups_dic if level_a in groups_dic[g] and level_b in groups_dic[g])
+    ctxs = []
+    if group2ctx_dic:
+        ctxs = sorted({group2ctx_dic[g] for g in gids})
+        if len(ctxs) < 2:
+            ctxs = []
+    res = []
+    for feat in feats:
+        va = []
+        vb = []
+        for g in gids:
+            va.append(feat_ll[groups_dic[g][level_a]].get(feat, 0.0))
+            vb.append(feat_ll[groups_dic[g][level_b]].get(feat, 0.0))
+        d = {"feature": feat, "n_pairs": len(gids), "n_rbps": 0,
+             "med_a": float(np.median(va)) if va else None,
+             "med_b": float(np.median(vb)) if vb else None,
+             "med_diff": None, "c_b_gt_a": 0, "c_b_lt_a": 0,
+             "eff_size": None, "pval": None,
+             "vals_a": va, "vals_b": vb, "strata": {}}
+        if gids:
+            diffs = list(np.array(vb) - np.array(va))
+            rbp_diffs = np.array([x[1] for x in bias_rbp_mean_diffs(gids, diffs, group2rbp_dic)])
+            d["n_rbps"] = len(rbp_diffs)
+            d["med_diff"] = float(np.median(rbp_diffs))
+            d["c_b_gt_a"] = int(np.sum(rbp_diffs > 0))
+            d["c_b_lt_a"] = int(np.sum(rbp_diffs < 0))
+            d["eff_size"], d["pval"] = bias_signed_rank(rbp_diffs, min_pairs=min_pairs)
+            for ctx in ctxs:
+                cd = np.array([x for g, x in zip(gids, diffs) if group2ctx_dic[g] == ctx])
+                if not len(cd):
+                    continue
+                eff, pval = bias_signed_rank(cd, min_pairs=min_pairs)
+                d["strata"][ctx] = {"n": len(cd), "med_diff": float(np.median(cd)),
+                                    "c_b_gt_a": int(np.sum(cd > 0)), "eff_size": eff, "pval": pval}
+        res.append(d)
+    add_bh_qvals_to_dics(res, "pval", "qval")
+    return res, gids
+
+
+################################################################################
+
+def bias_var_decomp(groups_dic, feat_ll, levels, feats):
+    """
+    Variance decomposition of features over complete matched groups
+    (groups having all given levels): additive two-way model
+    feature ~ group + level (no interaction, balanced). Return dictionary
+    feature -> {"perc_level", "perc_group", "perc_resid", "n_groups"}
+    (percentages of total sum of squares), None if < 3 complete groups
+    or no variance.
+
+    >>> g = {"r%i" %(i): {"a": 2*i, "b": 2*i + 1} for i in range(4)}
+    >>> fl = [{"x": (0.0 if i % 2 == 0 else 10.0) + i // 2} for i in range(8)]
+    >>> st = bias_var_decomp(g, fl, ["a", "b"], ["x"])
+    >>> round(st["x"]["perc_level"], 1), round(st["x"]["perc_group"], 1), round(st["x"]["perc_resid"], 1)
+    (95.2, 4.8, 0.0)
+
+    """
+    gids = sorted(g for g in groups_dic if all(l in groups_dic[g] for l in levels))
+    res = {}
+    for feat in feats:
+        if len(gids) < 3:
+            res[feat] = None
+            continue
+        m = np.array([[feat_ll[groups_dic[g][l]].get(feat, 0.0) for l in levels] for g in gids])
+        grand = m.mean()
+        ss_tot = float(np.sum((m - grand) ** 2))
+        if ss_tot <= 0:
+            res[feat] = None
+            continue
+        ss_group = float(len(levels) * np.sum((m.mean(axis=1) - grand) ** 2))
+        ss_level = float(len(gids) * np.sum((m.mean(axis=0) - grand) ** 2))
+        ss_resid = max(0.0, ss_tot - ss_group - ss_level)
+        res[feat] = {"perc_level": 100 * ss_level / ss_tot,
+                     "perc_group": 100 * ss_group / ss_tot,
+                     "perc_resid": 100 * ss_resid / ss_tot,
+                     "n_groups": len(gids)}
+    return res
+
+
+################################################################################
+
+def bias_sites_to_merged_arrays(sites):
+    """
+    Convert sites list ([chr_id, s, e, strand]) to dictionary
+    (chr_id, strand) -> (starts array, ends array) of merged intervals.
+
+    >>> d = bias_sites_to_merged_arrays([["c", 10, 20, "+"], ["c", 15, 30, "+"], ["c", 40, 50, "+"]])
+    >>> d[("c", "+")][0].tolist(), d[("c", "+")][1].tolist()
+    ([10, 40], [30, 50])
+
+    """
+    tmp_dic = {}
+    for chr_id, s, e, pol in sites:
+        key = (chr_id, pol)
+        if key not in tmp_dic:
+            tmp_dic[key] = []
+        tmp_dic[key].append((s, e))
+    res = {}
+    for key in tmp_dic:
+        ivs = sorted(tmp_dic[key])
+        ms = []
+        me = []
+        for s, e in ivs:
+            if ms and s <= me[-1]:
+                if e > me[-1]:
+                    me[-1] = e
+            else:
+                ms.append(s)
+                me.append(e)
+        res[key] = (np.array(ms, dtype=np.int64), np.array(me, dtype=np.int64))
+    return res
+
+
+################################################################################
+
+def bias_sites_to_arrays(sites):
+    """
+    Convert sites list to dictionary (chr_id, strand) -> (starts, ends)
+    arrays (not merged).
+
+    """
+    tmp_dic = {}
+    for chr_id, s, e, pol in sites:
+        key = (chr_id, pol)
+        if key not in tmp_dic:
+            tmp_dic[key] = ([], [])
+        tmp_dic[key][0].append(s)
+        tmp_dic[key][1].append(e)
+    return {k: (np.array(v[0], dtype=np.int64), np.array(v[1], dtype=np.int64)) for k, v in tmp_dic.items()}
+
+
+################################################################################
+
+def bias_frac_overlap(arr_a, merged_b):
+    """
+    Fraction of sites in arr_a (from bias_sites_to_arrays) overlapping
+    (>= 1 nt, same strand) any site of merged_b (from
+    bias_sites_to_merged_arrays).
+
+    >>> a = bias_sites_to_arrays([["c", 0, 5, "+"], ["c", 25, 35, "+"], ["c", 25, 35, "-"], ["c", 60, 70, "+"]])
+    >>> b = bias_sites_to_merged_arrays([["c", 10, 20, "+"], ["c", 30, 40, "+"]])
+    >>> bias_frac_overlap(a, b)
+    0.25
+
+    """
+    c_all = 0
+    c_ol = 0
+    for key, (sa, ea) in arr_a.items():
+        c_all += len(sa)
+        if key not in merged_b:
+            continue
+        sb, eb = merged_b[key]
+        idx = np.searchsorted(sb, ea, side="left") - 1
+        ok = idx >= 0
+        c_ol += int(np.sum(eb[idx[ok]] > sa[ok]))
+    return c_ol / c_all if c_all else 0.0
+
+
+################################################################################
+
+def bias_overlap_stats(groups_dic, sites_arr_ll, sites_merged_ll, dataset_list,
+                        level_a, level_b, group2ctx_dic,
+                        max_other=50, random_seed=0, min_pairs=6):
+    """
+    Site overlap comparison for two levels (e.g. methods): for each matched
+    group (RBP), overlap of the same RBP between levels (mean of both
+    directional overlap fractions) vs overlap with other RBPs within the
+    same level (mean over up to max_other randomly selected other groups
+    with the same context, i.e. same data ID, mean of both levels).
+    group2ctx_dic: group ID -> context ID (other groups need same context).
+    Return list of dictionaries (one per group) + Wilcoxon signed-rank
+    test (same RBP across levels vs other RBPs within level) p-value.
+
+    """
+    from scipy.stats import wilcoxon
+    rng = random.Random(random_seed)
+    gids = sorted(g for g in groups_dic if level_a in groups_dic[g] and level_b in groups_dic[g])
+    rows = []
+    for g in gids:
+        ia = groups_dic[g][level_a]
+        ib = groups_dic[g][level_b]
+        ab = bias_frac_overlap(sites_arr_ll[ia], sites_merged_ll[ib])
+        ba = bias_frac_overlap(sites_arr_ll[ib], sites_merged_ll[ia])
+        same = (ab + ba) / 2
+        within = []
+        for lvl in [level_a, level_b]:
+            others = sorted(o for o in groups_dic if o != g and lvl in groups_dic[o] and group2ctx_dic[o] == group2ctx_dic[g]
+                            and dataset_list[groups_dic[o][lvl]][0] != dataset_list[groups_dic[g][lvl]][0])
+            if len(others) > max_other:
+                others = rng.sample(others, max_other)
+            if not others:
+                continue
+            ig = groups_dic[g][lvl]
+            vals = []
+            for o in others:
+                io = groups_dic[o][lvl]
+                vals.append((bias_frac_overlap(sites_arr_ll[ig], sites_merged_ll[io]) + bias_frac_overlap(sites_arr_ll[io], sites_merged_ll[ig])) / 2)
+            within.append(float(np.mean(vals)))
+        rows.append({"group_id": g, "ol_a_in_b": ab, "ol_b_in_a": ba, "ol_same": same,
+                     "ol_other": float(np.mean(within)) if within else None,
+                     "c_other": len(within)})
+    # Test over RBPs (groups of the same RBP averaged).
+    t_rows = [r for r in rows if r["ol_other"] is not None]
+    rbp_diffs = bias_rbp_mean_diffs([r["group_id"] for r in t_rows], [r["ol_same"] - r["ol_other"] for r in t_rows],
+                                     {r["group_id"]: dataset_list[groups_dic[r["group_id"]][level_a]][0] for r in t_rows})
+    _, pval = bias_signed_rank([x[1] for x in rbp_diffs], min_pairs=min_pairs)
+    return rows, pval
+
+
+################################################################################
+
+def bias_pca_coords(feat_ll, feats, idxs):
+    """
+    PCA (2 components) of datasets (indices idxs) over given features
+    (z-scored, features without variance removed). Return (coords array
+    n x 2, explained variance % of PC1, PC2), or None if not enough data.
+
+    >>> fl = [{"a": float(i), "b": float(2*i), "c": 1.0} for i in range(5)]
+    >>> c, v1, v2 = bias_pca_coords(fl, ["a", "b", "c"], list(range(5)))
+    >>> round(v1, 1)
+    100.0
+
+    """
+    if len(idxs) < 3:
+        return None
+    m = np.array([[feat_ll[i].get(f, 0.0) for f in feats] for i in idxs], dtype=float)
+    sd = m.std(axis=0)
+    keep = sd > 0
+    if np.sum(keep) < 2:
+        return None
+    m = (m[:, keep] - m[:, keep].mean(axis=0)) / sd[keep]
+    u, s, vt = np.linalg.svd(m, full_matrices=False)
+    coords = u[:, :2] * s[:2]
+    var = s ** 2
+    tot = float(np.sum(var))
+    v1 = 100 * float(var[0]) / tot
+    v2 = 100 * float(var[1]) / tot if len(var) > 1 else 0.0
+    return coords, v1, v2
+
+
+################################################################################
+
+def bias_plotly_layout_defaults():
+    return dict(template="plotly_white", font=dict(family="sans-serif", size=13, color="#333333"),
+                margin=dict(l=60, r=30, t=30, b=60), plot_bgcolor="white")
+
+
+def bias_write_plotly(fig, out_html, include_plotlyjs="cdn", full_html=False):
+    fig.write_html(out_html, full_html=full_html, include_plotlyjs=include_plotlyjs)
+    plotly_export_images(fig, out_html)
+
+
+def bias_create_pca_plot(coords, v1, v2, labels_list, hover_list, levels,
+                          out_html, include_plotlyjs="cdn", full_html=False):
+    """
+    PCA scatter plot of datasets colored by level (e.g. method ID).
+
+    """
+    import plotly.graph_objects as go
+    fig = go.Figure()
+    for li, lvl in enumerate(levels):
+        idx = [i for i, l in enumerate(labels_list) if l == lvl]
+        if not idx:
+            continue
+        color = BIAS_COLORS[li] if li < len(BIAS_COLORS) else "#9e9e9e"
+        fig.add_trace(go.Scatter(x=[coords[i][0] for i in idx], y=[coords[i][1] for i in idx],
+                                 mode="markers", name=lvl,
+                                 marker=dict(size=9, color=color, line=dict(width=1.5, color="white")),
+                                 text=[hover_list[i] for i in idx],
+                                 hovertemplate="%{text}<extra></extra>"))
+    fig.update_layout(**bias_plotly_layout_defaults())
+    fig.update_layout(legend=dict(title="", orientation="h", y=1.08, x=0))
+    fig.update_xaxes(title="PC1 (%.1f%%)" %(v1), showgrid=True, gridcolor="#eeeeee", zeroline=False)
+    fig.update_yaxes(title="PC2 (%.1f%%)" %(v2), showgrid=True, gridcolor="#eeeeee", zeroline=False)
+    bias_write_plotly(fig, out_html, include_plotlyjs=include_plotlyjs, full_html=full_html)
+
+
+def bias_create_diff_plot(res_list, gids, level_a, level_b, out_html,
+                           include_plotlyjs="cdn", full_html=False,
+                           max_feats=20):
+    """
+    Paired difference dot plot (level_b - level_a, percentage points) for
+    top features (by p-value, percentage features only). One dot per
+    matched group, black bar: median difference. Return # plotted features.
+
+    """
+    import plotly.graph_objects as go
+    sel = [d for d in res_list if d["pval"] is not None and bias_feature_unit(d["feature"]) == "perc" and "-mer " not in d["feature"]]
+    sel = sorted(sel, key=lambda d: (d["pval"], -abs(d["med_diff"])))[:max_feats]
+    if not sel:
+        return 0
+    sel = sel[::-1]  # Top feature at top.
+    rng = random.Random(1)
+    xs, ys, txt = [], [], []
+    for yi, d in enumerate(sel):
+        for gi, g in enumerate(gids):
+            a = d["vals_a"][gi]
+            b = d["vals_b"][gi]
+            xs.append(b - a)
+            ys.append(yi + rng.uniform(-0.25, 0.25))
+            txt.append("%s<br>%s: %.2f<br>%s: %.2f<br>difference: %.2f" %(g, level_a, a, level_b, b, b - a))
+    fig = go.Figure()
+    fig.add_vline(x=0, line=dict(color="#9e9e9e", width=1))
+    fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", showlegend=False,
+                             marker=dict(size=8, color=BIAS_COLORS[0], opacity=0.7, line=dict(width=1, color="white")),
+                             text=txt, hovertemplate="%{text}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=[d["med_diff"] for d in sel], y=list(range(len(sel))), mode="markers", showlegend=False,
+                             marker=dict(symbol="line-ns", size=22, line=dict(width=3, color="#222222")),
+                             text=["%s<br>median difference: %.2f<br>q-value: %s" %(d["feature"], d["med_diff"], slr_fmt(d.get("qval"), "%.3g")) for d in sel],
+                             hovertemplate="%{text}<extra></extra>"))
+    fig.update_layout(**bias_plotly_layout_defaults())
+    fig.update_yaxes(tickvals=list(range(len(sel))), ticktext=[d["feature"] for d in sel], showgrid=False, range=[-0.7, len(sel) - 0.3])
+    fig.update_xaxes(title="Difference %s - %s (percentage points)" %(level_b, level_a), showgrid=True, gridcolor="#eeeeee", zeroline=False)
+    fig.update_layout(margin=dict(l=170, r=30, t=20, b=60))
+    bias_write_plotly(fig, out_html, include_plotlyjs=include_plotlyjs, full_html=full_html)
+    return len(sel)
+
+
+def bias_create_overlap_plot(ol_rows, level_a, level_b, out_html,
+                              include_plotlyjs="cdn", full_html=False,
+                              level_label="method"):
+    """
+    Scatter plot: overlap with other RBPs within level (x) vs overlap of same
+    RBP across levels (y), diagonal y = x.
+
+    """
+    import plotly.graph_objects as go
+    rows = [r for r in ol_rows if r["ol_other"] is not None]
+    if not rows:
+        return 0
+    xs = [100 * r["ol_other"] for r in rows]
+    ys = [100 * r["ol_same"] for r in rows]
+    mx = max(xs + ys + [1.0]) * 1.05
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=[0, mx], y=[0, mx], mode="lines", showlegend=False, hoverinfo="skip",
+                             line=dict(color="#9e9e9e", width=1, dash="dash")))
+    fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", showlegend=False,
+                             marker=dict(size=9, color=BIAS_COLORS[0], opacity=0.8, line=dict(width=1.5, color="white")),
+                             text=["%s<br>same RBP, %s vs %s: %.1f%%<br>other RBPs, same %s: %.1f%%" %(r["group_id"], level_a, level_b, 100 * r["ol_same"], level_label, 100 * r["ol_other"]) for r in rows],
+                             hovertemplate="%{text}<extra></extra>"))
+    fig.update_layout(**bias_plotly_layout_defaults())
+    fig.update_xaxes(title="Overlap with other RBPs, same %s (%%)" %(level_label), range=[0, mx], showgrid=True, gridcolor="#eeeeee", zeroline=False)
+    fig.update_yaxes(title="Overlap same RBP, %s vs %s (%%)" %(level_a, level_b), range=[0, mx], showgrid=True, gridcolor="#eeeeee", zeroline=False)
+    bias_write_plotly(fig, out_html, include_plotlyjs=include_plotlyjs, full_html=full_html)
+    return len(rows)
+
+
+################################################################################
+
+def bias_embed_plot_md(args, plot_out, plot_path, height, width=1000,
+                        plotly_embed_style=1):
+    md = ""
+    if args.plotly_js_mode in [5, 6, 7]:
+        js_code = read_file_content_into_str_var(plot_out)
+        js_code = js_code.replace("height:100%; width:100%;", "height:%ipx; width:%ipx;" %(height, width))
+        md += js_code + "\n"
+    else:
+        if plotly_embed_style == 1:
+            md += "<div>\n"
+            md += '<iframe src="' + plot_path + '" width="%i" height="%i"></iframe>' %(width, height) + "\n"
+            md += '</div>'
+        else:
+            md += '<object data="' + plot_path + '" width="%i" height="%i"> </object>' %(width, height) + "\n"
+    return md
+
+
+def bias_generate_html_report(args, res, benchlib_path,
+                               html_report_out="report.rbpbench_bias.html",
+                               plots_subfolder="html_report_plots",
+                               plotly_embed_style=1,
+                               plotly_full_html=False):
+    """
+    Generate method / protocol bias check HTML report (rbpbench bias mode).
+
+    res: dictionary with keys:
+        dataset_list, feat_ll, keep_idxs, levels, compare_label, pair_res
+        (list of dictionaries with level_a, level_b, stats, gids, ol_rows, ol_pval),
+        var_dic, feats, level_info_rows, group_info
+
+    """
+    out_folder = args.out_folder
+    if args.plot_abs_paths:
+        out_folder = os.path.abspath(out_folder)
+    version_str = "v" + args.version
+    plots_folder = plots_subfolder
+    plots_out_folder = os.path.join(out_folder, plots_folder)
+    if args.plot_abs_paths:
+        plots_folder = plots_out_folder
+    if os.path.exists(plots_out_folder):
+        shutil.rmtree(plots_out_folder)
+    os.makedirs(plots_out_folder)
+    html_out = html_report_out
+
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
+    assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
+    sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
+    if args.sort_js_mode == 2:
+        shutil.copy(sorttable_js_path, plots_out_folder)
+        sorttable_js_path = os.path.join(plots_folder, "sorttable.js")
+        sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
+    elif args.sort_js_mode == 3:
+        js_code = read_file_content_into_str_var(sorttable_js_path)
+        sorttable_js_html = "<script>\n" + js_code + "\n</script>\n"
+
+    include_plotlyjs = "cdn"
+    plotly_js_html = ""
+    plotly_js_path = os.path.join(benchlib_path, "content", "plotly-2.20.0.min.js")
+    assert os.path.exists(plotly_js_path), "plotly .js %s not found" %(plotly_js_path)
+    if args.plotly_js_mode == 2:
+        include_plotlyjs = plotly_js_path
+    elif args.plotly_js_mode == 3:
+        shutil.copy(plotly_js_path, plots_out_folder)
+        include_plotlyjs = "plotly-2.20.0.min.js"
+    elif args.plotly_js_mode == 4:
+        include_plotlyjs = True
+    elif args.plotly_js_mode == 5:
+        plotly_js_html = '<script src="https://cdn.plot.ly/plotly-2.25.2.min.js"></script>' + "\n"
+        include_plotlyjs = False
+    elif args.plotly_js_mode == 6:
+        shutil.copy(plotly_js_path, plots_out_folder)
+        plotly_js_html = '<script src="' + os.path.join(plots_folder, "plotly-2.20.0.min.js") + '"></script>' + "\n"
+        include_plotlyjs = False
+    elif args.plotly_js_mode == 7:
+        js_code = read_file_content_into_str_var(plotly_js_path)
+        plotly_js_html = "<script>\n" + js_code + "\n</script>\n"
+        include_plotlyjs = False
+
+    logo_path_html = os.path.join(plots_folder, "logo.png")
+    logo_path = os.path.join(benchlib_path, "content", "logo.png")
+    assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
+    shutil.copy(logo_path, plots_out_folder)
+
+    cl = res["compare_label"]  # "method" or "data"
+    levels = res["levels"]
+    pair_res = res["pair_res"]
+    dataset_list = res["dataset_list"]
+    feat_ll = res["feat_ll"]
+
+    # TOC.
+    mdtext = """
+
+List of available statistics and plots generated
+by RBPBench (%s, rbpbench bias):
+
+- [Input datasets and matched groups](#bias-input)
+- [Variance explained by %s ID vs RBP](#bias-var)
+- [Dataset feature PCA plot](#bias-pca)
+""" %(version_str, cl)
+    for pi, pr in enumerate(pair_res):
+        mdtext += "- [Paired comparison: %s vs %s](#bias-pair-%i)\n" %(pr["level_a"], pr["level_b"], pi + 1)
+    if any(pr["ol_rows"] for pr in pair_res):
+        mdtext += "- [Site overlap: same RBP vs other RBPs](#bias-overlap)\n"
+    mdtext += "\n"
+
+    toc_style_html, toc_panel_html = get_floating_toc_html(mdtext)
+
+    # Input section.
+    group_def = "RBP ID + data ID (e.g. cell type)"
+    if cl == "method" and args.ignore_data_id:
+        group_def = "RBP ID (data IDs ignored, --ignore-data-id)"
+    elif cl == "data":
+        group_def = "RBP ID + method ID"
+    mdtext += """
+## Input datasets and matched groups ### {#bias-input}
+
+This report checks for RBP-independent differences (biases) between the compared %s IDs (column 2 of the --in table file,
+e.g. CLIP-seq protocol + peak caller), by comparing datasets of the same RBP (matched groups: %s).
+For each dataset, the following features are calculated: number of sites (log10), median site length, region annotation of site centers
+(%% sites per annotation, based on --gtf, plus %% sites on the mitochondrial chromosome), and nucleotide + %i-mer composition
+of fixed-size windows centered on the sites (site center &plusmn; %i nt, i.e., independent of the site lengths).
+Datasets with &lt; %i sites (after filtering) are excluded. %s
+Paired tests require &ge; %i matched groups with non-zero differences. Note that differences between %s IDs can be due to the protocol,
+the peak caller, and further processing differences (e.g. read mapping), as well as to sequencing depth (e.g. number of sites,
+as datasets with more sites also include weaker sites, use --top-sites to compare the same number of top-scoring sites)
+and cell type or condition, if these differ between %s IDs.
+
+**Table:** Compared %s IDs. # datasets: number of datasets (after filtering), # sites: median number of sites over datasets,
+site length: median of dataset median site lengths (nt).
+
+""" %(cl, group_def, args.kmer_k, args.win_ext, args.min_sites,
+       "Only the top %i sites per dataset (by BED column %i score, --top-sites) are used." %(args.top_sites, args.bed_score_col) if args.top_sites else "",
+       args.min_pairs, cl, cl, cl)
+    mdtext += '<table style="max-width: 800px; width: 100%; border-collapse: collapse; line-height: 0.8;">\n'
+    mdtext += "<thead>\n<tr>\n<th>%s ID</th>\n<th># datasets</th>\n<th># sites</th>\n<th>Site length</th>\n<th>Data IDs</th>\n</tr>\n</thead>\n<tbody>\n" %(cl.capitalize())
+    for row in res["level_info_rows"]:
+        mdtext += "<tr>\n<td>%s</td>\n<td>%i</td>\n<td>%s</td>\n<td>%s</td>\n<td>%s</td>\n</tr>\n" %(row[0], row[1], row[2], row[3], row[4])
+    mdtext += "</tbody>\n</table>\n\n&nbsp;\n\n"
+    mdtext += "**Table:** Number of matched groups per compared pair of %s IDs.\n\n" %(cl)
+    mdtext += '<table style="max-width: 600px; width: 100%; border-collapse: collapse; line-height: 0.8;">\n'
+    mdtext += "<thead>\n<tr>\n<th>%s ID A</th>\n<th>%s ID B</th>\n<th># matched groups</th>\n</tr>\n</thead>\n<tbody>\n" %(cl.capitalize(), cl.capitalize())
+    for pr in pair_res:
+        mdtext += "<tr>\n<td>%s</td>\n<td>%s</td>\n<td>%i</td>\n</tr>\n" %(pr["level_a"], pr["level_b"], len(pr["gids"]))
+    mdtext += "</tbody>\n</table>\n\nFull dataset features can be found in *bias_dataset_features.tsv*.\n\n&nbsp;\n\n"
+
+    # Variance decomposition.
+    var_dic = res["var_dic"]
+    var_rows = [(f, var_dic[f]) for f in res["feats"] if var_dic.get(f)]
+    var_rows.sort(key=lambda x: -x[1]["perc_level"])
+    n_var_groups = var_rows[0][1]["n_groups"] if var_rows else 0
+    mdtext += """
+## Variance explained by %s ID vs RBP ### {#bias-var}
+
+""" %(cl)
+    if var_rows:
+        mdtext += """**Table:** Variance decomposition of dataset features over %i matched groups having all %s IDs (two-way additive model:
+feature ~ group (RBP) + %s ID). **%% %s** &rarr; percentage of the total variance explained by the %s ID, i.e., RBP-independent differences,
+**%% RBP** &rarr; percentage explained by the matched group (RBP-specific differences, e.g. binding preferences), **%% residual** &rarr; remaining variance
+(RBP-specific differences between %s IDs, noise). Features with a high %% %s and low %% RBP are dominated by %s differences.
+Top %i features (sorted by %% %s) are shown, all features can be found in *bias_variance_decomposition.tsv*.
+
+""" %(n_var_groups, cl, cl, cl, cl, cl, cl, cl, min(20, len(var_rows)), cl)
+        mdtext += '<table style="max-width: 800px; width: 100%; border-collapse: collapse; line-height: 0.8;">\n'
+        mdtext += "<thead>\n<tr>\n<th>Feature</th>\n<th>%% %s</th>\n<th>%% RBP</th>\n<th>%% residual</th>\n</tr>\n</thead>\n<tbody>\n" %(cl)
+        for f, d in var_rows[:20]:
+            mdtext += "<tr>\n<td>%s</td>\n<td>%.1f</td>\n<td>%.1f</td>\n<td>%.1f</td>\n</tr>\n" %(f, d["perc_level"], d["perc_group"], d["perc_resid"])
+        mdtext += "</tbody>\n</table>\n\n&nbsp;\n\n"
+    else:
+        mdtext += "Not enough matched groups having all %s IDs (&ge; 3 needed).\n\n&nbsp;\n\n" %(cl)
+
+    # PCA plot.
+    mdtext += """
+## Dataset feature PCA plot ### {#bias-pca}
+
+"""
+    pca = res.get("pca")
+    if pca:
+        coords, v1, v2, labels_list, hover_list = pca
+        pca_plot = "bias_pca_plot.plotly.html"
+        pca_plot_out = os.path.join(plots_out_folder, pca_plot)
+        bias_create_pca_plot(coords, v1, v2, labels_list, hover_list, levels, pca_plot_out,
+                              include_plotlyjs=include_plotlyjs, full_html=plotly_full_html)
+        mdtext += bias_embed_plot_md(args, pca_plot_out, os.path.join(plots_folder, pca_plot), 650, width=900,
+                                      plotly_embed_style=plotly_embed_style)
+        mdtext += """
+
+**Figure:** PCA of datasets based on their features (z-scored, region annotations + nucleotide composition + %i-mers, excluding number of sites and site length).
+Datasets are colored by %s ID. If datasets cluster by %s ID rather than by RBP, %s differences dominate the dataset features.
+Hover over points to see the dataset IDs.
+
+&nbsp;
+
+""" %(args.kmer_k, cl, cl, cl)
+    else:
+        mdtext += "Not enough datasets for PCA.\n\n&nbsp;\n\n"
+
+    # Paired comparisons.
+    for pi, pr in enumerate(pair_res):
+        la = pr["level_a"]
+        lb = pr["level_b"]
+        mdtext += """
+## Paired comparison: %s vs %s ### {#bias-pair-%i}
+
+""" %(la, lb, pi + 1)
+        stats = pr["stats"]
+        tested = [d for d in stats if d["pval"] is not None]
+        if not tested:
+            mdtext += "Not enough matched groups (%i, &ge; %i with non-zero differences needed for testing).\n\n&nbsp;\n\n" %(len(pr["gids"]), args.min_pairs)
+            continue
+        c_sig = sum(1 for d in tested if d["qval"] is not None and d["qval"] <= args.qval_thr)
+        diff_plot = "bias_paired_diff_plot.%i.plotly.html" %(pi + 1)
+        diff_plot_out = os.path.join(plots_out_folder, diff_plot)
+        c_plot = bias_create_diff_plot(stats, pr["gids"], la, lb, diff_plot_out,
+                                        include_plotlyjs=include_plotlyjs, full_html=plotly_full_html)
+        if c_plot:
+            mdtext += bias_embed_plot_md(args, diff_plot_out, os.path.join(plots_folder, diff_plot), 120 + 32 * c_plot, width=1000,
+                                          plotly_embed_style=plotly_embed_style)
+            mdtext += """
+
+**Figure:** Paired differences (%s minus %s) of the top %i region annotation + nucleotide composition features (sorted by p-value, k-mers see table below) over %i matched groups.
+Each dot is one matched group (RBP), the black bar marks the median difference. Hover over dots to see the values.
+
+&nbsp;
+
+""" %(lb, la, c_plot, len(pr["gids"]))
+        mdtext += """**Table:** Paired comparison of dataset features between %s and %s over %i matched groups (# of features with q-value &le; %s: %i of %i tested).
+Matched groups of the same RBP (e.g. from different data IDs) are averaged, so each RBP counts once in the test (%i RBPs). Wilcoxon signed-rank test (two-sided, over RBPs), BH-corrected over features. Top 40 features (sorted by p-value) are shown, all features can be found in *bias_paired_stats.tsv*.
+**Median A / B** &rarr; median feature value of %s / %s datasets, **Median diff** &rarr; median paired difference (B - A, over RBPs),
+**B &gt; A** &rarr; number of RBPs with higher value in B (out of all RBPs),
+**Effect size** &rarr; matched-pairs rank-biserial correlation (-1 to 1, positive: higher in B, 1: all groups higher in B).
+
+""" %(la, lb, len(pr["gids"]), str(args.qval_thr), c_sig, len(tested), tested[0]["n_rbps"], la, lb)
+        mdtext += '<table style="max-width: 1100px; width: 100%; border-collapse: collapse; line-height: 0.8;">\n'
+        mdtext += "<thead>\n<tr>\n<th>Feature</th>\n<th>Median A</th>\n<th>Median B</th>\n<th>Median diff</th>\n<th>B &gt; A</th>\n<th>Effect size</th>\n<th>p-value</th>\n<th>q-value</th>\n</tr>\n</thead>\n<tbody>\n"
+        for d in sorted(tested, key=lambda x: (x["pval"], -abs(x["med_diff"])))[:40]:
+            mdtext += "<tr>\n<td>%s</td>\n<td>%s</td>\n<td>%s</td>\n<td>%s</td>\n<td>%i / %i</td>\n<td>%s</td>\n<td style=\"white-space: nowrap;\">%s</td>\n<td style=\"white-space: nowrap;\">%s</td>\n</tr>\n" %(
+                d["feature"], slr_fmt(d["med_a"], "%.3g"), slr_fmt(d["med_b"], "%.3g"), slr_fmt(d["med_diff"], "%.3g"),
+                d["c_b_gt_a"], d["n_rbps"], slr_fmt(d["eff_size"], "%.2f"), slr_fmt(d["pval"], "%.3g"), slr_fmt(d["qval"], "%.3g"))
+        mdtext += "</tbody>\n</table>\n\n&nbsp;\n\n"
+
+        # Per-context (data ID / method ID) consistency table.
+        ctxs = sorted({c for d in tested for c in d["strata"]})
+        if ctxs:
+            ctx_label = "data ID" if cl == "method" else "method ID"
+            top = sorted(tested, key=lambda x: (x["pval"], -abs(x["med_diff"])))[:15]
+            mdtext += """**Table:** Consistency of %s vs %s differences per %s, for the top %i features of the table above.
+For each %s, the median paired difference (B - A) over the matched groups of this %s is shown, together with the number of groups
+with higher value in B, and the Wilcoxon signed-rank test p-value (uncorrected, only if &ge; %i groups with non-zero differences).
+The pooled column gives the result over all RBPs (see table above). Differences with the same sign in all %ss indicate a consistent %s bias.
+All features can be found in *%s*.
+
+""" %(la, lb, ctx_label, len(top), ctx_label, ctx_label, args.min_pairs, ctx_label, cl,
+      "bias_paired_stats_by_%s.tsv" %("method_id" if cl == "data" else "data_id"))
+            mdtext += '<table style="max-width: 1200px; width: 100%; border-collapse: collapse; line-height: 0.8;">\n'
+            mdtext += "<thead>\n<tr>\n<th>Feature</th>\n<th>All (pooled)</th>\n"
+            for c in ctxs:
+                mdtext += "<th>%s</th>\n" %(c)
+            mdtext += "</tr>\n</thead>\n<tbody>\n"
+            for d in top:
+                mdtext += "<tr>\n<td>%s</td>\n" %(d["feature"])
+                mdtext += '<td style="white-space: nowrap;">%s (%i / %i, q = %s)</td>\n' %(slr_fmt(d["med_diff"], "%.3g"), d["c_b_gt_a"], d["n_rbps"], slr_fmt(d["qval"], "%.2g"))
+                for c in ctxs:
+                    st = d["strata"].get(c)
+                    if st:
+                        mdtext += '<td style="white-space: nowrap;">%s (%i / %i, p = %s)</td>\n' %(slr_fmt(st["med_diff"], "%.3g"), st["c_b_gt_a"], st["n"], slr_fmt(st["pval"], "%.2g"))
+                    else:
+                        mdtext += "<td>-</td>\n"
+                mdtext += "</tr>\n"
+            mdtext += "</tbody>\n</table>\n\n&nbsp;\n\n"
+
+    # Overlap section.
+    if any(pr["ol_rows"] for pr in pair_res):
+        mdtext += """
+## Site overlap: same RBP vs other RBPs ### {#bias-overlap}
+
+For each matched group, the site overlap (&ge; 1 nt, same strand, mean of both directions, i.e., %% of sites of dataset 1 overlapping
+sites of dataset 2 and vice versa) of the same RBP between the two compared %s IDs is compared to the mean overlap with other RBPs
+within the same %s ID (%s, up to %i randomly chosen other RBPs per group, averaged over both %s IDs).
+If datasets of different RBPs measured with the same %s share more sites than datasets of the same RBP measured with different %s IDs,
+the %s ID (e.g. protocol-specific background binding, common artifact regions) dominates the sites.
+Note that peak callers applied to the same reads (e.g. different peak callers for the same eCLIP data) naturally produce a high same-RBP overlap.
+
+**Table:** Site overlap summary per compared pair. Median overlaps over matched groups, # groups with same RBP &gt; other RBPs overlap,
+Wilcoxon signed-rank test p-value (paired, over RBPs, i.e., groups of the same RBP averaged). Per-group values can be found in *bias_overlap_stats.tsv*.
+
+""" %(cl, cl, ("same data ID" if not args.ignore_data_id else "any data ID") if cl == "method" else "same method ID", args.max_other, cl, cl, cl, cl)
+        mdtext += '<table style="max-width: 1000px; width: 100%; border-collapse: collapse; line-height: 0.8;">\n'
+        mdtext += "<thead>\n<tr>\n<th>%s ID A</th>\n<th>%s ID B</th>\n<th># groups</th>\n<th>Same RBP, A vs B (%%)</th>\n<th>Other RBPs, same %s (%%)</th>\n<th>Same &gt; other</th>\n<th>p-value</th>\n</tr>\n</thead>\n<tbody>\n" %(cl.capitalize(), cl.capitalize(), cl)
+        for pr in pair_res:
+            rows = [r for r in pr["ol_rows"] if r["ol_other"] is not None]
+            if not rows:
+                continue
+            c_gt = sum(1 for r in rows if r["ol_same"] > r["ol_other"])
+            mdtext += "<tr>\n<td>%s</td>\n<td>%s</td>\n<td>%i</td>\n<td>%.1f</td>\n<td>%.1f</td>\n<td>%i / %i</td>\n<td style=\"white-space: nowrap;\">%s</td>\n</tr>\n" %(
+                pr["level_a"], pr["level_b"], len(rows), 100 * float(np.median([r["ol_same"] for r in rows])),
+                100 * float(np.median([r["ol_other"] for r in rows])), c_gt, len(rows), slr_fmt(pr["ol_pval"], "%.3g"))
+        mdtext += "</tbody>\n</table>\n\n&nbsp;\n\n"
+        for pi, pr in enumerate(pair_res):
+            if not pr["ol_rows"]:
+                continue
+            ol_plot = "bias_overlap_plot.%i.plotly.html" %(pi + 1)
+            ol_plot_out = os.path.join(plots_out_folder, ol_plot)
+            c_pts = bias_create_overlap_plot(pr["ol_rows"], pr["level_a"], pr["level_b"], ol_plot_out,
+                                              include_plotlyjs=include_plotlyjs, full_html=plotly_full_html,
+                                              level_label="method" if cl == "method" else "data ID")
+            if not c_pts:
+                continue
+            mdtext += bias_embed_plot_md(args, ol_plot_out, os.path.join(plots_folder, ol_plot), 600, width=700,
+                                          plotly_embed_style=plotly_embed_style)
+            mdtext += """
+
+**Figure:** Site overlap of the same RBP between %s and %s (y-axis) vs mean overlap with other RBPs within the same %s ID (x-axis),
+one dot per matched group. Dots above the dashed diagonal: the RBP shares more sites with itself across %s IDs than with other RBPs.
+Dots near or below it: %s-specific sites dominate.
+
+&nbsp;
+
+""" %(pr["level_a"], pr["level_b"], cl, cl, cl)
+
+    md2html = markdown(mdtext, extensions=['attr_list', 'tables'])
+
+    html_head = """<!DOCTYPE html>
+<html>
+<head>
+<title>RBPBench - Method Bias Check Report</title>
+%s
+
+<style>
+    body {
+        font-family: sans-serif;
+    }
+    th, td {
+        border: 1px solid black;
+        padding: 8px;
+        text-align: center;
+    }
+    th {
+        background-color: #f2f2f2;
+    }
+    .title-container {
+        display: flex;
+        align-items: center;
+    }
+    .title-container img {
+        margin-right: 10px;
+    }
+%s
+%s
+</style>
+
+</head>
+
+<div class="title-container">
+    <img src="%s" alt="Logo" width="175">
+    <h1>Method Bias Check Report</h1>
+</div>
+
+<body>
+%s
+""" %(plotly_js_html, REPORT_LINK_CSS, toc_style_html, logo_path_html, toc_panel_html)
+
+    html_tail = """
+%s
+</body>
+</html>
+""" %(sorttable_js_html)
+
+    with open(html_out, "w") as out:
+        out.write("%s\n" %(html_head + md2html + html_tail))
+
+
 def reps_generate_html_report(args, rep_enr_rows, rep_enr_info, benchlib_path,
                               rep_unit_rows=None,
                               rep_annot_rows=None,
