@@ -5351,6 +5351,12 @@ def setup_argument_parser():
                    metavar='int',
                    default=1,
                    help="--bg-mode 3: random seed for background position selection (default: 1)")
+    p_va.add_argument("--chunk-size",
+                   dest="chunk_size",
+                   type=int,
+                   metavar='int',
+                   default=2000,
+                   help="Number of SNVs processed together in motif search (limits memory usage) (default: 2000)")
     p_va.add_argument("--top-variants",
                    dest="top_variants",
                    type=int,
@@ -28478,6 +28484,7 @@ def main_variant(args):
     assert args.top_variants >= 0, "set --top-variants expected to be >= 0"
     assert benchlib.boundary_check(args.bg_dist, 1, 1000), "set --bg-dist expected to be >= 1 and <= 1000"
     assert args.bg_n >= 1, "set --bg-n expected to be >= 1"
+    assert args.chunk_size >= 1, "set --chunk-size expected to be >= 1"
     assert benchlib.is_tool("bedtools"), "bedtools not in PATH"
 
     benchlib_path = os.path.dirname(benchlib.__file__)
@@ -28731,26 +28738,27 @@ def main_variant(args):
     type2str_dic = {"fimo": "sequence", "cm": "structure", "regex": "regex"}
 
     """
-    Search motifs in all 4 base versions of each window.
+    Motif search setup. Search is done in chunks of SNVs (--chunk-size),
+    in all 4 base versions of each window, keeping only the best hit per
+    window base version + motif overlapping the variant position.
 
     """
     bases = "ACGT"
-    all_seqs_dic = {}
-    for wins_dic in [inst_ok, bg_wins_dic]:
-        for wid, seq in wins_dic.items():
-            pol = wid2inst_dic[wid][1]
-            for b in bases:
-                # Sequence ID: window ID + genomic base (window base = complement on minus strand).
-                wb = b if pol == "+" else comp[b]
-                all_seqs_dic["%s_%s" %(wid, b)] = seq[:ext] + wb + seq[ext + 1:]
-    search_fa = os.path.join(tmp_folder, "windows.search.fa")
-    with open(search_fa, "w") as OUT:
-        for sid, seq in all_seqs_dic.items():
-            OUT.write(">%s\n%s\n" %(sid, seq))
-
-    # best[(sid, motif_id)] = [value, hit_s (0-based), hit_e]
+    # best[(sid, motif_id)] = [value, hit_s (0-based), hit_e] (current chunk).
     best = {}
     vpos = ext + 1  # 1-based variant position in windows.
+    # FIMO search on shorter windows (only positions that motifs overlapping the variant can cover).
+    fimo_ext = ext
+    if sel_seq:
+        max_w = 0
+        for m in sel_seq:
+            for line in seq_motif_blocks_dic[m]:
+                mw = re.search(r"\bw= *(\d+)", line)
+                if mw:
+                    max_w = max(max_w, int(mw.group(1)))
+        if max_w:
+            fimo_ext = min(ext, max_w - 1)
+    fimo_offset = ext - fimo_ext
 
     def add_hit(sid, motif_id, value, s1, e1, better):
         if not (s1 <= vpos <= e1):
@@ -28759,47 +28767,79 @@ def main_variant(args):
         if key not in best or better(value, best[key][0]):
             best[key] = [value, s1 - 1, e1]
 
+    fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt.txt")
+    if args.fimo_ntf_mode == 2:
+        fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt_with_introns.txt")
+    elif args.fimo_ntf_mode == 3:
+        fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.uniform.txt")
+    seq_motifs_meme = os.path.join(tmp_folder, "seq_motifs.meme")
     if sel_seq:
-        seq_motifs_meme = os.path.join(tmp_folder, "seq_motifs.meme")
-        fimo_res_tsv = os.path.join(tmp_folder, "fimo_results.tsv")
         out_str, _ = benchlib.blocks_to_meme_txt_string(seq_motif_blocks_dic, sel_seq)
         benchlib.output_string_to_file(out_str, seq_motifs_meme)
-        fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt.txt")
-        if args.fimo_ntf_mode == 2:
-            fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt_with_introns.txt")
-        elif args.fimo_ntf_mode == 3:
-            fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.uniform.txt")
-        print("Run FIMO (%i sequence motifs, %i sequences) ... " %(len(sel_seq), len(all_seqs_dic)))
-        benchlib.run_fast_fimo(search_fa, seq_motifs_meme, fimo_res_tsv,
-                               pval_thr=args.fimo_pval * args.flip_margin,
-                               nt_freqs_file=fimo_freqs_file,
-                               params="--norc --verbosity 1 --skip-matched-sequence --text --no-qvalue --no-pgc",
-                               error_check=False)
-        if os.path.exists(fimo_res_tsv):
-            for h in benchlib.read_in_fimo_results(fimo_res_tsv, seq_based=True):
-                add_hit(h.seq_name, h.motif_id, h.pval, h.seq_s, h.seq_e, lambda a, b: a < b)
+    str_motifs_cm = os.path.join(tmp_folder, "str_motifs.cm")
     if sel_str:
-        str_motifs_cm = os.path.join(tmp_folder, "str_motifs.cm")
-        cmsearch_res_txt = os.path.join(tmp_folder, "cmsearch_results.txt")
         benchlib.output_cm_blocks_to_file(str_motif_blocks_dic, sel_str, str_motifs_cm)
-        cm_t = args.cmsearch_bs - args.cm_margin
-        print("Run cmsearch (%i structure motifs, %i sequences) ... " %(len(sel_str), len(all_seqs_dic)))
-        benchlib.run_cmsearch(search_fa, str_motifs_cm, cmsearch_res_txt, error_check=False,
-                              params="-g --tformat fasta --toponly --incT %s -T %s --default" %(cm_t, cm_t))
-        if os.path.exists(cmsearch_res_txt):
-            cms_hits, _ = benchlib.read_in_cmsearch_results(cmsearch_res_txt, seq_based=True, check=False)
-            for h in cms_hits:
-                add_hit(h.seq_name, h.motif_id, h.score, h.seq_s, h.seq_e, lambda a, b: a > b)
-    if sel_regex:
-        print("Search %i database regex motifs ... " %(len(sel_regex)))
-        for h in benchlib.get_db_regex_hits(regex_motifs_dic, sel_regex, all_seqs_dic, args, seq_based=True):
-            add_hit(h.seq_name, h.motif_id, 1, h.seq_s, h.seq_e, lambda a, b: False)
+    wid2motifs_dic = {}
+
+    def search_chunk(wids):
+        """Motif search in all 4 base versions of windows wids (resets best + wid2motifs_dic)."""
+        best.clear()
+        wid2motifs_dic.clear()
+        all_seqs_dic = {}
+        for wid in wids:
+            seq = inst_ok[wid] if wid in inst_ok else bg_wins_dic[wid]
+            pol = wid2inst_dic[wid][1]
+            for b in bases:
+                # Sequence ID: window ID + genomic base (window base = complement on minus strand).
+                wb = b if pol == "+" else comp[b]
+                all_seqs_dic["%s_%s" %(wid, b)] = seq[:ext] + wb + seq[ext + 1:]
+        if sel_seq:
+            fimo_fa = os.path.join(tmp_folder, "windows.fimo.fa")
+            fimo_res_tsv = os.path.join(tmp_folder, "fimo_results.tsv")
+            with open(fimo_fa, "w") as OUT:
+                for sid, seq in all_seqs_dic.items():
+                    OUT.write(">%s\n%s\n" %(sid, seq[fimo_offset:len(seq) - fimo_offset]))
+            benchlib.run_fast_fimo(fimo_fa, seq_motifs_meme, fimo_res_tsv,
+                                   pval_thr=args.fimo_pval * args.flip_margin,
+                                   nt_freqs_file=fimo_freqs_file,
+                                   params="--norc --verbosity 1 --skip-matched-sequence --text --no-qvalue --no-pgc",
+                                   error_check=False)
+            if os.path.exists(fimo_res_tsv):
+                # Stream results (can be large), keep best hits overlapping the variant.
+                with open(fimo_res_tsv) as f:
+                    for line in f:
+                        if line.startswith("#") or line.startswith("motif_id"):
+                            continue
+                        cols = line.split("\t")
+                        if len(cols) < 8:
+                            continue
+                        add_hit(cols[2], cols[0], float(cols[7]), int(cols[3]) + fimo_offset, int(cols[4]) + fimo_offset,
+                                lambda a, b: a < b)
+                os.remove(fimo_res_tsv)
+        if sel_str or sel_regex:
+            search_fa = os.path.join(tmp_folder, "windows.search.fa")
+            with open(search_fa, "w") as OUT:
+                for sid, seq in all_seqs_dic.items():
+                    OUT.write(">%s\n%s\n" %(sid, seq))
+        if sel_str:
+            cmsearch_res_txt = os.path.join(tmp_folder, "cmsearch_results.txt")
+            cm_t = args.cmsearch_bs - args.cm_margin
+            benchlib.run_cmsearch(search_fa, str_motifs_cm, cmsearch_res_txt, error_check=False,
+                                  params="-g --tformat fasta --toponly --incT %s -T %s --default" %(cm_t, cm_t))
+            if os.path.exists(cmsearch_res_txt):
+                cms_hits, _ = benchlib.read_in_cmsearch_results(cmsearch_res_txt, seq_based=True, check=False)
+                for h in cms_hits:
+                    add_hit(h.seq_name, h.motif_id, h.score, h.seq_s, h.seq_e, lambda a, b: a > b)
+        if sel_regex:
+            for h in benchlib.get_db_regex_hits(regex_motifs_dic, sel_regex, all_seqs_dic, args, seq_based=True):
+                add_hit(h.seq_name, h.motif_id, 1, h.seq_s, h.seq_e, lambda a, b: False)
+        for (sid, m) in best:
+            wid2motifs_dic.setdefault(sid.rsplit("_", 1)[0], set()).add(m)
 
     """
     Motif + RBP states and effects.
 
     """
-    print("Determine motif loss / gain ... ")
     def mval(sid, m):
         v = best.get((sid, m))
         return v[0] if v else None
@@ -28811,11 +28851,6 @@ def main_variant(args):
     def mmargin(m):
         t = motif2type_dic[m]
         return args.flip_margin if t == "fimo" else (args.cm_margin if t == "cm" else None)
-
-    # Motifs with any hit per window (any base).
-    wid2motifs_dic = {}
-    for (sid, m) in best:
-        wid2motifs_dic.setdefault(sid.rsplit("_", 1)[0], set()).add(m)
 
     def get_unit_events(wids, ref, effect_rows=None):
         """
@@ -28889,41 +28924,60 @@ def main_variant(args):
     snv2rbp_eff_dic = {}
     effect_rows = []
     c_no_bg = 0
-    for vi in used_snvs:
-        ref, alt = snvs[vi][2], snvs[vi][3]
-        ev_dic = get_unit_events(vi2wids_dic[vi], ref, effect_rows=effect_rows)
-        no_bg = args.bg_mode == 3 and not vi2bg_dic.get(vi)
-        # Observed events.
-        for (level, key), b2ev in ev_dic.items():
-            for ev in b2ev.get(alt, set()):
-                if level == "rbp":
-                    snv2rbp_eff_dic.setdefault(vi, []).append((key, ev))
-                if not no_bg:
-                    obs_dic[level].setdefault(key, {}).setdefault(ev, 0)
-                    obs_dic[level][key][ev] += 1
-        if no_bg:
-            c_no_bg += 1  # No background positions: exclude SNV from statistics.
-            continue
-        # Expected event probabilities.
-        if args.bg_mode == 3:
-            units = vi2bg_dic.get(vi, [])
-            if not units:
+    n_chunks = (len(used_snvs) + args.chunk_size - 1) // args.chunk_size
+    n_types = []
+    if sel_seq:
+        n_types.append("FIMO (%i sequence motifs)" %(len(sel_seq)))
+    if sel_str:
+        n_types.append("cmsearch (%i structure motifs)" %(len(sel_str)))
+    if sel_regex:
+        n_types.append("regex search (%i regex motifs)" %(len(sel_regex)))
+    print("Run %s + determine motif loss / gain (%i chunk(s) of <= %i SNVs) ... " %(", ".join(n_types), n_chunks, args.chunk_size))
+    for ci in range(n_chunks):
+        chunk = used_snvs[ci * args.chunk_size:(ci + 1) * args.chunk_size]
+        chunk_wids = []
+        for vi in chunk:
+            chunk_wids += vi2wids_dic[vi]
+            for unit in vi2bg_dic.get(vi, []):
+                chunk_wids += unit
+        if n_chunks > 1:
+            print("Chunk %i/%i (%i SNVs, %i windows) ... " %(ci + 1, n_chunks, len(chunk), len(chunk_wids)))
+        search_chunk(chunk_wids)
+        for vi in chunk:
+            ref, alt = snvs[vi][2], snvs[vi][3]
+            ev_dic = get_unit_events(vi2wids_dic[vi], ref, effect_rows=effect_rows)
+            no_bg = args.bg_mode == 3 and not vi2bg_dic.get(vi)
+            # Observed events.
+            for (level, key), b2ev in ev_dic.items():
+                for ev in b2ev.get(alt, set()):
+                    if level == "rbp":
+                        snv2rbp_eff_dic.setdefault(vi, []).append((key, ev))
+                    if not no_bg:
+                        obs_dic[level].setdefault(key, {}).setdefault(ev, 0)
+                        obs_dic[level][key][ev] += 1
+            if no_bg:
+                c_no_bg += 1  # No background positions: exclude SNV from statistics.
                 continue
-            unit_evs = [get_unit_events(u, ref) for u in units]
-        else:
-            unit_evs = [ev_dic]
-        keys = set()
-        for ued in unit_evs:
-            keys |= set(ued)
-        for (level, key) in keys:
-            for ev in ["loss", "gain"]:
-                p = 0.0
-                for ued in unit_evs:
-                    b2ev = ued.get((level, key), {})
-                    p += sum(spec[ref][b] for b in b2ev if ev in b2ev[b])
-                p /= len(unit_evs)
-                if p > 0:
-                    exp_ps_dic[level].setdefault(key, {}).setdefault(ev, []).append(min(1.0, p))
+            # Expected event probabilities.
+            if args.bg_mode == 3:
+                units = vi2bg_dic.get(vi, [])
+                if not units:
+                    continue
+                unit_evs = [get_unit_events(u, ref) for u in units]
+            else:
+                unit_evs = [ev_dic]
+            keys = set()
+            for ued in unit_evs:
+                keys |= set(ued)
+            for (level, key) in keys:
+                for ev in ["loss", "gain"]:
+                    p = 0.0
+                    for ued in unit_evs:
+                        b2ev = ued.get((level, key), {})
+                        p += sum(spec[ref][b] for b in b2ev if ev in b2ev[b])
+                    p /= len(unit_evs)
+                    if p > 0:
+                        exp_ps_dic[level].setdefault(key, {}).setdefault(ev, []).append(min(1.0, p))
     if c_no_bg:
         print("# SNVs without background positions (excluded from statistics): %i" %(c_no_bg))
         input_rows.append(["SNVs without background positions (excluded from statistics)", c_no_bg])
