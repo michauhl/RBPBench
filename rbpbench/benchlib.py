@@ -28767,7 +28767,46 @@ def variant_event_stats(obs_dic, exp_ps_dic, ids, label_key="rbp_id", bg_k=None)
 
 ################################################################################
 
+def variant_compare_sets(cnt_fg, n_fg, cnt_bg, n_bg, oe_fg, oe_bg, label_key="rbp_id"):
+    """
+    Compare event rates (% SNVs with motif loss / gain) between two SNV sets
+    (--vcf vs --bg-vcf) per ID (RBP or motif) and event, with Fisher's exact
+    test (two-sided) and Benjamini-Hochberg correction.
+    cnt_fg / cnt_bg: (id, event) -> # SNVs with event, n_fg / n_bg: # SNVs.
+    oe_fg / oe_bg: (id, event) -> log2 observed / expected ratio of each set.
+    c_obs / c_exp: observed --vcf count and count expected from --bg-vcf rate
+    (for plotting).
+
+    >>> rows = variant_compare_sets({("R1", "loss"): 30}, 100, {("R1", "loss"): 10}, 100, {}, {})
+    >>> r = rows[0]
+    >>> r["rbp_id"], r["event"], r["c_exp"], round(r["log2_ratio"], 3), round(r["pval"], 5)
+    ('R1', 'loss', 10.0, 1.538, 0.00065)
+
+    """
+    rows = []
+    for key, ev in sorted(set(cnt_fg) | set(cnt_bg)):
+        a = cnt_fg.get((key, ev), 0)
+        c = cnt_bg.get((key, ev), 0)
+        lr, pval = diff_fisher(a, n_fg, c, n_bg)
+        if pval is None:
+            continue
+        rows.append({label_key: key, "event": ev, "c_fg": a, "c_bg": c,
+                     "perc_fg": 100 * a / n_fg, "perc_bg": 100 * c / n_bg,
+                     "c_obs": a, "c_exp": c / n_bg * n_fg,
+                     "log2_ratio": lr, "pval": pval, "qval": None,
+                     "oe_fg": oe_fg.get((key, ev)), "oe_bg": oe_bg.get((key, ev))})
+    qvals = bh_qvals([r["pval"] for r in rows])
+    for r, q in zip(rows, qvals):
+        r["qval"] = q
+    rows.sort(key=lambda r: r["pval"])
+    return rows
+
+
+################################################################################
+
 def variant_create_volcano_plot(rows, label_key, out_html, qval_thr=0.05, max_labels=15,
+                                x_title="log2 ratio (observed / expected variants with event)",
+                                obs_label="observed", exp_label="expected",
                                 include_plotlyjs="cdn", full_html=False):
     """
     Volcano plot of observed vs expected motif loss / gain counts
@@ -28790,8 +28829,8 @@ def variant_create_volcano_plot(rows, label_key, out_html, qval_thr=0.05, max_la
         fig.add_trace(go.Scatter(x=[r["log2_ratio"] for r in sub], y=[nlp(r["pval"]) for r in sub],
                                  mode="markers", name=name,
                                  marker=dict(size=8, color=color, opacity=0.8, line=dict(width=1, color="white")),
-                                 text=["%s (%s)<br>observed: %i<br>expected: %.1f<br>log2 ratio: %.2f<br>q-value: %s" %(
-                                     r[label_key], r["event"], r["c_obs"], r["c_exp"], r["log2_ratio"], slr_fmt(r["qval"], "%.3g")) for r in sub],
+                                 text=["%s (%s)<br>%s: %i<br>%s: %.1f<br>log2 ratio: %.2f<br>q-value: %s" %(
+                                     r[label_key], r["event"], obs_label, r["c_obs"], exp_label, r["c_exp"], r["log2_ratio"], slr_fmt(r["qval"], "%.3g")) for r in sub],
                                  hovertemplate="%{text}<extra></extra>"))
     top = sorted([r for r in rows if r["qval"] < qval_thr], key=lambda r: r["pval"])[:max_labels]
     for r in top:
@@ -28799,7 +28838,7 @@ def variant_create_volcano_plot(rows, label_key, out_html, qval_thr=0.05, max_la
                            yshift=10, font=dict(size=11, color="#333333"))
     fig.update_layout(**bias_plotly_layout_defaults())
     fig.update_layout(legend=dict(orientation="h", y=1.1))
-    fig.update_xaxes(title="log2 ratio (observed / expected variants with event)", showgrid=True, gridcolor="#eeeeee",
+    fig.update_xaxes(title=x_title, showgrid=True, gridcolor="#eeeeee",
                      zeroline=True, zerolinecolor="#9e9e9e")
     fig.update_yaxes(title="-log10(p-value)", showgrid=True, gridcolor="#eeeeee")
     bias_write_plotly(fig, out_html, include_plotlyjs=include_plotlyjs, full_html=full_html)
@@ -28960,10 +28999,13 @@ List of available statistics and plots generated
 by RBPBench (%s, rbpbench variant):
 
 - [Input variants](#var-input)
-- [RBP motif loss and gain](#var-rbps)
+""" %(version_str)
+    if res.get("res_bg"):
+        mdtext += "- [Comparison with background SNVs](#var-compare)\n"
+    mdtext += """- [RBP motif loss and gain](#var-rbps)
 - [Single motif loss and gain](#var-motifs)
 - [Top variants](#var-top)
-""" %(version_str)
+"""
     if res["annot_rows"]:
         mdtext += "- [Region annotations](#var-regions)\n"
     mdtext += "\n"
@@ -28987,6 +29029,56 @@ by RBPBench (%s, rbpbench variant):
 """ %("uniform, --bg-mode 2" if args.bg_mode == 2 else "estimated from the input SNVs, --bg-mode %i" %(args.bg_mode))
     mdtext += diff_html_table(["Substitution", "Probability given ref base"], sp_rows, max_width=500)
     mdtext += "\n\n&nbsp;\n\n"
+
+    res_bg = res.get("res_bg")
+    if res_bg:
+        fg_id, bg_id = escape(args.vcf_id), escape(args.bg_vcf_id)
+        mdtext += """**Table:** Background (control) SNV numbers (%s, --bg-vcf), analyzed in the same way. %s
+
+""" %(bg_id, res_bg["strand_info"])
+        mdtext += diff_html_table(["Description", "Count"], res_bg["input_rows"], max_width=700)
+        mdtext += "\n\n&nbsp;\n\n"
+        mdtext += """
+## Comparison with background SNVs ### {#var-compare}
+
+"""
+        cr = res["compare_rbp_rows"]
+        if cr:
+            cv_plot = "variant_compare_volcano.plotly.html"
+            cv_plot_out = os.path.join(plots_out_folder, cv_plot)
+            variant_create_volcano_plot(cr, "rbp_id", cv_plot_out, qval_thr=qthr,
+                                        x_title="log2 ratio (%% %s / %% %s with event)" %(args.vcf_id, args.bg_vcf_id),
+                                        obs_label="# " + args.vcf_id, exp_label="# expected from " + args.bg_vcf_id + " rate",
+                                        include_plotlyjs=include_plotlyjs, full_html=plotly_full_html)
+            mdtext += bias_embed_plot_md(args, cv_plot_out, os.path.join(plots_folder, cv_plot), 550, width=900,
+                                         plotly_embed_style=plotly_embed_style)
+            c_sig = sum(1 for r in cr if r["qval"] < qthr)
+            mdtext += """
+
+**Figure:** Motif loss and gain rates per RBP, %s (%i SNVs) vs %s (%i SNVs).
+x-axis: shrunk log2 ratio of the percentage of SNVs with the event, y-axis: -log10 p-value (Fisher's exact test, two-sided).
+%i RBP events with significantly different rates (q-value < %s). Both sets are restricted to the same --in sites (if given),
+but positional differences within regions (e.g. distance to splice sites) are not controlled for.
+
+&nbsp;
+
+""" %(fg_id, res["n_fg"], bg_id, res["n_bg"], c_sig, str(qthr))
+            max_rows = 40
+            rows_ll = [[r["rbp_id"], r["event"], r["c_fg"], "%.2f" %(r["perc_fg"]), r["c_bg"], "%.2f" %(r["perc_bg"]), "%.2f" %(r["log2_ratio"]),
+                        slr_fmt_pval(r["pval"]), slr_fmt(r["qval"], "%.3g"), slr_fmt(r["oe_fg"], "%.2f"), slr_fmt(r["oe_bg"], "%.2f")] for r in cr[:max_rows]]
+            mdtext += "**Table:** RBP motif loss and gain rates, %s vs %s (top %i of %i tests by p-value, all in *variant_compare_rbp_stats.tsv*, single motifs in *variant_compare_motif_stats.tsv*).\n\n" %(fg_id, bg_id, len(rows_ll), len(cr))
+            mdtext += diff_html_table(["RBP ID", "Event", "# %s" %(fg_id), "%% %s" %(fg_id), "# %s" %(bg_id), "%% %s" %(bg_id), "log2 ratio", "p-value", "q-value",
+                                       "log2 obs/exp %s" %(fg_id), "log2 obs/exp %s" %(bg_id)], rows_ll, max_width=1300)
+            mdtext += """
+
+**log2 ratio** &rarr; shrunk log2 ratio of the percentage of SNVs with the event (%s vs %s).
+**log2 obs/exp** &rarr; log2 ratio of observed vs expected numbers of each set compared to its own background (--bg-mode, see next section).
+
+&nbsp;
+
+""" %(fg_id, bg_id)
+        else:
+            mdtext += "No motif loss or gain events in either SNV set.\n\n&nbsp;\n\n"
 
     if args.bg_mode == 3:
         exp_txt = """**Expected** numbers (--bg-mode 3) are the sum over variants of the probability that a nearby position

@@ -1292,14 +1292,18 @@ by default (`--bg-mode 3`), nearby positions with the same reference base (withi
 mutated to alternative bases drawn from the substitution spectrum of the input SNVs, i.e., testing whether the SNVs change motifs 
 more often than nearby positions (e.g. because they are enriched in motifs). `--bg-mode 1` instead uses the other two alternative bases at 
 the same positions, testing whether the observed alleles change motifs more than other alleles at the same positions (allele-specific effect). 
+A second SNV set can be given as control (`--bg-vcf`, e.g. benign variants as control for pathogenic variants). It is analyzed in the same way 
+(same `--in` sites and settings), and loss / gain rates (% SNVs with event) of each RBP and motif are compared between the two sets (Fisher's exact test). 
+Note that this controls for regions (via `--in`), but not for positional differences within regions (provide matched SNV sets for this). 
 Outputs are tables of variant motif effects, RBP effects, and RBP + motif loss / gain statistics, as well as an HTML report. SNVs are processed in chunks (`--chunk-size`) to limit memory usage. 
 
 **Example: ClinVar splice region variants.** ClinVar SNVs (GRCh38, >= 1 star) in intron flanks next to 5' splice sites 
-(intron positions +3 to +50 of MANE Select transcripts, see `datasets/clinvar/`) were checked (`--in` = flank regions). 
-Pathogenic / likely pathogenic SNVs (1,809) destroyed motifs of the U5 snRNP / 5' splice site proteins much more often than nearby 
-flank positions (PRPF8: 510 observed vs 34 expected, EFTUD2: 309 vs 22, PPIG: 366 vs 31, q < 1e-100), while benign / likely benign SNVs 
-(10,000 sampled) did so less often than expected (PRPF8: 81 vs 239, EFTUD2: 43 vs 115, q < 1e-8), in line with benign variants avoiding 
-the 5' splice site consensus. Note that this also reflects the positions of the variants within the flanks (pathogenic variants cluster at positions +3 to +6). 
+(intron positions +3 to +50 of MANE Select transcripts, see `datasets/clinvar/`) were compared, pathogenic / likely pathogenic (1,809 SNVs, `--vcf`) 
+vs benign / likely benign (10,000 sampled, `--bg-vcf`), with `--in` = flank regions. Pathogenic SNVs much more often destroyed motifs of the 
+U5 snRNP / 5' splice site proteins (PRPF8: 28.2% vs 0.8% of SNVs, EFTUD2: 17.1% vs 0.4%, PPIG: 20.2% vs 0.8%, q < 1e-200). Compared to nearby flank 
+positions (`--bg-mode 3`), these losses were enriched in pathogenic SNVs (PRPF8: 510 observed vs 34 expected) and depleted in benign SNVs (81 vs 239), 
+in line with benign variants avoiding the 5' splice site consensus. Note that this also reflects the positions of the variants within the flanks 
+(pathogenic variants cluster at positions +3 to +6). 
 As a calibration check, 5,968 random SNVs inside RBFOX2 eCLIP sites gave no significant RBP (all q > 0.05). 
 
 ##### Additional motif search modes

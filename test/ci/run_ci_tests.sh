@@ -487,6 +487,13 @@ grep -q "RBFOX2" variant_out/variant_rbp_stats.tsv || { echo "ERROR: no RBFOX2 s
 grep -v "^#" variant_test.vcf | awk 'BEGIN{OFS="\t"} {print $1,$2,$4,$5}' > variant_test.tsv
 rbpbench variant --vcf variant_test.tsv --genome "${GENOME}" --rbps RBFOX2 PUM1 --bg-mode 1 --out variant_bg1_out
 check_file variant_bg1_out/report.rbpbench_variant.html
+# Background SNV set (--bg-vcf): alt = previous base in ACGT order.
+grep -v "^#" variant_test.vcf | awk 'BEGIN{OFS="\t"; p["A"]="T"; p["C"]="A"; p["G"]="C"; p["T"]="G"} {print $1,$2,$4,p[$4]}' > variant_test_bg.tsv
+rbpbench variant --vcf variant_test.vcf --bg-vcf variant_test_bg.tsv --vcf-id set1 --bg-vcf-id set2 --in variant_sites.bed \
+    --genome "${GENOME}" --rbps RBFOX2 PUM1 --chunk-size 300 --out variant_bgvcf_out
+check_file variant_bgvcf_out/variant_compare_rbp_stats.tsv
+check_file variant_bgvcf_out/variant_rbp_stats.bg_vcf.tsv
+grep -q "Comparison with background SNVs" variant_bgvcf_out/report.rbpbench_variant.html || { echo "ERROR: --bg-vcf comparison missing in variant report"; exit 1; }
 
 echo ""
 echo "ALL CI TESTS PASSED"
