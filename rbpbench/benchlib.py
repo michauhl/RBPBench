@@ -27607,6 +27607,814 @@ def bias_create_overlap_plot(ol_rows, level_a, level_b, out_html,
 
 ################################################################################
 
+DIFF_COLORS = {"lost": "#d1495b", "gained": "#2e86ab", "shared": "#9e9e9e"}
+
+
+def diff_read_sites(in_bed, chr_len_dic, score_col=5):
+    """
+    Read sites from BED (6-column) into list of [chr_id, s, e, strand, score]
+    (0-based start), keeping only sites on chromosomes in chr_len_dic,
+    with valid coordinates, removing duplicates. Score from BED column
+    score_col (1-based, 0.0 if missing or not numeric).
+
+    """
+    sites = []
+    seen_dic = {}
+    with open(in_bed) as f:
+        for line in f:
+            if line.startswith("#") or line.startswith("track") or line.startswith("browser"):
+                continue
+            cols = line.strip().split("\t")
+            if len(cols) < 6:
+                continue
+            chr_id = cols[0]
+            if chr_id not in chr_len_dic:
+                continue
+            s = int(cols[1])
+            e = int(cols[2])
+            pol = cols[5]
+            if pol not in ["+", "-"] or s < 0 or e <= s or e > chr_len_dic[chr_id]:
+                continue
+            key = "%s:%i-%i(%s)" %(chr_id, s, e, pol)
+            if key in seen_dic:
+                continue
+            seen_dic[key] = 1
+            sc = 0.0
+            if len(cols) >= score_col:
+                try:
+                    sc = float(cols[score_col - 1])
+                except ValueError:
+                    sc = 0.0
+            sites.append([chr_id, s, e, pol, sc])
+    return sites
+
+
+################################################################################
+
+def diff_site_center(s, e, pol):
+    """
+    Center position (0-based) of site (strand-aware, upstream of the two
+    middle positions for even lengths, as bias_get_center_window()).
+
+    >>> diff_site_center(10, 20, "+"), diff_site_center(10, 20, "-"), diff_site_center(10, 11, "+")
+    (14, 15, 10)
+
+    """
+    l = e - s
+    if pol == "+":
+        return s + (l - 1) // 2
+    return e - 1 - (l - 1) // 2
+
+
+################################################################################
+
+def diff_centers_dic(sites_ll):
+    """
+    Site center positions per chromosome + strand (sorted numpy arrays),
+    over one or more site lists.
+
+    >>> d = diff_centers_dic([[["chr1", 10, 20, "+", 0]], [["chr1", 0, 3, "+", 0], ["chr1", 5, 6, "-", 0]]])
+    >>> d[("chr1", "+")].tolist(), d[("chr1", "-")].tolist()
+    ([1, 14], [5])
+
+    """
+    tmp_dic = {}
+    for sites in sites_ll:
+        for chr_id, s, e, pol, _ in sites:
+            tmp_dic.setdefault((chr_id, pol), []).append(diff_site_center(s, e, pol))
+    return {k: np.array(sorted(v), dtype=np.int64) for k, v in tmp_dic.items()}
+
+
+################################################################################
+
+def diff_has_close(sites, centers_dic, max_dist):
+    """
+    For each site, check if a center in centers_dic (same chromosome +
+    strand) is within max_dist of the site center. Return boolean list.
+
+    >>> cd = diff_centers_dic([[["chr1", 100, 101, "+", 0]]])
+    >>> diff_has_close([["chr1", 140, 141, "+", 0], ["chr1", 200, 201, "+", 0], ["chr1", 100, 101, "-", 0]], cd, 50)
+    [True, False, False]
+
+    """
+    res = []
+    for chr_id, s, e, pol, _ in sites:
+        arr = centers_dic.get((chr_id, pol))
+        if arr is None or not len(arr):
+            res.append(False)
+            continue
+        c = diff_site_center(s, e, pol)
+        i = np.searchsorted(arr, c - max_dist, "left")
+        res.append(bool(i < len(arr) and arr[i] <= c + max_dist))
+    return res
+
+
+################################################################################
+
+def diff_get_condition_sites(reps_sites_ll, max_dist=50, min_reps=1, top_n=None):
+    """
+    Get reproducible sites of one condition. Reference = first replicate;
+    a reference site is kept if >= min_reps replicates (including the
+    reference) have a site within max_dist (center distance, same strand).
+    Afterwards, keep top_n sites by score (None: all).
+
+    >>> r1 = [["chr1", 100, 101, "+", 5.0], ["chr1", 500, 501, "+", 9.0], ["chr1", 900, 901, "+", 1.0]]
+    >>> r2 = [["chr1", 110, 111, "+", 1.0], ["chr1", 905, 906, "+", 1.0]]
+    >>> [s[1] for s in diff_get_condition_sites([r1, r2], min_reps=2)]
+    [100, 900]
+    >>> [s[1] for s in diff_get_condition_sites([r1, r2], min_reps=1, top_n=2)]
+    [500, 100]
+
+    """
+    assert reps_sites_ll, "no replicates given"
+    ref = reps_sites_ll[0]
+    if min_reps > 1 and len(reps_sites_ll) > 1:
+        c_reps = np.ones(len(ref), dtype=np.int64)
+        for rep in reps_sites_ll[1:]:
+            c_reps += np.array(diff_has_close(ref, diff_centers_dic([rep]), max_dist), dtype=np.int64)
+        ref = [site for site, c in zip(ref, c_reps) if c >= min_reps]
+    if top_n is not None and len(ref) > top_n:
+        ref = sorted(ref, key=lambda x: -x[4])[:top_n]
+    return ref
+
+
+################################################################################
+
+def diff_fisher(a, n1, c, n2):
+    """
+    Fisher's exact test (two-sided) of proportions a / n1 vs c / n2.
+    Returns (shrunk log2 ratio of proportions, p-value).
+
+    >>> l2, p = diff_fisher(30, 100, 10, 100)
+    >>> round(l2, 3), round(p, 5)
+    (1.538, 0.00065)
+
+    """
+    if n1 == 0 or n2 == 0:
+        return 0.0, None
+    p = float(fisher_exact([[a, n1 - a], [c, n2 - c]], alternative="two-sided")[1])
+    return float(calc_shrunk_log2_enrichment(a, n1, c, n2)), p
+
+
+################################################################################
+
+def diff_region_stats(class2annots_dic, annots):
+    """
+    Region annotation shift between lost and gained sites (Fisher test per
+    annotation, lost vs gained, BH q-values over annotations).
+    class2annots_dic: class ("lost", "gained", "shared_a", "shared_b") ->
+    list of annotations (one per site).
+
+    >>> d = {"lost": ["intron"] * 8 + ["CDS"] * 2, "gained": ["intron"] * 2 + ["CDS"] * 8, "shared_a": ["CDS"], "shared_b": ["CDS"]}
+    >>> rows = diff_region_stats(d, ["intron", "CDS"])
+    >>> [(r["annot"], r["perc_lost"], r["perc_gained"]) for r in rows]
+    [('intron', 80.0, 20.0), ('CDS', 20.0, 80.0)]
+
+    """
+    rows = []
+    n_dic = {cl: len(class2annots_dic.get(cl, [])) for cl in ["lost", "gained", "shared_a", "shared_b"]}
+    for annot in annots:
+        c_dic = {cl: sum(1 for a in class2annots_dic.get(cl, []) if a == annot) for cl in n_dic}
+        r = {"annot": annot}
+        for cl in n_dic:
+            r["c_" + cl] = c_dic[cl]
+            r["perc_" + cl] = 100 * c_dic[cl] / n_dic[cl] if n_dic[cl] else 0.0
+        r["log2_ratio"], r["pval"] = diff_fisher(c_dic["gained"], n_dic["gained"], c_dic["lost"], n_dic["lost"])
+        rows.append(r)
+    qvals = bh_qvals([r["pval"] if r["pval"] is not None else np.nan for r in rows])
+    for r, q in zip(rows, qvals):
+        r["qval"] = None if np.isnan(q) else float(q)
+    return rows
+
+
+################################################################################
+
+def diff_site_seq_features(seq):
+    """
+    Per-site composition features (% A, C, G, T, GC, soft-masked nt) of
+    window sequence (soft-masked = lowercase).
+
+    >>> f = diff_site_seq_features("ACgtNN")
+    >>> f["% GC"], f["% T"], round(f["% soft-masked nt"], 2)
+    (50.0, 25.0, 33.33)
+
+    """
+    feat_dic = {}
+    l = len(seq)
+    up = seq.upper()
+    c_acgt = sum(up.count(nt) for nt in "ACGT")
+    for nt in "ACGT":
+        feat_dic["% " + nt] = 100 * up.count(nt) / c_acgt if c_acgt else 0.0
+    feat_dic["% GC"] = feat_dic["% C"] + feat_dic["% G"]
+    feat_dic["% soft-masked nt"] = 100 * sum(1 for x in seq if x.islower()) / l if l else 0.0
+    return feat_dic
+
+
+################################################################################
+
+def diff_comp_stats(class2seqs_dic, feats):
+    """
+    Composition shift between lost and gained sites: per feature median in
+    each class, Mann-Whitney U test lost vs gained (two-sided), BH q-values.
+
+    """
+    rows = []
+    class2feats_dic = {}
+    for cl, seqs in class2seqs_dic.items():
+        class2feats_dic[cl] = [diff_site_seq_features(s) for s in seqs]
+    for f in feats:
+        r = {"feature": f}
+        vals_dic = {}
+        for cl in ["lost", "gained", "shared_a", "shared_b"]:
+            vals = [d[f] for d in class2feats_dic.get(cl, [])]
+            vals_dic[cl] = vals
+            r["med_" + cl] = float(np.median(vals)) if vals else None
+            r["mean_" + cl] = float(np.mean(vals)) if vals else None
+        r["pval"] = None
+        if len(vals_dic["lost"]) >= 2 and len(vals_dic["gained"]) >= 2:
+            if np.std(vals_dic["lost"] + vals_dic["gained"]) > 0:
+                r["pval"] = float(mannwhitneyu(vals_dic["gained"], vals_dic["lost"], alternative="two-sided")[1])
+            else:
+                r["pval"] = 1.0
+        r["mean_diff"] = (r["mean_gained"] - r["mean_lost"]) if r["mean_gained"] is not None and r["mean_lost"] is not None else None
+        rows.append(r)
+    qvals = bh_qvals([r["pval"] if r["pval"] is not None else np.nan for r in rows])
+    for r, q in zip(rows, qvals):
+        r["qval"] = None if np.isnan(q) else float(q)
+    return rows
+
+
+################################################################################
+
+def diff_kmer_stats(class2seqs_dic, k=5, min_sites=5):
+    """
+    K-mer presence shift between lost and gained sites: for each k-mer
+    (DNA, upper case), # sites containing it in lost / gained windows,
+    Fisher test, BH q-values (over k-mers present in >= min_sites sites).
+
+    >>> d = {"lost": ["AAAAA"] * 10, "gained": ["CCCCC"] * 10}
+    >>> rows = diff_kmer_stats(d, k=5, min_sites=5)
+    >>> [(r["kmer"], r["c_lost"], r["c_gained"]) for r in rows]
+    [('AAAAA', 10, 0), ('CCCCC', 0, 10)]
+
+    """
+    def site_kmers(seq):
+        s = seq.upper()
+        return {s[i:i + k] for i in range(len(s) - k + 1) if "N" not in s[i:i + k]}
+    cnt_dic = {"lost": {}, "gained": {}}
+    n_dic = {}
+    for cl in cnt_dic:
+        seqs = class2seqs_dic.get(cl, [])
+        n_dic[cl] = len(seqs)
+        for seq in seqs:
+            for km in site_kmers(seq):
+                cnt_dic[cl][km] = cnt_dic[cl].get(km, 0) + 1
+    kmers = sorted(set(cnt_dic["lost"]) | set(cnt_dic["gained"]))
+    rows = []
+    for km in kmers:
+        cl_, cg = cnt_dic["lost"].get(km, 0), cnt_dic["gained"].get(km, 0)
+        if cl_ + cg < min_sites:
+            continue
+        l2, p = diff_fisher(cg, n_dic["gained"], cl_, n_dic["lost"])
+        rows.append({"kmer": km, "c_lost": cl_, "c_gained": cg,
+                     "perc_lost": 100 * cl_ / n_dic["lost"] if n_dic["lost"] else 0.0,
+                     "perc_gained": 100 * cg / n_dic["gained"] if n_dic["gained"] else 0.0,
+                     "log2_ratio": l2, "pval": p})
+    qvals = bh_qvals([r["pval"] if r["pval"] is not None else np.nan for r in rows])
+    for r, q in zip(rows, qvals):
+        r["qval"] = None if np.isnan(q) else float(q)
+    return rows
+
+
+################################################################################
+
+def diff_motif_stats(class2hits_dic, class2n_dic, motif_ids, motif2rbp_dic):
+    """
+    Motif shift between lost and gained sites: for each motif (and each RBP,
+    i.e., any of its motifs), # sites with >= 1 hit in lost / gained /
+    shared windows, Fisher test lost vs gained, BH q-values (motif level
+    and RBP level separately).
+    class2hits_dic: class -> motif ID -> set of site IDs with hit.
+
+    >>> h = {"lost": {"M1": {1, 2, 3}}, "gained": {"M1": {1}}, "shared_a": {}, "shared_b": {}}
+    >>> n = {"lost": 10, "gained": 10, "shared_a": 5, "shared_b": 5}
+    >>> m_rows, r_rows = diff_motif_stats(h, n, ["M1"], {"M1": "R1"})
+    >>> m_rows[0]["c_lost"], m_rows[0]["c_gained"], r_rows[0]["rbp_id"]
+    (3, 1, 'R1')
+
+    """
+    def make_row(key, sets_dic):
+        r = {"id": key}
+        for cl in ["lost", "gained", "shared_a", "shared_b"]:
+            c = len(sets_dic.get(cl, set()))
+            r["c_" + cl] = c
+            r["perc_" + cl] = 100 * c / class2n_dic[cl] if class2n_dic.get(cl) else 0.0
+        r["log2_ratio"], r["pval"] = diff_fisher(r["c_gained"], class2n_dic["gained"], r["c_lost"], class2n_dic["lost"])
+        return r
+
+    m_rows = []
+    rbp2sets_dic = {}
+    for mid in motif_ids:
+        sets_dic = {cl: class2hits_dic.get(cl, {}).get(mid, set()) for cl in ["lost", "gained", "shared_a", "shared_b"]}
+        r = make_row(mid, sets_dic)
+        r["motif_id"] = mid
+        r["rbp_id"] = motif2rbp_dic.get(mid, "-")
+        m_rows.append(r)
+        rd = rbp2sets_dic.setdefault(r["rbp_id"], {cl: set() for cl in sets_dic})
+        for cl in sets_dic:
+            rd[cl] |= sets_dic[cl]
+    r_rows = []
+    for rbp_id in sorted(rbp2sets_dic):
+        r = make_row(rbp_id, rbp2sets_dic[rbp_id])
+        r["rbp_id"] = rbp_id
+        r["c_motifs"] = sum(1 for m in m_rows if m["rbp_id"] == rbp_id)
+        r_rows.append(r)
+    for rows in [m_rows, r_rows]:
+        qvals = bh_qvals([r["pval"] if r["pval"] is not None else np.nan for r in rows])
+        for r, q in zip(rows, qvals):
+            r["qval"] = None if np.isnan(q) else float(q)
+    return m_rows, r_rows
+
+
+################################################################################
+
+def diff_gene_stats(gene2counts_dic, c_a_all, c_b_all, min_gene_sites=5):
+    """
+    Gene-level change: for each gene with >= min_gene_sites sites (A + B),
+    binomial test (two-sided) of # A sites given A + B sites, with expected
+    fraction c_a_all / (c_a_all + c_b_all) (i.e., corrected for overall
+    site number differences). BH q-values over tested genes.
+
+    >>> rows = diff_gene_stats({"g1": [20, 0], "g2": [5, 5], "g3": [1, 1]}, 100, 100)
+    >>> [(r["gene_id"], r["c_a"], r["c_b"], r["qval"] < 0.05) for r in rows]
+    [('g1', 20, 0, True), ('g2', 5, 5, False)]
+
+    """
+    rows = []
+    n_all = c_a_all + c_b_all
+    if not n_all:
+        return rows
+    p0 = c_a_all / n_all
+    for gid, (ca, cb) in gene2counts_dic.items():
+        if ca + cb < min_gene_sites:
+            continue
+        p = float(binomtest(ca, ca + cb, p0, alternative="two-sided").pvalue)
+        exp_a = (ca + cb) * p0
+        rows.append({"gene_id": gid, "c_a": ca, "c_b": cb,
+                     "log2_ratio": float(np.log2((cb + 0.5) / ((ca + cb) * (1 - p0) + 0.5)) - np.log2((ca + 0.5) / (exp_a + 0.5))),
+                     "pval": p})
+    qvals = bh_qvals([r["pval"] for r in rows])
+    for r, q in zip(rows, qvals):
+        r["qval"] = float(q)
+    rows.sort(key=lambda x: (x["pval"], -abs(x["log2_ratio"])))
+    return rows
+
+
+################################################################################
+
+def diff_create_class_plot(class_counts, a_id, b_id, out_html,
+                           include_plotlyjs="cdn", full_html=False):
+    """
+    Bar plot of site classes (lost, shared, gained) per condition.
+
+    """
+    import plotly.graph_objects as go
+    fig = go.Figure()
+    cats = [a_id, b_id]
+    fig.add_trace(go.Bar(name="shared", x=cats, y=[class_counts["shared_a"], class_counts["shared_b"]],
+                         marker_color=DIFF_COLORS["shared"],
+                         hovertemplate="%{x}: %{y} shared sites<extra></extra>"))
+    fig.add_trace(go.Bar(name="lost (%s only)" %(a_id), x=cats, y=[class_counts["lost"], 0],
+                         marker_color=DIFF_COLORS["lost"],
+                         hovertemplate="%{x}: %{y} lost sites<extra></extra>"))
+    fig.add_trace(go.Bar(name="gained (%s only)" %(b_id), x=cats, y=[0, class_counts["gained"]],
+                         marker_color=DIFF_COLORS["gained"],
+                         hovertemplate="%{x}: %{y} gained sites<extra></extra>"))
+    fig.update_layout(barmode="stack", **bias_plotly_layout_defaults())
+    fig.update_layout(legend=dict(orientation="h", y=1.1), bargap=0.5)
+    fig.update_xaxes(title="Condition")
+    fig.update_yaxes(title="# sites", showgrid=True, gridcolor="#eeeeee")
+    bias_write_plotly(fig, out_html, include_plotlyjs=include_plotlyjs, full_html=full_html)
+
+
+################################################################################
+
+def diff_create_region_plot(region_rows, out_html,
+                            include_plotlyjs="cdn", full_html=False):
+    """
+    Grouped bar plot: % sites per region annotation for lost, shared (A),
+    gained sites.
+
+    """
+    import plotly.graph_objects as go
+    rows = [r for r in region_rows if max(r["perc_lost"], r["perc_gained"], r["perc_shared_a"]) >= 0.5]
+    if not rows:
+        return 0
+    x = [r["annot"] for r in rows]
+    fig = go.Figure()
+    for cl, key, name in [("lost", "lost", "lost"), ("shared", "shared_a", "shared"), ("gained", "gained", "gained")]:
+        fig.add_trace(go.Bar(name=name, x=x, y=[r["perc_" + key] for r in rows], marker_color=DIFF_COLORS[cl],
+                             customdata=[[r["c_" + key], slr_fmt(r["qval"], "%.3g")] for r in rows],
+                             hovertemplate="%{x}<br>" + name + ": %{y:.1f}% (%{customdata[0]} sites)<br>q-value (lost vs gained): %{customdata[1]}<extra></extra>"))
+    fig.update_layout(barmode="group", **bias_plotly_layout_defaults())
+    fig.update_layout(legend=dict(orientation="h", y=1.1), bargap=0.25, bargroupgap=0.05)
+    fig.update_yaxes(title="% sites (site centers)", showgrid=True, gridcolor="#eeeeee")
+    bias_write_plotly(fig, out_html, include_plotlyjs=include_plotlyjs, full_html=full_html)
+    return len(rows)
+
+
+################################################################################
+
+def diff_create_volcano_plot(rows, label_key, out_html, qval_thr=0.05, max_labels=12,
+                             x_title="log2 ratio (% gained sites / % lost sites)",
+                             include_plotlyjs="cdn", full_html=False):
+    """
+    Volcano plot (log2 ratio gained vs lost vs -log10 p-value), colored by
+    direction for q < qval_thr, top hits labeled.
+
+    """
+    import plotly.graph_objects as go
+    rows = [r for r in rows if r["pval"] is not None]
+    if not rows:
+        return 0
+    def nlp(p):
+        return -np.log10(max(p, 1e-300))
+    fig = go.Figure()
+    for name, sel, color in [("higher in lost", lambda r: r["qval"] is not None and r["qval"] < qval_thr and r["log2_ratio"] < 0, DIFF_COLORS["lost"]),
+                             ("higher in gained", lambda r: r["qval"] is not None and r["qval"] < qval_thr and r["log2_ratio"] > 0, DIFF_COLORS["gained"]),
+                             ("not significant", lambda r: not (r["qval"] is not None and r["qval"] < qval_thr), "#bdbdbd")]:
+        sub = [r for r in rows if sel(r)]
+        if not sub:
+            continue
+        fig.add_trace(go.Scatter(x=[r["log2_ratio"] for r in sub], y=[nlp(r["pval"]) for r in sub],
+                                 mode="markers", name=name,
+                                 marker=dict(size=8, color=color, opacity=0.8, line=dict(width=1, color="white")),
+                                 text=["%s<br>lost: %.1f%% (%i)<br>gained: %.1f%% (%i)<br>log2 ratio: %.2f<br>q-value: %s" %(
+                                     r[label_key], r["perc_lost"], r["c_lost"], r["perc_gained"], r["c_gained"], r["log2_ratio"], slr_fmt(r["qval"], "%.3g")) for r in sub],
+                                 hovertemplate="%{text}<extra></extra>"))
+    top = sorted([r for r in rows if r["qval"] is not None and r["qval"] < qval_thr], key=lambda r: r["pval"])[:max_labels]
+    for r in top:
+        fig.add_annotation(x=r["log2_ratio"], y=nlp(r["pval"]), text=r[label_key], showarrow=False,
+                           yshift=10, font=dict(size=11, color="#333333"))
+    fig.update_layout(**bias_plotly_layout_defaults())
+    fig.update_layout(legend=dict(orientation="h", y=1.1))
+    fig.update_xaxes(title=x_title, showgrid=True, gridcolor="#eeeeee", zeroline=True, zerolinecolor="#9e9e9e")
+    fig.update_yaxes(title="-log10(p-value)", showgrid=True, gridcolor="#eeeeee")
+    bias_write_plotly(fig, out_html, include_plotlyjs=include_plotlyjs, full_html=full_html)
+    return len(rows)
+
+
+################################################################################
+
+def diff_html_table(header, rows_ll, max_width=1200):
+    """HTML table (sortable) from header list + list of row lists."""
+    t = '<table class="sortable" style="max-width: %ipx; width: 100%%; border-collapse: collapse; line-height: 1.0;">\n' %(max_width)
+    t += "<thead>\n<tr>\n" + "".join("<th>%s</th>\n" %(h) for h in header) + "</tr>\n</thead>\n<tbody>\n"
+    for row in rows_ll:
+        t += "<tr>\n" + "".join("<td>%s</td>\n" %(v) for v in row) + "</tr>\n"
+    t += "</tbody>\n</table>\n"
+    return t
+
+
+################################################################################
+
+def diff_generate_html_report(args, res, benchlib_path,
+                              html_report_out="report.rbpbench_diff.html",
+                              plots_subfolder="html_report_plots",
+                              plotly_embed_style=1,
+                              plotly_full_html=False):
+    """
+    Generate differential binding HTML report (rbpbench diff mode).
+
+    res: dictionary with keys: a_id, b_id, cond_rows, class_counts,
+    gene_mode_info, region_rows, comp_rows, kmer_rows, motif_rows,
+    rbp_rows, gene_rows, motif_info
+
+    """
+    out_folder = args.out_folder
+    if args.plot_abs_paths:
+        out_folder = os.path.abspath(out_folder)
+    version_str = "v" + args.version
+    plots_folder = plots_subfolder
+    plots_out_folder = os.path.join(out_folder, plots_folder)
+    if args.plot_abs_paths:
+        plots_folder = plots_out_folder
+    if os.path.exists(plots_out_folder):
+        shutil.rmtree(plots_out_folder)
+    os.makedirs(plots_out_folder)
+    html_out = html_report_out
+
+    sorttable_js_path = os.path.join(benchlib_path, "content", "sorttable.js")
+    assert os.path.exists(sorttable_js_path), "sorttable.js not at %s" %(sorttable_js_path)
+    sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
+    if args.sort_js_mode == 2:
+        shutil.copy(sorttable_js_path, plots_out_folder)
+        sorttable_js_path = os.path.join(plots_folder, "sorttable.js")
+        sorttable_js_html = '<script src="' + sorttable_js_path + '" type="text/javascript"></script>'
+    elif args.sort_js_mode == 3:
+        js_code = read_file_content_into_str_var(sorttable_js_path)
+        sorttable_js_html = "<script>\n" + js_code + "\n</script>\n"
+
+    include_plotlyjs = "cdn"
+    plotly_js_html = ""
+    plotly_js_path = os.path.join(benchlib_path, "content", "plotly-2.20.0.min.js")
+    assert os.path.exists(plotly_js_path), "plotly .js %s not found" %(plotly_js_path)
+    if args.plotly_js_mode == 2:
+        include_plotlyjs = plotly_js_path
+    elif args.plotly_js_mode == 3:
+        shutil.copy(plotly_js_path, plots_out_folder)
+        include_plotlyjs = "plotly-2.20.0.min.js"
+    elif args.plotly_js_mode == 4:
+        include_plotlyjs = True
+    elif args.plotly_js_mode == 5:
+        plotly_js_html = '<script src="https://cdn.plot.ly/plotly-2.25.2.min.js"></script>' + "\n"
+        include_plotlyjs = False
+    elif args.plotly_js_mode == 6:
+        shutil.copy(plotly_js_path, plots_out_folder)
+        plotly_js_html = '<script src="' + os.path.join(plots_folder, "plotly-2.20.0.min.js") + '"></script>' + "\n"
+        include_plotlyjs = False
+    elif args.plotly_js_mode == 7:
+        js_code = read_file_content_into_str_var(plotly_js_path)
+        plotly_js_html = "<script>\n" + js_code + "\n</script>\n"
+        include_plotlyjs = False
+
+    logo_path_html = os.path.join(plots_folder, "logo.png")
+    logo_path = os.path.join(benchlib_path, "content", "logo.png")
+    assert os.path.exists(logo_path), "logo.png not found in %s" %(logo_path)
+    shutil.copy(logo_path, plots_out_folder)
+
+    a_id, b_id = res["a_id"], res["b_id"]
+    qthr = args.qval_thr
+    cc = res["class_counts"]
+
+    mdtext = """
+
+List of available statistics and plots generated
+by RBPBench (%s, rbpbench diff):
+
+- [Conditions and site classes](#diff-classes)
+- [Region annotation shift](#diff-regions)
+- [Nucleotide composition shift](#diff-comp)
+- [K-mer shift](#diff-kmers)
+""" %(version_str)
+    if res["rbp_rows"]:
+        mdtext += "- [Motif shift](#diff-motifs)\n"
+    mdtext += "- [Gene-level changes](#diff-genes)\n\n"
+
+    toc_style_html, toc_panel_html = get_floating_toc_html(mdtext)
+
+    # Conditions + classes.
+    mdtext += """
+## Conditions and site classes ### {#diff-classes}
+
+**Table:** Input conditions (%s = condition A, %s = condition B).
+Sites of a condition are the sites of its first BED file (reference replicate),
+kept if found in >= --min-reps replicates (site center within --match-dist %i nt, same strand),
+then restricted to the top --top-sites sites by score (BED column %i)%s.
+
+""" %(a_id, b_id, args.match_dist, args.bed_score_col, res["gene_mode_info"])
+    mdtext += diff_html_table(["Condition", "# replicates", "# sites (reference replicate)", "# reproducible sites", "# compared sites", "# all sites (all replicates)"],
+                              res["cond_rows"])
+    mdtext += """
+
+&nbsp;
+
+"""
+    class_plot = "diff_class_plot.plotly.html"
+    class_plot_out = os.path.join(plots_out_folder, class_plot)
+    diff_create_class_plot(cc, a_id, b_id, class_plot_out, include_plotlyjs=include_plotlyjs, full_html=plotly_full_html)
+    mdtext += bias_embed_plot_md(args, class_plot_out, os.path.join(plots_folder, class_plot), 450, width=700,
+                                 plotly_embed_style=plotly_embed_style)
+    mdtext += """
+
+**Figure:** Site classes. **Lost** = compared %s sites without any %s site (of all replicates, before top site selection)
+within %i nt (center to center, same strand), **gained** = compared %s sites without any %s site within %i nt,
+**shared** = compared sites with a site of the other condition nearby.
+Using all sites of the other condition (not only its compared top sites) avoids calling sites lost or gained
+just because they are slightly below the top site cutoff in the other condition.
+%i lost, %i gained, %i shared (%s), %i shared (%s).
+
+&nbsp;
+
+""" %(a_id, b_id, args.match_dist, b_id, a_id, args.match_dist, cc["lost"], cc["gained"], cc["shared_a"], a_id, cc["shared_b"], b_id)
+    if cc["lost"] < args.min_class_sites or cc["gained"] < args.min_class_sites:
+        mdtext += "**NOTE:** < %i lost or gained sites, statistics comparing lost vs gained sites are not reliable (or not calculated).\n\n&nbsp;\n\n" %(args.min_class_sites)
+
+    # Regions.
+    mdtext += """
+## Region annotation shift ### {#diff-regions}
+
+"""
+    reg_rows = res["region_rows"]
+    if reg_rows:
+        reg_plot = "diff_region_plot.plotly.html"
+        reg_plot_out = os.path.join(plots_out_folder, reg_plot)
+        if diff_create_region_plot(reg_rows, reg_plot_out, include_plotlyjs=include_plotlyjs, full_html=plotly_full_html):
+            mdtext += bias_embed_plot_md(args, reg_plot_out, os.path.join(plots_folder, reg_plot), 500, width=1000,
+                                         plotly_embed_style=plotly_embed_style)
+            mdtext += """
+
+**Figure:** Region annotations (site centers, most prominent transcripts from --gtf) of lost, shared (%s) and gained sites.
+Annotations with < 0.5%% sites in all classes are not shown.
+
+&nbsp;
+
+""" %(a_id)
+        rows_ll = []
+        for r in sorted(reg_rows, key=lambda x: (x["pval"] if x["pval"] is not None else 2)):
+            rows_ll.append([r["annot"], "%.1f" %(r["perc_lost"]), "%.1f" %(r["perc_shared_a"]), "%.1f" %(r["perc_shared_b"]), "%.1f" %(r["perc_gained"]),
+                            "%.2f" %(r["log2_ratio"]), slr_fmt_pval(r["pval"]), slr_fmt(r["qval"], "%.3g")])
+        mdtext += diff_html_table(["Annotation", "% lost", "%% shared (%s)" %(a_id), "%% shared (%s)" %(b_id), "% gained", "log2 ratio", "p-value", "q-value"], rows_ll)
+        mdtext += """
+
+**Table:** Region annotation percentages per site class. **log2 ratio** &rarr; shrunk log2 ratio of the percentage in gained vs lost sites
+(> 0: more frequent in gained sites). p-value: Fisher's exact test (two-sided) gained vs lost, q-value: Benjamini-Hochberg corrected over annotations.
+
+&nbsp;
+
+"""
+
+    # Composition.
+    mdtext += """
+## Nucleotide composition shift ### {#diff-comp}
+
+"""
+    rows_ll = []
+    for r in res["comp_rows"]:
+        rows_ll.append([r["feature"], slr_fmt(r["mean_lost"], "%.1f"), slr_fmt(r["mean_shared_a"], "%.1f"), slr_fmt(r["mean_gained"], "%.1f"),
+                        slr_fmt(r["mean_diff"], "%+.2f"), slr_fmt_pval(r["pval"]), slr_fmt(r["qval"], "%.3g")])
+    mdtext += diff_html_table(["Feature", "Mean lost", "Mean shared (%s)" %(a_id), "Mean gained", "Difference (gained - lost)", "p-value", "q-value"], rows_ll, max_width=1000)
+    mdtext += """
+
+**Table:** Nucleotide composition of site windows (site center &plusmn; %i nt, --win-ext), mean over sites per class.
+p-value: Mann-Whitney U test (two-sided) gained vs lost sites, q-value: Benjamini-Hochberg corrected over features.
+%% soft-masked nt = %% repeat nucleotides (soft-masked genome, e.g. UCSC hg38.fa).
+
+&nbsp;
+
+""" %(args.win_ext)
+
+    # K-mers.
+    mdtext += """
+## K-mer shift ### {#diff-kmers}
+
+"""
+    kr = res["kmer_rows"]
+    if kr:
+        km_plot = "diff_kmer_volcano.plotly.html"
+        km_plot_out = os.path.join(plots_out_folder, km_plot)
+        diff_create_volcano_plot(kr, "kmer", km_plot_out, qval_thr=qthr, include_plotlyjs=include_plotlyjs, full_html=plotly_full_html)
+        mdtext += bias_embed_plot_md(args, km_plot_out, os.path.join(plots_folder, km_plot), 550, width=900,
+                                     plotly_embed_style=plotly_embed_style)
+        c_sig_g = sum(1 for r in kr if r["qval"] is not None and r["qval"] < qthr and r["log2_ratio"] > 0)
+        c_sig_l = sum(1 for r in kr if r["qval"] is not None and r["qval"] < qthr and r["log2_ratio"] < 0)
+        mdtext += """
+
+**Figure:** %i-mer presence in site windows (center &plusmn; %i nt) of gained vs lost sites (%i k-mers tested,
+%i significantly more frequent in gained, %i in lost sites, q-value < %s).
+x-axis: shrunk log2 ratio of the percentage of gained vs lost sites containing the k-mer,
+y-axis: -log10 p-value (Fisher's exact test, two-sided). Top significant k-mers are labeled.
+
+&nbsp;
+
+""" %(args.kmer_k, args.win_ext, len(kr), c_sig_g, c_sig_l, str(qthr))
+        for title, sel in [("gained", lambda r: r["log2_ratio"] > 0), ("lost", lambda r: r["log2_ratio"] < 0)]:
+            top = sorted([r for r in kr if r["pval"] is not None and sel(r)], key=lambda r: r["pval"])[:15]
+            if not top:
+                continue
+            rows_ll = [[r["kmer"], "%.1f" %(r["perc_lost"]), "%.1f" %(r["perc_gained"]), "%.2f" %(r["log2_ratio"]),
+                        slr_fmt_pval(r["pval"]), slr_fmt(r["qval"], "%.3g")] for r in top]
+            mdtext += "**Table:** Top k-mers more frequent in %s sites (by p-value, all k-mers in output table *diff_kmer_stats.tsv*).\n\n" %(title)
+            mdtext += diff_html_table(["K-mer", "% lost", "% gained", "log2 ratio", "p-value", "q-value"], rows_ll, max_width=800)
+            mdtext += "\n\n&nbsp;\n\n"
+    else:
+        mdtext += "No k-mer statistics (too few lost or gained sites).\n\n&nbsp;\n\n"
+
+    # Motifs.
+    if res["rbp_rows"]:
+        mdtext += """
+## Motif shift ### {#diff-motifs}
+
+"""
+        mr = res["motif_rows"]
+        mo_plot = "diff_motif_volcano.plotly.html"
+        mo_plot_out = os.path.join(plots_out_folder, mo_plot)
+        for r in mr:
+            r["label"] = r["motif_id"]
+        diff_create_volcano_plot(mr, "label", mo_plot_out, qval_thr=qthr, include_plotlyjs=include_plotlyjs, full_html=plotly_full_html)
+        mdtext += bias_embed_plot_md(args, mo_plot_out, os.path.join(plots_folder, mo_plot), 550, width=900,
+                                     plotly_embed_style=plotly_embed_style)
+        mdtext += """
+
+**Figure:** Motif hit presence in site windows (center &plusmn; %i nt) of gained vs lost sites, one dot per motif (%s).
+x-axis: shrunk log2 ratio of the percentage of gained vs lost sites with >= 1 motif hit, y-axis: -log10 p-value (Fisher's exact test, two-sided).
+Significant motifs (q-value < %s) are colored and labeled.
+
+&nbsp;
+
+""" %(args.win_ext, res["motif_info"], str(qthr))
+        rr = sorted(res["rbp_rows"], key=lambda r: (r["pval"] if r["pval"] is not None else 2))
+        max_rows = 30
+        rows_ll = [[r["rbp_id"], r["c_motifs"], "%.1f" %(r["perc_lost"]), "%.1f" %(r["perc_shared_a"]), "%.1f" %(r["perc_gained"]), "%.2f" %(r["log2_ratio"]),
+                    slr_fmt_pval(r["pval"]), slr_fmt(r["qval"], "%.3g")] for r in rr[:max_rows]]
+        mdtext += "**Table:** RBP motif hit presence per site class (top %i of %i RBPs by p-value, sites with >= 1 hit of any motif of the RBP; all RBPs + single motifs in *diff_motif_stats.tsv*).\n\n" %(min(max_rows, len(rr)), len(rr))
+        mdtext += diff_html_table(["RBP ID", "# motifs", "% lost", "%% shared (%s)" %(a_id), "% gained", "log2 ratio", "p-value", "q-value"], rows_ll)
+        mdtext += """
+
+**log2 ratio** &rarr; shrunk log2 ratio of the percentage of gained vs lost sites with a motif hit (> 0: more frequent in gained sites).
+p-value: Fisher's exact test (two-sided), q-value: Benjamini-Hochberg corrected over RBPs.
+Note that hits of different motif types (sequence, structure, regex) are counted as presence / absence with their own thresholds.
+
+&nbsp;
+
+"""
+
+    # Genes.
+    mdtext += """
+## Gene-level changes ### {#diff-genes}
+
+"""
+    gr = res["gene_rows"]
+    if gr:
+        c_sig = [r for r in gr if r["qval"] < qthr]
+        c_up = sum(1 for r in c_sig if r["log2_ratio"] > 0)
+        c_down = sum(1 for r in c_sig if r["log2_ratio"] < 0)
+        max_rows = 40
+        rows_ll = [[r["gene_name"], r["gene_id"], r["c_a"], r["c_b"], "%.2f" %(r["log2_ratio"]), slr_fmt_pval(r["pval"]), slr_fmt(r["qval"], "%.3g")]
+                   for r in gr[:max_rows]]
+        mdtext += """
+**Table:** Genes with most significant changes in site numbers (top %i of %i tested genes with >= %i compared sites, all in *diff_gene_stats.tsv*).
+%i genes have significantly more sites in %s, %i genes more sites in %s (q-value < %s).
+
+""" %(min(max_rows, len(gr)), len(gr), args.min_gene_sites, c_up, b_id, c_down, a_id, str(qthr))
+        mdtext += diff_html_table(["Gene name", "Gene ID", "# sites %s" %(a_id), "# sites %s" %(b_id), "log2 ratio", "p-value", "q-value"], rows_ll)
+        mdtext += """
+
+**log2 ratio** &rarr; log2 of observed / expected %s sites minus log2 of observed / expected %s sites, with expected numbers
+from the overall ratio of compared sites (i.e., corrected for different site numbers between conditions).
+p-value: binomial test (two-sided), q-value: Benjamini-Hochberg corrected over tested genes.
+Gene-level changes include changes in gene expression (e.g. for different cell types), see --gene-mode.
+
+&nbsp;
+
+""" %(b_id, a_id)
+    else:
+        mdtext += "No genes with >= %i compared sites.\n\n&nbsp;\n\n" %(args.min_gene_sites)
+
+    md2html = markdown(mdtext, extensions=['attr_list', 'tables'])
+
+    html_head = """<!DOCTYPE html>
+<html>
+<head>
+<title>RBPBench - Differential Binding Report</title>
+%s
+
+<style>
+    body {
+        font-family: sans-serif;
+    }
+    th, td {
+        border: 1px solid black;
+        padding: 8px;
+        text-align: center;
+    }
+    th {
+        background-color: #f2f2f2;
+    }
+    .title-container {
+        display: flex;
+        align-items: center;
+    }
+    .title-container img {
+        margin-right: 10px;
+    }
+%s
+%s
+</style>
+
+</head>
+
+<div class="title-container">
+    <img src="%s" alt="Logo" width="175">
+    <h1>Differential Binding Report (%s vs %s)</h1>
+</div>
+
+<body>
+%s
+""" %(plotly_js_html, REPORT_LINK_CSS, toc_style_html, logo_path_html, escape(a_id), escape(b_id), toc_panel_html)
+
+    html_tail = """
+%s
+</body>
+</html>
+""" %(sorttable_js_html)
+
+    with open(html_out, "w") as out:
+        out.write("%s\n" %(html_head + md2html + html_tail))
+
+
+################################################################################
+
 def bias_embed_plot_md(args, plot_out, plot_path, height, width=1000,
                         plotly_embed_style=1):
     md = ""

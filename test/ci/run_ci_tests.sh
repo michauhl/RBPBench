@@ -452,5 +452,23 @@ grep -q "Median site length" bias_out/bias_paired_stats.tsv || { echo "ERROR: si
 rbpbench bias --in bias_in.txt --genome "${GENOME}" --gtf "${GTF}" --min-sites 10 --top-sites 20 --compare data --out bias_data_out
 check_file bias_data_out/report.rbpbench_bias.html
 
+
+run_step "rbpbench diff"
+# Second replicate: same sites shifted by 5 nt (within --match-dist).
+awk 'BEGIN{OFS="\t"} {print $1,$2+5,$3+5,$4,$5,$6}' "${RBFOX2_K562_BED}" > diff_k562_rep2.bed
+rbpbench diff --a "${RBFOX2_K562_BED}" diff_k562_rep2.bed --b "${RBFOX2_HEPG2_BED}" --a-id K562 --b-id HepG2 \
+    --genome "${GENOME}" --gtf "${GTF}" --rbps RBFOX2 PUM1 --min-class-sites 5 --min-gene-sites 2 --out diff_out
+for f in report.rbpbench_diff.html diff_sites.tsv diff_region_stats.tsv diff_composition_stats.tsv diff_motif_stats.tsv diff_gene_stats.tsv; do
+    check_file "diff_out/${f}"
+done
+rbpbench diff --a "${RBFOX2_K562_BED}" --b "${RBFOX2_HEPG2_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --gene-mode 2 --no-motifs --min-class-sites 5 --out diff_gm2_out
+check_file diff_gm2_out/report.rbpbench_diff.html
+# Expressed genes: all genes with a site in either condition (from mode 2 site table).
+awk -F"\t" 'NR>1 && $0 ~ /ENSG/ {for (i=1;i<=NF;i++) if ($i ~ /^ENSG/) print $i}' diff_out/diff_sites.tsv | sort -u > diff_exp_genes.txt
+rbpbench diff --a "${RBFOX2_K562_BED}" --b "${RBFOX2_HEPG2_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --gene-mode 3 --exp-genes diff_exp_genes.txt --no-motifs --min-class-sites 5 --out diff_gm3_out
+check_file diff_gm3_out/report.rbpbench_diff.html
+
 echo ""
 echo "ALL CI TESTS PASSED"

@@ -5072,6 +5072,204 @@ def setup_argument_parser():
                    help = "Define how to provide sorttable.js file. 1: link to packaged .js file. 2: copy .js file to plots output folder. 3: include .js code in HTML (default: 1)")
 
     """
+    Differential binding.
+
+    """
+
+    p_df = subparsers.add_parser('diff',
+                                  help='Compare binding sites of an RBP between two conditions')
+    p_df.set_defaults(which='diff')
+    p_dfm = p_df.add_argument_group("required arguments")
+    p_dfm.add_argument("--a",
+                   dest="a_beds",
+                   type=str,
+                   metavar='str',
+                   nargs='+',
+                   required=True,
+                   help="Condition A binding sites BED file(s) (e.g. control, wild type, cell type 1). Several files = replicates (first file = reference replicate, see --min-reps)")
+    p_dfm.add_argument("--b",
+                   dest="b_beds",
+                   type=str,
+                   metavar='str',
+                   nargs='+',
+                   required=True,
+                   help="Condition B binding sites BED file(s) (e.g. knockdown, mutant, treatment, cell type 2). Several files = replicates (first file = reference replicate, see --min-reps)")
+    p_dfm.add_argument("--genome",
+                   dest="in_genome",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Genomic sequences file (currently supported formats: FASTA). Soft-masked genome (e.g. UCSC hg38.fa) additionally gives %% soft-masked (repeat) nucleotides")
+    p_dfm.add_argument("--gtf",
+                   dest="in_gtf",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Input GTF file with genomic annotations (for region annotations and gene assignment of sites)")
+    p_dfm.add_argument("--out",
+                   dest="out_folder",
+                   type=str,
+                   metavar='str',
+                   required=True,
+                   help="Results output folder")
+    p_df.add_argument("--a-id",
+                   dest="a_id",
+                   type=str,
+                   metavar='str',
+                   default="A",
+                   help="Condition A ID used in report and tables (default: A)")
+    p_df.add_argument("--b-id",
+                   dest="b_id",
+                   type=str,
+                   metavar='str',
+                   default="B",
+                   help="Condition B ID used in report and tables (default: B)")
+    p_df.add_argument("--top-sites",
+                   dest="top_sites",
+                   type=int,
+                   metavar='int',
+                   default=None,
+                   help="Compare top --top-sites sites (by --bed-score-col score) of both conditions (after replicate filtering). By default, the number of sites of the smaller condition is used for both, so that differences in site numbers (e.g. IP efficiency, sequencing depth) do not lead to many lost or gained sites. Set to 0 to compare all sites")
+    p_df.add_argument("--bed-score-col",
+                   dest="bed_score_col",
+                   type=int,
+                   metavar='int',
+                   default=5,
+                   help="--a / --b BED column with site scores used for --top-sites (higher = better) (default: 5)")
+    p_df.add_argument("--match-dist",
+                   dest="match_dist",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help="Maximum distance (nt) between two site centers (same strand) to count as the same site (for replicates, and for lost / gained / shared site classes) (default: 50)")
+    p_df.add_argument("--min-reps",
+                   dest="min_reps",
+                   type=int,
+                   metavar='int',
+                   default=None,
+                   help="Minimum number of replicates (incl. reference replicate) with a site within --match-dist for a reference replicate site to be kept. By default, all replicates of a condition are required. Set to 1 to use all reference replicate sites")
+    p_df.add_argument("--gene-mode",
+                   dest="gene_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Restrict compared sites to genes. 1: no restriction (all sites). 2: only sites in genes with sites in both conditions (any replicate), i.e., genes likely expressed in both conditions (recommended for different cell types without expression data). 3: only sites in genes from --exp-genes (expressed genes). Modes 2 + 3 exclude intergenic sites (default: 1)")
+    p_df.add_argument("--exp-genes",
+                   dest="exp_genes",
+                   type=str,
+                   metavar='str',
+                   nargs='+',
+                   default=False,
+                   help="Expressed gene IDs file(s) (one gene ID per line, compatible with --gtf) for --gene-mode 3. One file: used for both conditions. Two files: genes expressed in A (first) and B (second), genes in both lists are used")
+    p_df.add_argument("--win-ext",
+                   dest="win_ext",
+                   type=int,
+                   metavar='int',
+                   default=25,
+                   help="Up- and downstream extension (nt) of site centers to define windows for nucleotide composition, k-mer, and motif statistics (default: 25)")
+    p_df.add_argument("--kmer-k",
+                   dest="kmer_k",
+                   type=int,
+                   metavar='int',
+                   default=5,
+                   help="k for k-mer shift statistics (k-mer presence in site windows, gained vs lost sites) (default: 5)")
+    p_df.add_argument("--min-class-sites",
+                   dest="min_class_sites",
+                   type=int,
+                   metavar='int',
+                   default=20,
+                   help="Minimum number of lost and gained sites to calculate k-mer and motif shift statistics (default: 20)")
+    p_df.add_argument("--min-gene-sites",
+                   dest="min_gene_sites",
+                   type=int,
+                   metavar='int',
+                   default=5,
+                   help="Minimum number of compared sites (A + B) of a gene to test it for changes in site numbers (default: 5)")
+    p_df.add_argument("--qval-thr",
+                   dest="qval_thr",
+                   type=float,
+                   metavar='float',
+                   default=0.05,
+                   help="q-value threshold for significance in report (default: 0.05)")
+    p_df.add_argument("--no-motifs",
+                   dest="no_motifs",
+                   default=False,
+                   action="store_true",
+                   help="Do not calculate motif shift statistics (default: False)")
+    p_df.add_argument("--rbps",
+                   dest="list_rbps",
+                   type=str,
+                   metavar='str',
+                   nargs='+',
+                   default=["ALL"],
+                   help="List of RBP names to define motifs used for motif shift statistics (--rbps rbp1 rbp2 ..), or ALL for all database motifs (default: ALL)")
+    p_df.add_argument("--motif-db",
+                   dest="motif_db",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 11, 12, 13],
+                   help="Built-in motif database (see rbpbench search --motif-db for details) (default: 1)")
+    p_df.add_argument("--custom-db",
+                   dest="custom_db",
+                   type=str,
+                   metavar='str',
+                   default=False,
+                   help="Provide custom motif database folder (see rbpbench search --custom-db for format)")
+    p_df.add_argument("--fimo-pval",
+                   dest="fimo_pval",
+                   type=float,
+                   metavar='float',
+                   default=0.001,
+                   help="FIMO p-value threshold for sequence motif hits (default: 0.001)")
+    p_df.add_argument("--fimo-ntf-mode",
+                   dest="fimo_ntf_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help="Set FIMO nucleotide frequencies (see rbpbench search --fimo-ntf-mode) (default: 1)")
+    p_df.add_argument("--cmsearch-bs",
+                   dest="cmsearch_bs",
+                   type=float,
+                   metavar='float',
+                   default=1.0,
+                   help="CMSEARCH bit score threshold for structure motif hits (default: 1.0)")
+    p_df.add_argument("--regex-search-mode",
+                   dest="regex_search_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Regex motif search mode for database regex motifs (see rbpbench search --regex-search-mode) (default: 1)")
+    p_df.add_argument("--keep-tmp",
+                   dest="keep_tmp",
+                   default=False,
+                   action="store_true",
+                   help="Keep temporary files (tmp folder in --out) (default: False)")
+    p_df.add_argument("--plot-abs-paths",
+                   dest="plot_abs_paths",
+                   default = False,
+                   action = "store_true",
+                   help = "Store plot files with absolute paths in HTML files. Default is relative paths (default: False)")
+    p_df.add_argument("--plot-plotly-format",
+                   dest="plot_plotly_format",
+                   type=str,
+                   nargs='+',
+                   default=False,
+                   choices=["pdf", "svg", "png"],
+                   help="Additionally save plotly plots of HTML report in given image format(s) (next to their .html files in HTML report plots folder). Requires kaleido package (default: False)")
+    p_df.add_argument("--plotly-js-mode",
+                   dest="plotly_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3, 4, 5, 6, 7],
+                   help = "Define how to provide plotly .js file. 1: use online version via \"cdn\" (requires internet connection). 2: link to packaged plotly .js file. 3: copy plotly .js file to plots output folder. 4: include plotly .js code in plotly HTML. 5: put web version link and plotly plot codes into main HTML. 6: put local version link and plotly plot codes in main HTML. 7: put plotly js and plotly plot codes into main HTML! (default: 1)")
+    p_df.add_argument("--sort-js-mode",
+                   dest="sort_js_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2, 3],
+                   help = "Define how to provide sorttable.js file. 1: link to packaged .js file. 2: copy .js file to plots output folder. 3: include .js code in HTML (default: 1)")
+
+    """
     Splicing analysis.
 
     """
@@ -27999,6 +28197,485 @@ def main_bias(args):
 
 ################################################################################
 
+def main_diff(args):
+    """
+    Differential binding: compare binding sites of an RBP between two
+    conditions (e.g. control vs knockdown, wild type vs mutant, cell types).
+
+    """
+
+    print("Running for you in DIFF mode ... ")
+
+    if args.plot_plotly_format:
+        print("Check plotly image export (--plot-plotly-format %s) ... " %(" ".join(args.plot_plotly_format)))
+        benchlib.set_plotly_export_formats(args.plot_plotly_format)
+
+    for bed in args.a_beds + args.b_beds:
+        assert os.path.exists(bed), "--a / --b BED file \"%s\" not found" % (bed)
+    assert os.path.exists(args.in_genome), "--genome file \"%s\" not found" % (args.in_genome)
+    assert os.path.exists(args.in_gtf), "--gtf file \"%s\" not found" % (args.in_gtf)
+    assert benchlib.boundary_check(args.match_dist, 0, 1000), "set --match-dist expected to be >= 0 and <= 1000"
+    assert benchlib.boundary_check(args.win_ext, 5, 500), "set --win-ext expected to be >= 5 and <= 500"
+    assert benchlib.boundary_check(args.kmer_k, 1, 8), "set --kmer-k expected to be >= 1 and <= 8"
+    assert args.bed_score_col >= 1, "set --bed-score-col expected to be >= 1"
+    assert args.min_class_sites >= 2, "set --min-class-sites expected to be >= 2"
+    assert args.min_gene_sites >= 2, "set --min-gene-sites expected to be >= 2"
+    assert args.qval_thr > 0 and args.qval_thr <= 1, "set --qval-thr expected to be > 0 and <= 1"
+    if args.top_sites is not None:
+        assert args.top_sites >= 0, "set --top-sites expected to be >= 0"
+    if args.min_reps is not None:
+        assert args.min_reps >= 1, "set --min-reps expected to be >= 1"
+    if args.gene_mode == 3:
+        assert args.exp_genes, "--gene-mode 3 requires --exp-genes"
+        assert len(args.exp_genes) <= 2, "--exp-genes expects one or two files"
+        for f in args.exp_genes:
+            assert os.path.exists(f), "--exp-genes file \"%s\" not found" %(f)
+    else:
+        assert not args.exp_genes, "--exp-genes only used with --gene-mode 3"
+    a_id = benchlib.remove_special_chars_from_str(args.a_id)
+    b_id = benchlib.remove_special_chars_from_str(args.b_id)
+    assert a_id and b_id, "empty --a-id or --b-id after removing special characters"
+    assert a_id != b_id, "--a-id and --b-id need to be different"
+    args.a_id, args.b_id = a_id, b_id
+
+    benchlib_path = os.path.dirname(benchlib.__file__)
+    db_path = os.path.join(benchlib_path, "content")
+
+    if not os.path.exists(args.out_folder):
+        os.makedirs(args.out_folder)
+    tmp_folder = os.path.join(args.out_folder, "tmp")
+    if not os.path.exists(tmp_folder):
+        os.makedirs(tmp_folder)
+
+    settings_file = os.path.join(args.out_folder, "settings.rbpbench_diff.out")
+    sites_out = os.path.join(args.out_folder, "diff_sites.tsv")
+    region_out = os.path.join(args.out_folder, "diff_region_stats.tsv")
+    comp_out = os.path.join(args.out_folder, "diff_composition_stats.tsv")
+    kmer_out = os.path.join(args.out_folder, "diff_kmer_stats.tsv")
+    motif_out = os.path.join(args.out_folder, "diff_motif_stats.tsv")
+    gene_out = os.path.join(args.out_folder, "diff_gene_stats.tsv")
+    html_report_out = os.path.join(args.out_folder, "report.rbpbench_diff.html")
+    if args.plot_abs_paths:
+        html_report_out = os.path.join(os.path.abspath(args.out_folder), "report.rbpbench_diff.html")
+    for f in [html_report_out, motif_out]:
+        if os.path.exists(f):
+            os.remove(f)
+
+    print("Get --genome chromosome IDs + lengths ... ")
+    chr_len_dic = benchlib.get_fasta_seq_lengths(args.in_genome)
+    assert chr_len_dic, "no sequences found in --genome FASTA"
+    chr_ids_dic = {chr_id: 1 for chr_id in chr_len_dic}
+    chr_style = benchlib.guess_chr_id_style(chr_ids_dic)
+
+    """
+    Read in sites of both conditions.
+
+    """
+    cond_sites = {}
+    cond_all = {}
+    cond_rows = []
+    for cond, beds in [("a", args.a_beds), ("b", args.b_beds)]:
+        reps = [benchlib.diff_read_sites(bed, chr_len_dic, score_col=args.bed_score_col) for bed in beds]
+        for bed, rep in zip(beds, reps):
+            assert rep, "no valid sites read in from %s (6-column BED with chromosome IDs compatible with --genome needed)" %(bed)
+        min_reps = len(reps) if args.min_reps is None else min(args.min_reps, len(reps))
+        repro = benchlib.diff_get_condition_sites(reps, max_dist=args.match_dist, min_reps=min_reps)
+        cond_sites[cond] = repro
+        cond_all[cond] = reps
+        print("Condition %s: %i replicate(s), %i reference sites, %i reproducible sites (>= %i replicates)" %(
+            a_id if cond == "a" else b_id, len(reps), len(reps[0]), len(repro), min_reps))
+    top_n = args.top_sites
+    if top_n is None:
+        top_n = min(len(cond_sites["a"]), len(cond_sites["b"]))
+    for cond in ["a", "b"]:
+        c_repro = len(cond_sites[cond])
+        if top_n:
+            cond_sites[cond] = benchlib.diff_get_condition_sites([cond_sites[cond]], top_n=top_n)
+        cond_rows.append([a_id if cond == "a" else b_id, len(cond_all[cond]), len(cond_all[cond][0]), c_repro,
+                          len(cond_sites[cond]), sum(len(r) for r in cond_all[cond])])
+    assert cond_sites["a"] and cond_sites["b"], "no sites left to compare in condition A and/or B"
+
+    """
+    Gene / transcript annotations.
+
+    """
+    print("Read in gene features from --gtf ... ")
+    tr2gid_dic = {}
+    tr_types_dic = {}
+    gid2gio_dic = benchlib.gtf_read_in_gene_infos(args.in_gtf,
+                                                  tr2gid_dic=tr2gid_dic,
+                                                  tr_types_dic=tr_types_dic,
+                                                  check_chr_ids_dic=chr_ids_dic,
+                                                  chr_style=chr_style,
+                                                  empty_check=False)
+    assert gid2gio_dic, "no gene infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
+    tr_ids_dic = benchlib.select_mpts_from_gene_infos(gid2gio_dic,
+                            basic_tag=False,
+                            ensembl_canonical_tag=False,
+                            prior_basic_tag=True,
+                            prior_mane_select=True,
+                            prior_lncrna_primary_tag=True,
+                            only_tsl=False)
+    correct_min_ex_order = benchlib.gtf_check_exon_order(args.in_gtf)
+    print("Read in transcript infos from --gtf ... ")
+    tid2tio_dic = benchlib.gtf_read_in_transcript_infos(args.in_gtf,
+                                                        tr_ids_dic=tr_ids_dic,
+                                                        correct_min_ex_order=correct_min_ex_order,
+                                                        chr_style=chr_style,
+                                                        empty_check=False)
+    assert tid2tio_dic, "no transcript infos read in from --gtf. Please provide a valid/compatible GTF file (e.g. from Ensembl or ENCODE)"
+    annot_bed = os.path.join(tmp_folder, "intron_exon_gene_annotations.bed")
+    gene_regions_bed = os.path.join(tmp_folder, "gene_regions.bed")
+    benchlib.output_transcript_info_intron_exon_to_bed(tid2tio_dic, annot_bed,
+                                        output_mode=3,
+                                        report_counts=False,
+                                        add_tr_id=True,
+                                        add_numbers=True,
+                                        number_format=1,
+                                        empty_check=False)
+    benchlib.output_exon_annotations(tid2tio_dic, annot_bed,
+                                     add_numbers=True,
+                                     append=True)
+    benchlib.output_gene_regions_to_bed(gid2gio_dic, gene_regions_bed,
+                                        add_gene_str=True)
+    with open(gene_regions_bed, "r") as src, open(annot_bed, "a") as dst:
+        dst.write(src.read())
+
+    def get_site_annotations(sites, prefix):
+        """Region annotation + gene ID of site centers."""
+        center_bed = os.path.join(tmp_folder, "centers.%s.bed" %(prefix))
+        ol_bed = os.path.join(tmp_folder, "centers.%s.annot_ol.bed" %(prefix))
+        reg_ids_dic = {}
+        with open(center_bed, "w") as OUTC:
+            for si, (chr_id, s, e, pol, _) in enumerate(sites):
+                c = benchlib.diff_site_center(s, e, pol)
+                reg_id = "%s%i" %(prefix, si)
+                reg_ids_dic[reg_id] = 1
+                OUTC.write("%s\t%i\t%i\t%s\t0\t%s\n" %(chr_id, c, c + 1, reg_id, pol))
+        benchlib.bed_intersect_files(center_bed, annot_bed, ol_bed, params="-s -wo")
+        reg2annot_dic = benchlib.get_region_annotations(ol_bed, tid2tio_dic, reg_ids_dic=reg_ids_dic)
+        annots, gids = [], []
+        for si in range(len(sites)):
+            a = reg2annot_dic.get("%s%i" %(prefix, si), ["intergenic", False])
+            annots.append(a[0])
+            gid = None
+            if a[0] == "unassigned genic":
+                gid = a[1]
+            elif a[0] != "intergenic" and a[1] in tid2tio_dic:
+                gid = tid2tio_dic[a[1]].gene_id
+            gids.append(gid)
+        return annots, gids
+
+    print("Get region annotations of compared sites ... ")
+    annots_dic, gids_dic = {}, {}
+    for cond in ["a", "b"]:
+        annots_dic[cond], gids_dic[cond] = get_site_annotations(cond_sites[cond], cond)
+
+    """
+    Gene restriction (--gene-mode).
+
+    """
+    gene_mode_info = ""
+    if args.gene_mode in [2, 3]:
+        if args.gene_mode == 2:
+            print("Get genes with sites in both conditions (--gene-mode 2) ... ")
+            cond2genes_dic = {}
+            for cond in ["a", "b"]:
+                all_sites = [s for rep in cond_all[cond] for s in rep]
+                _, gids = get_site_annotations(all_sites, "all_" + cond)
+                cond2genes_dic[cond] = {g for g in gids if g}
+            allowed_dic = cond2genes_dic["a"] & cond2genes_dic["b"]
+            gene_mode_info = ", and restricted to sites in genes with sites in both conditions (any replicate, --gene-mode 2, %i genes)" %(len(allowed_dic))
+        else:
+            lists = []
+            for f in args.exp_genes:
+                with open(f) as fh:
+                    lists.append({l.strip().split("\t")[0] for l in fh if l.strip() and not l.startswith("#")})
+            allowed_dic = lists[0] if len(lists) == 1 else lists[0] & lists[1]
+            # Also accept gene IDs without version numbers.
+            allowed_nov = {re.sub(r"\.\d+$", "", g) for g in allowed_dic}
+            gtf_gids = set(gid2gio_dic)
+            allowed_dic = {g for g in gtf_gids if g in allowed_dic or re.sub(r"\.\d+$", "", g) in allowed_nov}
+            assert allowed_dic, "no --exp-genes gene IDs found in --gtf. Please provide compatible gene IDs"
+            gene_mode_info = ", and restricted to sites in expressed genes (--exp-genes, --gene-mode 3, %i genes)" %(len(allowed_dic))
+        for cond in ["a", "b"]:
+            keep = [i for i, g in enumerate(gids_dic[cond]) if g and g in allowed_dic]
+            print("Condition %s: %i of %i compared sites in allowed genes" %(a_id if cond == "a" else b_id, len(keep), len(cond_sites[cond])))
+            cond_sites[cond] = [cond_sites[cond][i] for i in keep]
+            annots_dic[cond] = [annots_dic[cond][i] for i in keep]
+            gids_dic[cond] = [gids_dic[cond][i] for i in keep]
+        for row, cond in zip(cond_rows, ["a", "b"]):
+            row[4] = len(cond_sites[cond])
+        assert cond_sites["a"] and cond_sites["b"], "no sites left to compare after --gene-mode %i restriction" %(args.gene_mode)
+
+    """
+    Site classes.
+
+    """
+    print("Get lost / gained / shared sites ... ")
+    all_centers = {cond: benchlib.diff_centers_dic(cond_all[cond]) for cond in ["a", "b"]}
+    close_a = benchlib.diff_has_close(cond_sites["a"], all_centers["b"], args.match_dist)
+    close_b = benchlib.diff_has_close(cond_sites["b"], all_centers["a"], args.match_dist)
+    site_class = {"a": ["shared_a" if c else "lost" for c in close_a],
+                  "b": ["shared_b" if c else "gained" for c in close_b]}
+    class_counts = {cl: 0 for cl in ["lost", "gained", "shared_a", "shared_b"]}
+    for cond in ["a", "b"]:
+        for cl in site_class[cond]:
+            class_counts[cl] += 1
+    print("# lost: %i, # gained: %i, # shared (%s): %i, # shared (%s): %i" %(class_counts["lost"], class_counts["gained"],
+          a_id, class_counts["shared_a"], b_id, class_counts["shared_b"]))
+
+    """
+    Region annotation shift.
+
+    """
+    class2annots_dic = {cl: [] for cl in class_counts}
+    for cond in ["a", "b"]:
+        for cl, annot in zip(site_class[cond], annots_dic[cond]):
+            class2annots_dic[cl].append(annot)
+    annots = sorted({a for cl in class2annots_dic for a in class2annots_dic[cl]},
+                    key=lambda a: -sum(1 for cl in class2annots_dic for x in class2annots_dic[cl] if x == a))
+    region_rows = benchlib.diff_region_stats(class2annots_dic, annots)
+
+    """
+    Window sequences.
+
+    """
+    print("Extract site window sequences ... ")
+    win_bed = os.path.join(tmp_folder, "windows.bed")
+    win_fa = os.path.join(tmp_folder, "windows.fa")
+    with open(win_bed, "w") as OUTW:
+        for cond in ["a", "b"]:
+            for si, (chr_id, s, e, pol, _) in enumerate(cond_sites[cond]):
+                c, ws, we = benchlib.bias_get_center_window(s, e, pol, args.win_ext, chr_len_dic[chr_id])
+                OUTW.write("%s\t%i\t%i\t%s%i\t0\t%s\n" %(chr_id, ws, we, cond, si, pol))
+    benchlib.bed_extract_sequences_from_fasta(win_bed, args.in_genome, win_fa, add_param="-nameOnly",
+                                              ignore_errors=True)
+    seqs_dic = {}
+    seq_id = None
+    with open(win_fa) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith(">"):
+                # bedtools getfasta -nameOnly -s adds strand info, e.g. ">a0(+)".
+                seq_id = re.sub(r"(::.*)?\([+-]\)$", "", line[1:])
+                seqs_dic[seq_id] = ""
+            elif seq_id is not None:
+                seqs_dic[seq_id] += line
+    class2seqs_dic = {cl: [] for cl in class_counts}
+    class2sids_dic = {cl: [] for cl in class_counts}
+    for cond in ["a", "b"]:
+        for si, cl in enumerate(site_class[cond]):
+            sid = "%s%i" %(cond, si)
+            if sid in seqs_dic:
+                class2seqs_dic[cl].append(seqs_dic[sid])
+                class2sids_dic[cl].append(sid)
+
+    """
+    Composition + k-mer shift.
+
+    """
+    comp_feats = ["% A", "% C", "% G", "% T", "% GC", "% soft-masked nt"]
+    if all(not any(x.islower() for x in s) for s in seqs_dic.values()):
+        comp_feats = comp_feats[:-1]
+    comp_rows = benchlib.diff_comp_stats(class2seqs_dic, comp_feats)
+    enough = class_counts["lost"] >= args.min_class_sites and class_counts["gained"] >= args.min_class_sites
+    kmer_rows = []
+    if enough:
+        print("Calculate %i-mer shift statistics ... " %(args.kmer_k))
+        kmer_rows = benchlib.diff_kmer_stats(class2seqs_dic, k=args.kmer_k, min_sites=max(5, args.min_class_sites // 4))
+
+    """
+    Motif shift.
+
+    """
+    motif_rows, rbp_rows = [], []
+    motif_info = ""
+    if not args.no_motifs and enough:
+        print("Load motifs for motif shift statistics ... ")
+        if args.custom_db:
+            seq_motifs_db_file, str_motifs_db_file, rbp2ids_file = specify_custom_motif_db(args.custom_db)
+            motif_db_str = "custom"
+        else:
+            seq_motifs_db_file, str_motifs_db_file, rbp2ids_file, motif_db_str = specify_motif_db(args.motif_db, db_path=db_path)
+        name2ids_dic, id2type_dic, _, _, _, _ = benchlib.get_rbp_id_mappings(rbp2ids_file)
+        id2name_dic = {}
+        for rbp_id in name2ids_dic:
+            for motif_id in name2ids_dic[rbp_id]:
+                id2name_dic[motif_id] = rbp_id
+        if "ALL" in args.list_rbps:
+            sel_rbps = list(name2ids_dic)
+        else:
+            for rbp_id in args.list_rbps:
+                assert rbp_id in name2ids_dic, "--rbps ID %s not in motif database" %(rbp_id)
+            sel_rbps = args.list_rbps
+        loaded_motif_ids_dic = {}
+        for rbp_id in sel_rbps:
+            for motif_id in name2ids_dic[rbp_id]:
+                loaded_motif_ids_dic[motif_id] = motif_db_str
+        seq_motif_blocks_dic = {}
+        if seq_motifs_db_file and os.path.exists(seq_motifs_db_file):
+            seq_motif_blocks_dic = benchlib.read_in_meme_motifs(seq_motifs_db_file, empty_check=False)
+        str_motif_blocks_dic = {}
+        if str_motifs_db_file and os.path.exists(str_motifs_db_file):
+            str_motif_blocks_dic = benchlib.read_in_cm_blocks(str_motifs_db_file, empty_check=False)
+        regex_motifs_dic = get_regex_motifs(args, db_path, id2name_dic, id2type_dic)
+
+        win_seqs_dic = {sid: seqs_dic[sid].upper() for cl in class2sids_dic for sid in class2sids_dic[cl]}
+        win_search_fa = os.path.join(tmp_folder, "windows.search.fa")
+        with open(win_search_fa, "w") as OUT:
+            for sid, seq in win_seqs_dic.items():
+                OUT.write(">%s\n%s\n" %(sid, seq))
+        hit_dic = {}  # motif ID -> set of site IDs with hit.
+        sel_seq = {m: 1 for m in loaded_motif_ids_dic if m in seq_motif_blocks_dic}
+        if sel_seq:
+            seq_motifs_meme = os.path.join(tmp_folder, "seq_motifs.meme")
+            fimo_res_tsv = os.path.join(tmp_folder, "fimo_results.tsv")
+            out_str, _ = benchlib.blocks_to_meme_txt_string(seq_motif_blocks_dic, sel_seq)
+            benchlib.output_string_to_file(out_str, seq_motifs_meme)
+            fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt.txt")
+            if args.fimo_ntf_mode == 2:
+                fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.ensembl_mpt_with_introns.txt")
+            elif args.fimo_ntf_mode == 3:
+                fimo_freqs_file = os.path.join(db_path, "fimo_nt_freqs.uniform.txt")
+            print("Run FIMO on site windows (%i sequence motifs) ... " %(len(sel_seq)))
+            benchlib.run_fast_fimo(win_search_fa, seq_motifs_meme, fimo_res_tsv,
+                                   pval_thr=args.fimo_pval,
+                                   nt_freqs_file=fimo_freqs_file,
+                                   params="--norc --verbosity 1 --skip-matched-sequence --text --no-qvalue --no-pgc",
+                                   error_check=False)
+            if os.path.exists(fimo_res_tsv):
+                for h in benchlib.read_in_fimo_results(fimo_res_tsv, seq_based=True):
+                    hit_dic.setdefault(h.motif_id, set()).add(h.seq_name)
+        sel_str = {m: 1 for m in loaded_motif_ids_dic if m in str_motif_blocks_dic}
+        if sel_str:
+            str_motifs_cm = os.path.join(tmp_folder, "str_motifs.cm")
+            cmsearch_res_txt = os.path.join(tmp_folder, "cmsearch_results.txt")
+            benchlib.output_cm_blocks_to_file(str_motif_blocks_dic, sel_str, str_motifs_cm)
+            print("Run cmsearch on site windows (%i structure motifs) ... " %(len(sel_str)))
+            benchlib.run_cmsearch(win_search_fa, str_motifs_cm, cmsearch_res_txt, error_check=False,
+                                  params="-g --tformat fasta --toponly --incT %s -T %s --default" %(args.cmsearch_bs, args.cmsearch_bs))
+            if os.path.exists(cmsearch_res_txt):
+                cms_hits, _ = benchlib.read_in_cmsearch_results(cmsearch_res_txt, seq_based=True, check=False)
+                for h in cms_hits:
+                    hit_dic.setdefault(h.motif_id, set()).add(h.seq_name)
+        sel_regex = {m: 1 for m in loaded_motif_ids_dic if m in regex_motifs_dic}
+        if sel_regex:
+            print("Search %i database regex motifs in site windows ... " %(len(sel_regex)))
+            for h in benchlib.get_db_regex_hits(regex_motifs_dic, sel_regex, win_seqs_dic, args, seq_based=True):
+                hit_dic.setdefault(h.motif_id, set()).add(h.seq_name)
+        motif_ids = sorted(set(sel_seq) | set(sel_str) | set(sel_regex))
+        class2hits_dic = {}
+        class2n_dic = {}
+        for cl in class2sids_dic:
+            sids = set(class2sids_dic[cl])
+            class2n_dic[cl] = len(sids)
+            class2hits_dic[cl] = {m: hit_dic.get(m, set()) & sids for m in motif_ids}
+        motif_rows, rbp_rows = benchlib.diff_motif_stats(class2hits_dic, class2n_dic, motif_ids,
+                                                         {m: id2name_dic.get(m, "-") for m in motif_ids})
+        n_types = []
+        if sel_seq:
+            n_types.append("%i sequence motifs" %(len(sel_seq)))
+        if sel_str:
+            n_types.append("%i structure motifs" %(len(sel_str)))
+        if sel_regex:
+            n_types.append("%i regex motifs" %(len(sel_regex)))
+        motif_info = "%s, %s of %i RBPs" %(motif_db_str if args.custom_db else "motif database " + str(args.motif_db), ", ".join(n_types), len(sel_rbps))
+    elif not args.no_motifs:
+        print("< --min-class-sites %i lost or gained sites, skip k-mer + motif statistics ... " %(args.min_class_sites))
+
+    """
+    Gene-level changes.
+
+    """
+    gene2counts_dic = {}
+    for ci, cond in enumerate(["a", "b"]):
+        for g in gids_dic[cond]:
+            if g:
+                gene2counts_dic.setdefault(g, [0, 0])[ci] += 1
+    gene_rows = benchlib.diff_gene_stats(gene2counts_dic, len(cond_sites["a"]), len(cond_sites["b"]),
+                                         min_gene_sites=args.min_gene_sites)
+    for r in gene_rows:
+        r["gene_name"] = gid2gio_dic[r["gene_id"]].gene_name if r["gene_id"] in gid2gio_dic else "-"
+
+    """
+    Output tables.
+
+    """
+    with open(sites_out, "w") as OUT:
+        OUT.write("condition\tchr_id\tstart\tend\tstrand\tscore\tclass\tannotation\tgene_id\tgene_name\n")
+        for cond in ["a", "b"]:
+            for site, cl, annot, gid in zip(cond_sites[cond], site_class[cond], annots_dic[cond], gids_dic[cond]):
+                gname = gid2gio_dic[gid].gene_name if gid and gid in gid2gio_dic else "-"
+                OUT.write("%s\t%s\t%i\t%i\t%s\t%g\t%s\t%s\t%s\t%s\n" %(a_id if cond == "a" else b_id, site[0], site[1], site[2], site[3], site[4],
+                          cl.replace("_a", "").replace("_b", ""), annot, gid if gid else "-", gname))
+    with open(region_out, "w") as OUT:
+        OUT.write("annotation\tc_lost\tc_shared_a\tc_shared_b\tc_gained\tperc_lost\tperc_shared_a\tperc_shared_b\tperc_gained\tlog2_ratio\tpval\tqval\n")
+        for r in region_rows:
+            OUT.write("%s\t%i\t%i\t%i\t%i\t%.4g\t%.4g\t%.4g\t%.4g\t%.4g\t%s\t%s\n" %(r["annot"], r["c_lost"], r["c_shared_a"], r["c_shared_b"], r["c_gained"],
+                      r["perc_lost"], r["perc_shared_a"], r["perc_shared_b"], r["perc_gained"], r["log2_ratio"],
+                      benchlib.slr_fmt(r["pval"], "%.4g"), benchlib.slr_fmt(r["qval"], "%.4g")))
+    with open(comp_out, "w") as OUT:
+        OUT.write("feature\tmean_lost\tmean_shared_a\tmean_shared_b\tmean_gained\tmedian_lost\tmedian_gained\tmean_diff\tpval\tqval\n")
+        for r in comp_rows:
+            OUT.write("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" %(r["feature"], benchlib.slr_fmt(r["mean_lost"], "%.4g"), benchlib.slr_fmt(r["mean_shared_a"], "%.4g"),
+                      benchlib.slr_fmt(r["mean_shared_b"], "%.4g"), benchlib.slr_fmt(r["mean_gained"], "%.4g"),
+                      benchlib.slr_fmt(r["med_lost"], "%.4g"), benchlib.slr_fmt(r["med_gained"], "%.4g"),
+                      benchlib.slr_fmt(r["mean_diff"], "%.4g"), benchlib.slr_fmt(r["pval"], "%.4g"), benchlib.slr_fmt(r["qval"], "%.4g")))
+    with open(kmer_out, "w") as OUT:
+        OUT.write("kmer\tc_lost\tc_gained\tperc_lost\tperc_gained\tlog2_ratio\tpval\tqval\n")
+        for r in sorted(kmer_rows, key=lambda x: (x["pval"] if x["pval"] is not None else 2)):
+            OUT.write("%s\t%i\t%i\t%.4g\t%.4g\t%.4g\t%s\t%s\n" %(r["kmer"], r["c_lost"], r["c_gained"], r["perc_lost"], r["perc_gained"], r["log2_ratio"],
+                      benchlib.slr_fmt(r["pval"], "%.4g"), benchlib.slr_fmt(r["qval"], "%.4g")))
+    if rbp_rows:
+        with open(motif_out, "w") as OUT:
+            OUT.write("level\trbp_id\tmotif_id\tc_lost\tc_shared_a\tc_shared_b\tc_gained\tperc_lost\tperc_shared_a\tperc_shared_b\tperc_gained\tlog2_ratio\tpval\tqval\n")
+            for level, rows in [("rbp", rbp_rows), ("motif", motif_rows)]:
+                for r in sorted(rows, key=lambda x: (x["pval"] if x["pval"] is not None else 2)):
+                    OUT.write("%s\t%s\t%s\t%i\t%i\t%i\t%i\t%.4g\t%.4g\t%.4g\t%.4g\t%.4g\t%s\t%s\n" %(level, r["rbp_id"], r.get("motif_id", "-"),
+                              r["c_lost"], r["c_shared_a"], r["c_shared_b"], r["c_gained"],
+                              r["perc_lost"], r["perc_shared_a"], r["perc_shared_b"], r["perc_gained"], r["log2_ratio"],
+                              benchlib.slr_fmt(r["pval"], "%.4g"), benchlib.slr_fmt(r["qval"], "%.4g")))
+    with open(gene_out, "w") as OUT:
+        OUT.write("gene_id\tgene_name\tc_sites_a\tc_sites_b\tlog2_ratio\tpval\tqval\n")
+        for r in gene_rows:
+            OUT.write("%s\t%s\t%i\t%i\t%.4g\t%.4g\t%.4g\n" %(r["gene_id"], r["gene_name"], r["c_a"], r["c_b"], r["log2_ratio"], r["pval"], r["qval"]))
+
+    """
+    Report.
+
+    """
+    res = {"a_id": a_id, "b_id": b_id, "cond_rows": cond_rows, "class_counts": class_counts,
+           "gene_mode_info": gene_mode_info, "region_rows": region_rows, "comp_rows": comp_rows,
+           "kmer_rows": kmer_rows, "motif_rows": motif_rows, "rbp_rows": rbp_rows, "gene_rows": gene_rows,
+           "motif_info": motif_info}
+    print("Create report ... ")
+    benchlib.diff_generate_html_report(args, res, benchlib_path,
+                                       html_report_out=html_report_out)
+
+    with open(settings_file, "w") as SETOUT:
+        for arg in vars(args):
+            SETOUT.write("%s\t%s\n" %(arg, str(getattr(args, arg))))
+
+    if not args.keep_tmp:
+        shutil.rmtree(tmp_folder)
+
+    print("")
+    print("OUTPUT FILES")
+    print("============")
+    print("Compared sites with classes .tsv:\n%s" %(sites_out))
+    print("Region annotation shift .tsv:\n%s" %(region_out))
+    print("Composition shift .tsv:\n%s" %(comp_out))
+    print("K-mer shift .tsv:\n%s" %(kmer_out))
+    if rbp_rows:
+        print("Motif shift .tsv:\n%s" %(motif_out))
+    print("Gene-level changes .tsv:\n%s" %(gene_out))
+    print("Differential binding report .html:\n%s" %(html_report_out))
+    print("")
+
+
+################################################################################
+
 def main_reps(args):
     """
     Repeat element overlap analysis of genomic input regions
@@ -30862,6 +31539,8 @@ if __name__ == '__main__':
         main_reps(args)
     elif args.which == 'bias':
         main_bias(args)
+    elif args.which == 'diff':
+        main_diff(args)
     elif args.which == 'splice':
         main_splice(args)
     elif args.which == 'streme':

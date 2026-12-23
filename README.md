@@ -1142,7 +1142,7 @@ To get an overview of the currently available modes:
 ```
 $ rbpbench -h
 usage: rbpbench [-h] [-v]
-                {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,splice,streme,tomtom,goa,optex,dist,info}
+                {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,bias,diff,splice,streme,tomtom,goa,optex,dist,info}
                 ...
 
 Evaluate CLIP-seq and other related genomic region data using a comprehensive
@@ -1157,7 +1157,7 @@ motifs, as well as regular expressions (sequence and structure patterns).
 Moreover, users can easily provide their own motif collections.
 
 positional arguments:
-  {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,bias,splice,streme,tomtom,goa,optex,dist,info}
+  {search,batch,compare,searchseq,searchregex,searchlong,searchrna,searchlongrna,enmo,nemo,con,sponge,isocomp,reps,bias,diff,splice,streme,tomtom,goa,optex,dist,info}
                         Program modes
     search              Search motifs in genomic sites
     batch               Search motifs on > 1 dataset
@@ -1176,6 +1176,7 @@ positional arguments:
                         regions
     bias                Check for RBP-independent method (e.g. CLIP-seq
                         protocol / peak caller) biases
+    diff                Compare binding sites of an RBP between two conditions
     splice              Check input sites for overlap with splicing events and
                         regions
     streme              Discover motifs in input sites using STREME
@@ -1250,6 +1251,28 @@ Comparing cell types instead (`--compare data`, K562 vs HepG2, 48 RBPs) gave eve
 Note that method differences found this way include all processing differences (protocol, peak caller, read mapping), as well as 
 lab and cell type differences if these differ (as in example 1). Scripts to prepare the PAR-CLIP sets used here (`datasets/parclip_rcas/`), 
 as well as iCLIP and PAR-CLIP sets from [ENCORI](https://rnasysu.com/encori/) (`datasets/encori_iclip/`), are included. 
+
+##### Differential binding between conditions
+
+`rbpbench diff` compares the binding sites of one RBP between two conditions (e.g. wild type vs mutant RBP, or two cell types). 
+Each condition is given as one or more BED files (replicates, `--a`, `--b`). Sites of the first BED file are kept if they are found 
+in at least `--min-reps` replicates (default: all, site centers within `--match-dist` nt, same strand), and both conditions are then 
+restricted to the same number of top sites by score (`--top-sites`, default: size of the smaller condition), so that differences 
+are not just due to different site numbers. Sites without a site of the other condition nearby (all sites of all replicates) are called 
+**lost** (only in A) or **gained** (only in B), the others **shared**. Lost and gained sites are then compared for region annotations (`--gtf`), 
+nucleotide composition, k-mer and motif content (all database or selected RBP motifs, sequence + structure + regex motifs) of windows 
+centered on the sites (`--win-ext`), as well as per gene site numbers (binomial test vs the global A/B site ratio), all with BH-corrected p-values. 
+
+Different cell types differ in which genes are expressed, so many lost and gained sites simply reflect gene expression and not RBP binding. 
+`--gene-mode 2` thus restricts the comparison to genes with sites in both conditions, and `--gene-mode 3` to expressed genes given by 
+`--exp-genes` (one file for both conditions, or one per condition). For example, for DDX3X eCLIP (CLIPper IDR, K562 vs HepG2), 
+`--gene-mode 2` reduced the lost / gained sites from 3,978 / 4,483 to 998 / 1,162, while the shared sites stayed nearly the same. 
+
+**Example: TDP-43 wild type vs ALS mutant.** Comparing iCLIP data of TDP-43 wild type and the ALS-associated Q331K mutant 
+(Hallegger et al. 2021, 2 replicates each, from [ENCORI](https://rnasysu.com/encori/), see `datasets/encori_iclip/`) 
+gave 316 lost and 463 gained sites (of 6,199 compared sites per condition). Gained sites were more UG-rich 
+(UGUGU in 82% vs 59% of site windows, q < 1e-9), while lost sites were more A-rich and enriched in UGAAUG-containing 5-mers 
+(GAAUG 37% vs 13%, q < 1e-10). 
 
 ##### Additional motif search modes
 
