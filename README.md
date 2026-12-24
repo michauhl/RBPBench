@@ -466,15 +466,16 @@ their average sequence complexities (the higher the more even the mono-nucleotid
 in the dataset, change to di-nucleotide percentages via `--seq-comp-k`).
 This way we can quickly assess sequence similarities and dissimilarities between input datasets, 
 or e.g. spot interesting outliers. 
-**Fig. 7b** extends on the k-mer frequencies plot, this time showing the k-mer variation on site level in the input datasets.
-The datasets are positioned based on the k-mer site percentage profiles. I.e., for each k-mer the percentage of sites in which the k-mer occurs is used as feature.
-(default 3-mers, change via `--seq-var-kmer-size`). Dataset coloring is the mean site percentage of all present k-mers in the dataset, 
-and the hover box shows many informative statistics (top and bottom 10 k-mers by site percentage, 
-present k-mer percentage, average k-mer percentage, as well as site length statistics).
-This gives us additional metrics to compare the datasets: 
-In general, we can assume that k-mers with high site percentages contribute more to the RBP binding (possibly also as direct binding motifs),
-while low percentage k-mers likely should also have low affinity to the RBP. 
-A higher mean percentage for a dataset means that the present k-mers are more evenly distributed over the dataset sequences. This can stem from a larger sequence lengths, or in general a more diverse set of sequences, possibly reflecting RBP binding preferences. 
+**Fig. 7b** extends on the k-mer frequencies plot, this time comparing the datasets by their k-mer enrichment beyond sequence composition.
+For each dataset and k-mer (default 3-mers, change via `--seq-var-kmer-size`), the log2 ratio of observed / expected k-mer counts is used as feature, 
+with expected counts of each sequence based on its own dinucleotide composition. Datasets close to each other thus share k-mer preferences 
+that are not explained by GC content or dinucleotide biases (e.g. RBPs with similar binding motifs). 
+Axis labels list the k-mers with the strongest PCA loadings, and the report text gives the correlation of the principal components with GC content and median site length. 
+Datasets are colored by their median site length (`--seq-var-color-mode 4`: GC content), and the hover box shows the top and bottom 10 k-mers by log2 O/E, 
+GC content, as well as site length statistics. 
+Note that the figure above shows an earlier version of this plot, which used k-mer site percentages as features (now `--seq-var-feat-mode 1`). 
+These, like the k-mer variations (`--seq-var-feat-mode 2`), mainly reflect the GC content and site lengths of the datasets 
+(on 86 K562 eCLIP datasets, PC1 vs GC content: |Spearman| = 0.94, PC2 vs median site length: 0.65). 
 
 **Fig. 8** shows the 4 plots related to genomic annotations produced by the above call:
 

@@ -1284,15 +1284,15 @@ def setup_argument_parser():
     p_b.add_argument("--seq-var-feat-mode",
                    dest="seq_var_feat_mode",
                    type=int,
-                   default=1,
-                   choices=[1, 2],
-                   help = "Define what sequence k-mer variation plot to create 1: plot using site percentages for each k-mer as dimensions. 2: plot using k-mer variations as dimensions (default: 1)")
+                   default=3,
+                   choices=[1, 2, 3],
+                   help = "Define what features to use for input datasets k-mer variation comparative plot (PCA over datasets). 1: k-mer site percentages. 2: k-mer variations (CVs). 3: k-mer enrichment beyond sequence composition (log2 observed / expected k-mer counts, expected from each sequence's dinucleotide composition (k >= 3) or mono-nucleotide composition (k = 2), requires --seq-var-kmer-size >= 2). Note that 1 and 2 mainly reflect GC content and site lengths of the datasets (default: 3)")
     p_b.add_argument("--seq-var-color-mode",
                    dest="seq_var_color_mode",
                    type=int,
-                   default=1,
-                   choices=[1, 2],
-                   help = "Define which attribute to use for coloring k-mer variation plot. 1: average k-mer site percentage. 2: present k-mers percentage (default: 1)")
+                   default=3,
+                   choices=[1, 2, 3, 4],
+                   help = "Define which attribute to use for coloring input datasets k-mer variation comparative plot. 1: average k-mer site percentage (only --seq-var-feat-mode 1). 2: present k-mers percentage (only --seq-var-feat-mode 1). 3: median site length. 4: GC content of dataset sequences. Not used for --seq-var-feat-mode 2 (colored by average CV) (default: 3)")
     # k-mer enrichment / fold change statistics.
     p_b.add_argument("--kmer-enr-3d-plot-k",
                    dest="kmer_enr_3d_plot_k",
@@ -9876,6 +9876,10 @@ def main_batch(args):
         assert os.path.exists(args.in_gtf), "set --gtf file not found"
     assert benchlib.boundary_check(args.kmer_size, 1, 6), "set --kmer-size expected to be >= 1 and <= 6"
     assert benchlib.boundary_check(args.seq_var_kmer_size, 1, 5), "set --seq-var-kmer-size expected to be >= 1 and <= 5"
+    if args.seq_var_feat_mode == 3:
+        assert args.seq_var_kmer_size >= 2, "--seq-var-feat-mode 3 (k-mer enrichment beyond composition) requires --seq-var-kmer-size >= 2"
+    if args.seq_var_color_mode in [1, 2]:
+        assert args.seq_var_feat_mode == 1, "--seq-var-color-mode %i only available for --seq-var-feat-mode 1. Use --seq-var-color-mode 3 (median site length) or 4 (GC content)" %(args.seq_var_color_mode)
     assert benchlib.boundary_check(args.kmer_enr_3d_plot_k, 3, 6), "set --kmer-enr-3d-plot-k expected to be > 2 and <= 6"
 
 
@@ -10621,6 +10625,7 @@ def main_batch(args):
     seq_len_stats_ll = []  # For sequence length stats in report.
     seq_feat_ll = []  # For sequence feature stats inreport.
     seq_var_ll = []  # For sequence variation stats in report.
+    seq_var_gc_dic = {}  # Dataset ID -> GC content (%) for sequence variation plot.
     seq_var_kmer_l = []  # For sequence variation stats in report.
     ei_ol_stats_dic = {}
     # Dataset IDs to additional annotation stats dictionary.
@@ -11748,7 +11753,23 @@ def main_batch(args):
 
         # Sequence variation stats.
         print("Calculate sequence variations statistics ... ")
-        if args.seq_var_feat_mode == 1:
+        c_gc = 0
+        c_acgt = 0
+        for seq in out_seqs_dic.values():
+            seq = seq.upper()
+            c_gc += seq.count("G") + seq.count("C")
+            c_acgt += seq.count("A") + seq.count("C") + seq.count("G") + seq.count("T")
+        seq_var_gc_dic[dataset_id] = (100 * c_gc / c_acgt) if c_acgt else 0.0
+
+        if args.seq_var_feat_mode == 3:
+
+            kmer2l2oe_dic, _ = benchlib.calc_kmer_comp_log2_oe(out_seqs_dic, args.seq_var_kmer_size)
+
+            if not seq_var_kmer_l:
+                seq_var_kmer_l = sorted(kmer2l2oe_dic)
+            seq_var_ll.append([dataset_id] + [round(kmer2l2oe_dic[kmer], 5) for kmer in seq_var_kmer_l])
+
+        elif args.seq_var_feat_mode == 1:
 
             kmer2site_ratio_dic, avg_site_ratio, pk_rat = benchlib.calculate_k_site_ratios(out_seqs_dic,
                                                                             k=args.seq_var_kmer_size,
@@ -12248,6 +12269,7 @@ def main_batch(args):
                                         seq_len_stats_ll,
                                         seq_feat_ll=seq_feat_ll,
                                         seq_var_ll=seq_var_ll,
+                                        seq_var_gc_dic=seq_var_gc_dic,
                                         seq_var_kmer_l=seq_var_kmer_l,
                                         html_report_out=html_report_out,
                                         id2hk_gene_stats_dic=id2hk_gene_stats_dic,

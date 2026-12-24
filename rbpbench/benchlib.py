@@ -22752,6 +22752,8 @@ def create_seq_var_plot_plotly_v2(seq_var_ll, seq_var_kmer_l, plot_out,
                                remove_zero_val=True,
                                seq_len_stats_ll=False,
                                color_mode=1,
+                               dataset2gc_dic=None,
+                               n_loadings=2,
                                include_plotlyjs="cdn",
                                full_html=False):
     """
@@ -22857,22 +22859,35 @@ def create_seq_var_plot_plotly_v2(seq_var_ll, seq_var_kmer_l, plot_out,
 
     explained_variance = pca.explained_variance_ratio_ * 100
 
+    med_len_list = [round(l[3], 1) for l in seq_len_stats_ll] if seq_len_stats_ll else None
+    gc_list = [round(dataset2gc_dic[seq_var_l[0]], 2) for seq_var_l in seq_var_ll] if dataset2gc_dic else None
     if color_mode == 1:
         color = 'Mean site %'
     elif color_mode == 2:
         color = 'Present k %'
+    elif color_mode == 4 and gc_list is not None:
+        df['GC content (%)'] = gc_list
+        color = 'GC content (%)'
+    elif med_len_list is not None:
+        df['Median site length'] = med_len_list
+        color = 'Median site length'
     else:
-        assert False, "unexpected color_mode given"
+        color = 'Mean site %'
+
+    pca_labels = {
+        'PC1': f'PC1 ({explained_variance[0]:.2f}% variance)',
+        'PC2': f'PC2 ({explained_variance[1]:.2f}% variance)'
+    }
+    add_pca_loadings_to_labels(pca_labels, pca, seq_var_kmer_l, ['PC1', 'PC2'],
+                               n_loadings=n_loadings)
+    pca_info = get_dataset_pca_cov_info(data_2d_pca, med_len_list, gc_list)
 
     fig = px.scatter(
         df,
         x='PC1',
         y='PC2',
         color=color,
-        labels={
-            'PC1': f'PC1 ({explained_variance[0]:.2f}% variance)',
-            'PC2': f'PC2 ({explained_variance[1]:.2f}% variance)'
-        },
+        labels=pca_labels,
         hover_name='Dataset ID',
         color_continuous_scale=color_scale,
         hover_data=hover_data
@@ -22889,10 +22904,152 @@ def create_seq_var_plot_plotly_v2(seq_var_ll, seq_var_kmer_l, plot_out,
     fig.write_html(plot_out, full_html=full_html, include_plotlyjs=include_plotlyjs)
     plotly_export_images(fig, plot_out)
 
+    return pca_info
+
 
 ################################################################################
 
 # Exon-intron overlap features used in create_eib_comp_plot_plotly() (order as in id2eib_stats_dic[internal_id][2:]).
+def get_dataset_pca_cov_info(pc_mat, med_len_list, gc_list):
+    """
+    Spearman correlation of dataset PCA components (pc_mat columns PC1, PC2)
+    with median site length and GC content (None if not defined).
+    Returns pca_info dictionary with "rho_gc", "rho_len" lists.
+
+    >>> import numpy as np
+    >>> info = get_dataset_pca_cov_info(np.array([[1, 0], [2, 1], [3, 0], [4, 1]]), [10, 20, 30, 40], [0.5, 0.5, 0.5, 0.5])
+    >>> info["rho_len"], info["rho_gc"]
+    ([1.0, 0.4472], [None, None])
+
+    """
+    from scipy.stats import spearmanr
+    rho_gc = []
+    rho_len = []
+    for j in range(pc_mat.shape[1]):
+        pc_vals = list(pc_mat[:, j])
+        for vals, rho_list in ((gc_list, rho_gc), (med_len_list, rho_len)):
+            rho = None
+            if vals is not None and len(set(vals)) > 1 and len(set(pc_vals)) > 1:
+                rho = round(float(spearmanr(pc_vals, vals)[0]), 4)
+            rho_list.append(rho)
+    return {"rho_gc": rho_gc, "rho_len": rho_len}
+
+
+################################################################################
+
+def create_seq_var_oe_plot_plotly(seq_var_ll, seq_var_kmer_l, plot_out,
+                                  kmer_size=3,
+                                  top_bottom_n=10,
+                                  seq_len_stats_ll=False,
+                                  dataset2gc_dic=None,
+                                  color_mode=3,
+                                  n_loadings=2,
+                                  include_plotlyjs="cdn",
+                                  full_html=False):
+    """
+    Create input datasets k-mer enrichment comparative plot (2D PCA over
+    datasets), using per dataset log2 observed / expected k-mer counts
+    beyond sequence composition (calc_kmer_comp_log2_oe()) as features.
+
+    Formats:
+    seq_var_ll = [[dataset_id, log2_oe_kmer1, log2_oe_kmer2, ...], ...]
+    seq_var_kmer_l = [kmer1, kmer2, ...]
+    seq_len_stats_ll: same dataset order as seq_var_ll, format
+    [dataset_id, c_regions, mean_len, median_len, q1, q3, min_len, max_len].
+    dataset2gc_dic: dataset ID -> GC content (%).
+
+    color_mode:
+        3: median site length, 4: GC content (1 / 2 not defined for this
+        plot, fall back to median site length).
+
+    Returns pca_info dictionary ("var_expl", "rho_gc", "rho_len").
+
+    """
+    assert seq_var_ll, "seq_var_ll empty"
+    assert seq_var_kmer_l, "seq_var_kmer_l empty"
+
+    dataset_ids = [seq_var_l[0] for seq_var_l in seq_var_ll]
+    X = np.array([seq_var_l[1:] for seq_var_l in seq_var_ll], dtype=float)
+    assert X.shape[1] == len(seq_var_kmer_l), "unexpected number of k-mer values in seq_var_ll"
+
+    med_len_list = None
+    if seq_len_stats_ll:
+        assert [l[0] for l in seq_len_stats_ll] == dataset_ids, "seq_len_stats_ll dataset order differs from seq_var_ll"
+        med_len_list = [round(l[3], 1) for l in seq_len_stats_ll]
+    gc_list = None
+    if dataset2gc_dic:
+        gc_list = [round(dataset2gc_dic[dataset_id], 2) for dataset_id in dataset_ids]
+
+    pca = PCA(n_components=2)
+    data_2d_pca = pca.fit_transform(X)
+    df = pd.DataFrame(data_2d_pca, columns=['PC1', 'PC2'])
+    explained_variance = pca.explained_variance_ratio_ * 100
+    pca_labels = {
+        'PC1': f'PC1 ({explained_variance[0]:.2f}% variance)',
+        'PC2': f'PC2 ({explained_variance[1]:.2f}% variance)'
+    }
+    add_pca_loadings_to_labels(pca_labels, pca, seq_var_kmer_l, ['PC1', 'PC2'],
+                               n_loadings=n_loadings)
+    pca_info = get_dataset_pca_cov_info(data_2d_pca, med_len_list, gc_list)
+    pca_info["var_expl"] = [float(v) for v in explained_variance]
+
+    # Hover texts.
+    hover_list = []
+    for idx, dataset_id in enumerate(dataset_ids):
+        kmer2oe = sorted(zip(seq_var_kmer_l, X[idx]), key=lambda x: x[1], reverse=True)
+        hs = '<span style="font-family: \'Courier New\', monospace;">'
+        if len(kmer2oe) <= 2 * top_bottom_n:
+            hs += "%i-mer log2 O/E:<br>" %(kmer_size)
+            for kmer, oe in kmer2oe:
+                hs += "%s: %.3f<br>" %(kmer, oe)
+        else:
+            hs += "Top %i %i-mer log2 O/E:<br>" %(top_bottom_n, kmer_size)
+            for kmer, oe in kmer2oe[:top_bottom_n]:
+                hs += "%s: %.3f<br>" %(kmer, oe)
+            hs += "Bottom %i %i-mer log2 O/E:<br>" %(top_bottom_n, kmer_size)
+            for kmer, oe in kmer2oe[-top_bottom_n:][::-1]:
+                hs += "%s: %.3f<br>" %(kmer, oe)
+        if gc_list is not None:
+            hs += "GC content:    %.2f%%<br>" %(gc_list[idx])
+        if seq_len_stats_ll:
+            l = seq_len_stats_ll[idx]
+            hs += "# regions:     %i<br>" %(l[1])
+            hs += "Median length: %s<br>" %(str(round(l[3], 1)))
+            hs += "Min length:    %i<br>" %(l[6])
+            hs += "Max length:    %i" %(l[7])
+        hs += '</span><extra></extra>'
+        hover_list.append(hs)
+
+    df['Dataset ID'] = dataset_ids
+    df['Hover'] = hover_list
+    color = None
+    if color_mode == 4 and gc_list is not None:
+        df['GC content (%)'] = gc_list
+        color = 'GC content (%)'
+    elif med_len_list is not None:
+        df['Median site length'] = med_len_list
+        color = 'Median site length'
+
+    fig = px.scatter(
+        df,
+        x='PC1',
+        y='PC2',
+        color=color,
+        labels=pca_labels,
+        hover_name='Dataset ID',
+        color_continuous_scale=['#c6dbef', '#9ecae1', '#6baed6', '#4292c6', '#2171b5', '#08519c', '#08306b'],
+        hover_data=['Hover'],
+    )
+    fig.update_traces(hovertemplate='<b>%{hovertext}</b><br>%{customdata[0]}')
+    fig.update_traces(marker=dict(size=12, line=dict(width=0.75, color='white')))
+    fig.write_html(plot_out, full_html=full_html, include_plotlyjs=include_plotlyjs)
+    plotly_export_images(fig, plot_out)
+
+    return pca_info
+
+
+################################################################################
+
 EIB_FEATURE_LABELS = ["exon", "intron", "US border", "DS border", "US distant", "DS distant",
                       "EI border", "first exon", "last exon", "single exon"]
 
@@ -30507,6 +30664,7 @@ def batch_generate_html_report(args,
                                seq_len_stats_ll,
                                seq_feat_ll=False,
                                seq_var_ll=False,
+                               seq_var_gc_dic=None,
                                seq_var_kmer_l=False,
                                html_report_out="report.rbpbench_batch.html",
                                id2hk_gene_stats_dic=False,
@@ -31698,15 +31856,29 @@ No plot generated since < 4 datasets were provided.
             seq_var_plot_plotly =  "seq_variation_plot.plotly.html"
             seq_var_plot_plotly_out = os.path.join(plots_out_folder, seq_var_plot_plotly)
 
-            if args.seq_var_feat_mode == 1:
+            seq_var_pca_info = None
+            if args.seq_var_feat_mode == 3:
 
-                create_seq_var_plot_plotly_v2(seq_var_ll, seq_var_kmer_l,
+                seq_var_pca_info = create_seq_var_oe_plot_plotly(seq_var_ll, seq_var_kmer_l,
+                                        seq_var_plot_plotly_out,
+                                        kmer_size=args.seq_var_kmer_size,
+                                        top_bottom_n=top_bottom_n,
+                                        seq_len_stats_ll=seq_len_stats_ll,
+                                        dataset2gc_dic=seq_var_gc_dic,
+                                        color_mode=args.seq_var_color_mode,
+                                        include_plotlyjs=include_plotlyjs,
+                                        full_html=plotly_full_html)
+
+            elif args.seq_var_feat_mode == 1:
+
+                seq_var_pca_info = create_seq_var_plot_plotly_v2(seq_var_ll, seq_var_kmer_l,
                                         seq_var_plot_plotly_out,
                                         kmer_size=args.seq_var_kmer_size,
                                         top_bottom_n=top_bottom_n,
                                         color_mode=args.seq_var_color_mode,
                                         remove_zero_val=remove_zero_val,
                                         seq_len_stats_ll=seq_len_stats_ll,
+                                        dataset2gc_dic=seq_var_gc_dic,
                                         include_plotlyjs=include_plotlyjs,
                                         full_html=plotly_full_html)
 
@@ -31737,7 +31909,45 @@ No plot generated since < 4 datasets were provided.
                 elif plotly_embed_style == 2:
                     mdtext += '<object data="' + plot_path + '" width="1200" height="1000"> </object>' + "\n"
 
-            if args.seq_var_feat_mode == 1:
+            seq_var_cov_info = get_seqs_kmer_pca_cov_info(seq_var_pca_info, items="datasets",
+                                                          len_label="median site length", len_note=True)
+            loadings_info = "Axis labels list the k-mers with the strongest negative (-) and positive (+) PCA loadings, i.e., datasets with higher PC values have higher values for the + and lower values for the - k-mers."
+            if args.seq_var_color_mode == 4 and seq_var_gc_dic:
+                color_info_34 = "Points are colored by the GC content of the dataset sequences (change via --seq-var-color-mode)."
+            else:
+                color_info_34 = "Points are colored by the median site length of the dataset (change via --seq-var-color-mode)."
+
+            if args.seq_var_feat_mode == 3:
+
+                mdtext += r"""
+
+**Figure:** Input datasets k-mer enrichment comparative plot, visualized as 2D PCA plot (one point per dataset).
+For each dataset and k-mer (k = %i, change via --seq-var-kmer-size), the k-mer enrichment beyond sequence composition is used as feature, 
+i.e., the log2 ratio of observed / expected k-mer counts (summed over all dataset sequences), with expected counts of each sequence based on its own %s composition 
+(%s). 
+The closer two datasets in the PCA plot, the more similar their k-mer preferences beyond composition (e.g. RBPs with similar binding motifs). 
+Note that datasets with short sites (or few sites) give noisier k-mer enrichments.
+%s
+%s
+%s
+Other features can be set via --seq-var-feat-mode (1: k-mer site percentages, 2: k-mer variations), which mainly reflect GC content and site lengths of the datasets.
+Hover box content:
+Dataset ID (bold-faced, format: %s),
+top and bottom k-mers by log2 O/E, 
+**GC content** &rarr; GC content of the dataset sequences.
+**# regions** &rarr; number of input regions (i.e., sequences) in dataset.
+**Median length** &rarr; median length of input regions.
+**Min length** &rarr; minimum input region length.
+**Max length** &rarr; maximum input region length.
+
+&nbsp;
+
+""" %(args.seq_var_kmer_size,
+      "dinucleotide" if args.seq_var_kmer_size >= 3 else "mono-nucleotide",
+      "first-order Markov model, i.e., enrichment is not explained by dinucleotide preferences like CpG depletion" if args.seq_var_kmer_size >= 3 else "for k = 2, a dinucleotide model would reproduce the observed counts",
+      loadings_info, seq_var_cov_info, color_info_34, dataset_id_format)
+
+            elif args.seq_var_feat_mode == 1:
 
                 color_info = (
                     "Points are colored by the mean site percentage (change via --seq-var-color-mode), "
@@ -31750,9 +31960,12 @@ No plot generated since < 4 datasets were provided.
                 if args.seq_var_color_mode == 2:
                     color_info = (
                         "Points are colored by the percentage of present k-mers in the dataset (change via --seq-var-color-mode). "
-                        "A percentage of 100%% means that all k-mers are present, while lower percentages can occur e.g. if k-mer size is high, "
+                        "A percentage of 100% means that all k-mers are present, while lower percentages can occur e.g. if k-mer size is high, "
                         "the number of dataset sequences is low, or if the sequences are less diverse (e.g. containing many repeat regions)."
                     )
+                elif args.seq_var_color_mode in [3, 4]:
+                    color_info = color_info_34
+                color_info += " " + loadings_info + " " + seq_var_cov_info
 
                 mdtext += r"""
 
@@ -46573,15 +46786,23 @@ def create_intron_border_dist_plot_plotly(reg2annot_dic, reg2seq_dic,
 
 ################################################################################
 
-def get_seqs_kmer_pca_cov_info(pca_info, gc_note_thr=0.5):
+def get_seqs_kmer_pca_cov_info(pca_info, gc_note_thr=0.5,
+                               items="sequences",
+                               len_label="sequence length",
+                               len_note=False):
     """
-    Report text on Spearman correlation of k-mer content PCA components with
-    GC content and sequence length (pca_info from create_seqs_kmer_plot_plotly()).
+    Report text on Spearman correlation of k-mer PCA components with
+    GC content and length (pca_info with "rho_gc", "rho_len" lists, e.g. from
+    create_seqs_kmer_plot_plotly()). items: what the points are (e.g.
+    "sequences", "datasets"). len_note: also add note if a PC is driven by
+    length (|correlation| >= gc_note_thr).
 
     >>> get_seqs_kmer_pca_cov_info({"rho_gc": [0.912, -0.1], "rho_len": [0.05, None]})
     'Spearman correlation of principal components with GC content / sequence length: PC1: 0.91 / 0.05, PC2: -0.10 / -. Note that PC1 is largely driven by GC content (|correlation| >= 0.5), i.e., sequences close to each other along PC1 mainly share a similar nucleotide composition.'
     >>> get_seqs_kmer_pca_cov_info({"rho_gc": [0.2, 0.1], "rho_len": [0.0, 0.3]})
     'Spearman correlation of principal components with GC content / sequence length: PC1: 0.20 / 0.00, PC2: 0.10 / 0.30.'
+    >>> get_seqs_kmer_pca_cov_info({"rho_gc": [0.2, 0.1], "rho_len": [-0.6, 0.3]}, items="datasets", len_label="median site length", len_note=True)
+    'Spearman correlation of principal components with GC content / median site length: PC1: 0.20 / -0.60, PC2: 0.10 / 0.30. Note that PC1 is largely driven by median site length (|correlation| >= 0.5), i.e., datasets close to each other along PC1 might mainly share similar site lengths.'
     >>> get_seqs_kmer_pca_cov_info(None)
     ''
 
@@ -46592,14 +46813,21 @@ def get_seqs_kmer_pca_cov_info(pca_info, gc_note_thr=0.5):
         return "-" if rho is None else "%.2f" %(rho)
     pc_strs = []
     gc_pcs = []
+    len_pcs = []
     for i in range(len(pca_info["rho_gc"])):
         pc_strs.append("PC%i: %s / %s" %(i + 1, fmt(pca_info["rho_gc"][i]), fmt(pca_info["rho_len"][i])))
         if pca_info["rho_gc"][i] is not None and abs(pca_info["rho_gc"][i]) >= gc_note_thr:
             gc_pcs.append("PC%i" %(i + 1))
-    info = "Spearman correlation of principal components with GC content / sequence length: %s." %(", ".join(pc_strs))
+        if len_note and pca_info["rho_len"][i] is not None and abs(pca_info["rho_len"][i]) >= gc_note_thr:
+            len_pcs.append("PC%i" %(i + 1))
+    info = "Spearman correlation of principal components with GC content / %s: %s." %(len_label, ", ".join(pc_strs))
     if gc_pcs:
-        info += " Note that %s %s largely driven by GC content (|correlation| >= %s), i.e., sequences close to each other along %s mainly share a similar nucleotide composition." %(
-            " and ".join(gc_pcs), "is" if len(gc_pcs) == 1 else "are", str(gc_note_thr), " and ".join(gc_pcs))
+        info += " Note that %s %s largely driven by GC content (|correlation| >= %s), i.e., %s close to each other along %s mainly share a similar nucleotide composition." %(
+            " and ".join(gc_pcs), "is" if len(gc_pcs) == 1 else "are", str(gc_note_thr), items, " and ".join(gc_pcs))
+    if len_pcs:
+        info += " Note that %s %s largely driven by %s (|correlation| >= %s), i.e., %s close to each other along %s might mainly share similar %s." %(
+            " and ".join(len_pcs), "is" if len(len_pcs) == 1 else "are", len_label, str(gc_note_thr), items, " and ".join(len_pcs),
+            "site lengths" if "site" in len_label else "lengths")
     return info
 
 
