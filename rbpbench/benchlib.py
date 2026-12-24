@@ -43152,7 +43152,7 @@ No input sequences k-mer variation plot generated since # input sequences < 2.
             seqs_kmer_plot_plotly =  "seqs_kmer_plot.plotly.html"
             seqs_kmer_plot_plotly_out = os.path.join(plots_out_folder, seqs_kmer_plot_plotly)
 
-            create_seqs_kmer_plot_plotly(reg2seq_dic, reg2kmer_rat_dic, seqs_kmer_plot_plotly_out,
+            kmer_pca_info = create_seqs_kmer_plot_plotly(reg2seq_dic, reg2kmer_rat_dic, seqs_kmer_plot_plotly_out,
                                          k=seqs_kmer_k,
                                          annot2color_dic=annot2color_dic,
                                          reg2annot_dic=reg2annot_dic,
@@ -43170,7 +43170,7 @@ No input sequences k-mer variation plot generated since # input sequences < 2.
             if args.plotly_js_mode in [5, 6, 7]:
                 # Read in plotly code.
                 # mdtext += '<div style="width: 1200px; height: 1200px; align-items: center;">' + "\n"
-                js_code = read_file_content_into_str_var(seq_len_plot_plotly_out)
+                js_code = read_file_content_into_str_var(seqs_kmer_plot_plotly_out)
                 js_code = js_code.replace("height:100%; width:100%;", "height:1000px; width:%ipx;" %(plot_width))
                 mdtext += js_code + "\n"
                 # mdtext += '</div>'
@@ -43199,11 +43199,13 @@ No input sequences k-mer variation plot generated since # input sequences < 2.
 Input sequences are represented by their k-mer content and visualized as 2D PCA plot.
 The closer two sequences are, the more similar their k-mer content.
 %s
+Axis labels list the features with the strongest negative (-) and positive (+) PCA loadings, i.e., sequences with higher PC values contain more of the + and less of the - features.
+%s
 %s
 
 &nbsp;
 
-""" %(args.kmer_pca_plot_k, add_info, add_avg_mono_nt_perc)
+""" %(args.kmer_pca_plot_k, add_info, get_seqs_kmer_pca_cov_info(kmer_pca_info), add_avg_mono_nt_perc)
 
         else:
             mdtext += """
@@ -46555,16 +46557,63 @@ def create_intron_border_dist_plot_plotly(reg2annot_dic, reg2seq_dic,
 
 ################################################################################
 
+def get_seqs_kmer_pca_cov_info(pca_info, gc_note_thr=0.5):
+    """
+    Report text on Spearman correlation of k-mer content PCA components with
+    GC content and sequence length (pca_info from create_seqs_kmer_plot_plotly()).
+
+    >>> get_seqs_kmer_pca_cov_info({"rho_gc": [0.912, -0.1], "rho_len": [0.05, None]})
+    'Spearman correlation of principal components with GC content / sequence length: PC1: 0.91 / 0.05, PC2: -0.10 / -. Note that PC1 is largely driven by GC content (|correlation| >= 0.5), i.e., sequences close to each other along PC1 mainly share a similar nucleotide composition.'
+    >>> get_seqs_kmer_pca_cov_info({"rho_gc": [0.2, 0.1], "rho_len": [0.0, 0.3]})
+    'Spearman correlation of principal components with GC content / sequence length: PC1: 0.20 / 0.00, PC2: 0.10 / 0.30.'
+    >>> get_seqs_kmer_pca_cov_info(None)
+    ''
+
+    """
+    if not pca_info:
+        return ""
+    def fmt(rho):
+        return "-" if rho is None else "%.2f" %(rho)
+    pc_strs = []
+    gc_pcs = []
+    for i in range(len(pca_info["rho_gc"])):
+        pc_strs.append("PC%i: %s / %s" %(i + 1, fmt(pca_info["rho_gc"][i]), fmt(pca_info["rho_len"][i])))
+        if pca_info["rho_gc"][i] is not None and abs(pca_info["rho_gc"][i]) >= gc_note_thr:
+            gc_pcs.append("PC%i" %(i + 1))
+    info = "Spearman correlation of principal components with GC content / sequence length: %s." %(", ".join(pc_strs))
+    if gc_pcs:
+        info += " Note that %s %s largely driven by GC content (|correlation| >= %s), i.e., sequences close to each other along %s mainly share a similar nucleotide composition." %(
+            " and ".join(gc_pcs), "is" if len(gc_pcs) == 1 else "are", str(gc_note_thr), " and ".join(gc_pcs))
+    return info
+
+
+################################################################################
+
 def create_seqs_kmer_plot_plotly(reg2seq_dic, reg2kmer_rat_dic, plot_out,
                                  k=3,
                                  annot2color_dic=False,
                                  reg2annot_dic=False,
                                  reg2motifs_dic=False,
                                  reg2ntps_dic=False,
+                                 add_loadings=True,
+                                 n_loadings=2,
                                  include_plotlyjs="cdn",
                                  full_html=False):
     """
     Create a plotly scatter plot with PCA of sequence k-mer ratios.
+
+    reg2kmer_rat_dic values: k-mer ratios in get_kmer_dic(k) order, optionally
+    followed by sequence complexity (seqs_dic_get_kmer_ratios(add_seq_comp=True)).
+
+    add_loadings:
+        Add features (k-mers, "complexity") with strongest negative / positive
+        PCA loadings to axis labels (n_loadings per sign and PC, see
+        add_pca_loadings_to_labels()).
+
+    Returns dictionary with PCA infos:
+    "var_expl": explained variance (%) of PC1, PC2,
+    "rho_gc" / "rho_len": Spearman correlation of PC1, PC2 with GC content /
+    sequence length (None if not defined, e.g. constant values).
 
     """
 
@@ -46583,6 +46632,41 @@ def create_seqs_kmer_plot_plotly(reg2seq_dic, reg2kmer_rat_dic, plot_out,
     data_2d_pca = pca.fit_transform(reg_kmer_rat_ll)
     df = pd.DataFrame(data_2d_pca, columns=['PC1', 'PC2'])
     explained_variance = pca.explained_variance_ratio_ * 100
+
+    # Axis labels, optionally with strongest loadings.
+    pca_labels = {
+        'PC1': f'PC1 ({explained_variance[0]:.2f}% variance)',
+        'PC2': f'PC2 ({explained_variance[1]:.2f}% variance)'
+    }
+    if add_loadings:
+        feature_names = list(get_kmer_dic(k, rna=False).keys())
+        n_feat = len(reg_kmer_rat_ll[0])
+        if n_feat == len(feature_names) + 1:
+            feature_names.append("complexity")
+        if n_feat == len(feature_names):
+            add_pca_loadings_to_labels(pca_labels, pca, feature_names, ['PC1', 'PC2'],
+                                       n_loadings=n_loadings)
+
+    # Correlation of PCs with GC content and sequence length.
+    from scipy.stats import spearmanr
+    gc_list = []
+    len_list = []
+    for reg_id in reg_ids_list:
+        seq = reg2seq_dic[reg_id].upper()
+        c_acgt = sum(seq.count(nt) for nt in "ACGT")
+        gc_list.append((seq.count("G") + seq.count("C")) / c_acgt if c_acgt else 0.0)
+        len_list.append(len(seq))
+    rho_gc = []
+    rho_len = []
+    for pc in ['PC1', 'PC2']:
+        for vals, rho_list in ((gc_list, rho_gc), (len_list, rho_len)):
+            rho = None
+            if len(set(vals)) > 1 and df[pc].nunique() > 1:
+                rho = float(spearmanr(df[pc], vals)[0])
+            rho_list.append(rho)
+    pca_info = {"var_expl": [float(v) for v in explained_variance],
+                "rho_gc": rho_gc,
+                "rho_len": rho_len}
 
     df['Region ID'] = reg_ids_list
     df['Sequence'] = [insert_line_breaks(reg2seq_dic[reg_id], line_len=50) for reg_id in reg_ids_list]
@@ -46624,10 +46708,7 @@ def create_seqs_kmer_plot_plotly(reg2seq_dic, reg2kmer_rat_dic, plot_out,
             y='PC2',
             color='Annotation',
             color_discrete_map=annot2color_dic,
-            labels={
-                'PC1': f'PC1 ({explained_variance[0]:.2f}% variance)',
-                'PC2': f'PC2 ({explained_variance[1]:.2f}% variance)'
-            },
+            labels=pca_labels,
             # hover_name='Region ID',
             hover_data=hover_data
         )
@@ -46667,10 +46748,7 @@ def create_seqs_kmer_plot_plotly(reg2seq_dic, reg2kmer_rat_dic, plot_out,
             df,
             x='PC1',
             y='PC2',
-            labels={
-                'PC1': f'PC1 ({explained_variance[0]:.2f}% variance)',
-                'PC2': f'PC2 ({explained_variance[1]:.2f}% variance)'
-            },
+            labels=pca_labels,
             hover_data=hover_data,
             color_discrete_sequence=[dot_col]
         )
@@ -46686,6 +46764,8 @@ def create_seqs_kmer_plot_plotly(reg2seq_dic, reg2kmer_rat_dic, plot_out,
     fig.update_traces(marker=dict(size=8, line=dict(width=0.5, color='white')))
     fig.write_html(plot_out, full_html=full_html, include_plotlyjs=include_plotlyjs)
     plotly_export_images(fig, plot_out)
+
+    return pca_info
 
 
     """
