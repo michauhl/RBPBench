@@ -85,7 +85,7 @@ if __name__ == '__main__':
     tr_feat = args.feat_in
 
     benchlib.gtf_tr_feat_to_bed(args.in_gtf, args.out_bed, tr_feat,
-                                chr_style=args.chr_id_style,
+                                chr_style=benchlib.get_chr_style(args.chr_id_style),
                                 uniq_reg=args.unique_regions,
                                 tr_ids_dic=tr_ids_dic)
 

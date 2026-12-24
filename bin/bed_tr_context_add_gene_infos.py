@@ -77,7 +77,7 @@ if __name__ == '__main__':
     tr2gid_dic = {}
     gid2gio_dic = benchlib.gtf_read_in_gene_infos(args.in_gtf,
                                                 tr2gid_dic=tr2gid_dic,
-                                                chr_style=args.chr_id_style,
+                                                chr_style=benchlib.get_chr_style(args.chr_id_style),
                                                 empty_check=False)
 
     for tid in tr_ids_dic:

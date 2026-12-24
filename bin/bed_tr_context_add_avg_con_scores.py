@@ -105,7 +105,7 @@ if __name__ == '__main__':
     tid2tio_dic = benchlib.gtf_read_in_transcript_infos(args.in_gtf, 
                                                         tr_ids_dic=tr_ids_dic,
                                                         correct_min_ex_order=correct_min_ex_order,
-                                                        chr_style=args.chr_id_style,
+                                                        chr_style=benchlib.get_chr_style(args.chr_id_style),
                                                         empty_check=False)
 
     assert tid2tio_dic, "no transcript infos read in from --gtf. Please provide compatible --bed and --gtf files"

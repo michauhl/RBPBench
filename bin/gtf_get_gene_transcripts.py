@@ -93,7 +93,7 @@ if __name__ == '__main__':
     print("Read in gene infos from --gtf file ... ")
     gid2gio_dic = benchlib.gtf_read_in_gene_infos(args.in_gtf,
                                                   tr2gid_dic=tr2gid_dic,
-                                                  chr_style=args.chr_id_style,
+                                                  chr_style=benchlib.get_chr_style(args.chr_id_style),
                                                   gene_ids_dic=gene_ids_dic,
                                                   skip_gene_biotype_dic={},  # Do not skip any gene IDs based on biotype.
                                                   remove_version_numbers=args.ignore_version_numbers,
@@ -142,7 +142,7 @@ if __name__ == '__main__':
     tid2tio_dic = benchlib.gtf_read_in_transcript_infos(args.in_gtf, 
                                                         tr_ids_dic=tr_ids_dic,
                                                         correct_min_ex_order=correct_min_ex_order,
-                                                        chr_style=args.chr_id_style,
+                                                        chr_style=benchlib.get_chr_style(args.chr_id_style),
                                                         remove_version_numbers=args.ignore_version_numbers,
                                                         empty_check=False)
 

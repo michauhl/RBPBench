@@ -1809,6 +1809,31 @@ def write_partitions(events, out, label_priority=None):
 
 ################################################################################
 
+def get_chr_style(chr_id_style):
+    """
+    Convert --chr-id-style option value of the helper scripts to chr_style
+    value used by the GTF functions (see check_convert_chr_id()).
+
+    chr_id_style (script option):
+        1: do not change chromosome IDs.
+        2: convert to chr1,chr2,...,chrM style.
+        3: convert to 1,2,...,MT style.
+
+    >>> [check_convert_chr_id("chrM", id_style=get_chr_style(i)) for i in (1, 2, 3)]
+    ['chrM', 'chrM', 'MT']
+    >>> [check_convert_chr_id("1", id_style=get_chr_style(i)) for i in (1, 2, 3)]
+    ['1', 'chr1', '1']
+    >>> [check_convert_chr_id("KI270442.1", id_style=get_chr_style(i)) for i in (1, 2, 3)]
+    ['KI270442.1', False, False]
+
+    """
+    assert chr_id_style in (1, 2, 3), "invalid chr_id_style given (%s)" % (str(chr_id_style))
+
+    return chr_id_style - 1
+
+
+################################################################################
+
 def check_convert_chr_id(chr_id,
                          id_style=1):
     """
@@ -13190,6 +13215,19 @@ def gtf_read_in_transcript_infos(in_gtf,
 
     Assuming gtf file with order: gene,transcript(s),exon(s) ...
 
+    >>> # Upstream to downstream exon numbering for both strands: correct minus strand order, keep plus strand order.
+    >>> tid2tio_dic = gtf_read_in_transcript_infos("test_data/test_order_false.gtf", correct_min_ex_order=False)
+    >>> tio = tid2tio_dic["ENST00000613595.4"]
+    >>> tio.tr_pol, tio.exon_coords[0], tio.exon_coords[-1], tio.total_intron_len
+    ('-', [149061332, 149061383], [149054033, 149055899], 5150)
+    >>> tio = tid2tio_dic["MSTRG.11612.3"]
+    >>> tio.tr_pol, tio.exon_coords[0], tio.exon_coords[-1], tio.total_intron_len
+    ('+', [3359583, 3359685], [3433518, 3433592], 73228)
+    >>> tid2tio_dic = gtf_read_in_transcript_infos("test_data/test_order_true.gtf", correct_min_ex_order=True, chr_style=2)
+    >>> tio = tid2tio_dic["ENST00000613595.4"]
+    >>> tio.chr_id, tio.exon_coords[0], tio.total_intron_len
+    ('1', [149061332, 149061383], 5150)
+
     """
 
     # Transcript info objects dictionary (transcript ID -> transcript info object).
@@ -13314,10 +13352,10 @@ def gtf_read_in_transcript_infos(in_gtf,
 
             assert exon_nr == tid2tio_dic[tr_id].exon_c, "ascending exon numbers expected in GTF file \"%s\" but instead found: %i (exon number) %i (expected number) in line:\n%s" %(in_gtf, exon_nr, tid2tio_dic[tr_id].exon_c, line)
 
-            if correct_min_ex_order:  # True if first reported exon in minus case is most downstream exon (i.e., largest coordinates).
+            if correct_min_ex_order or feat_pol == "+":  # correct_min_ex_order is True if first reported exon in minus case is most downstream exon (i.e., largest coordinates).
                 # If correct minus strand exon order, add exon coordinates to end of list.
                 tid2tio_dic[tr_id].exon_coords.append([feat_s, feat_e])
-            else:  # If upstream to downstream order exon numbering is used for both plus and minus strand transcripts.
+            else:  # Minus strand, if upstream to downstream order exon numbering is used for both plus and minus strand transcripts.
                 # If reverse minus strand exon order, insert exon coordinates at beginning.
                 tid2tio_dic[tr_id].exon_coords.insert(0, [feat_s, feat_e])
 
