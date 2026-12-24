@@ -23406,8 +23406,24 @@ def calculate_k_nucleotide_cv(reg2seq_dic, k=1,
     kmer2stats_dic:
         If supplied, store k-mer total count and ratio.
         kmer2stats_dic[kmer] = [count, ratio, site_ratio, corr]
-        corr if reg2sc_dic is supplied.
-    
+        corr: Spearman correlation of k-mer ratios with site scores
+        (reg2sc_dic), None if no scores given, all scores identical, or
+        k-mer ratios constant.
+    Sequences without valid k-mers (e.g. shorter than k, only N) are skipped.
+
+    >>> seqs = {"s1": "AAAC", "s2": "AAAA", "s3": "CCCA", "s4": "NN"}
+    >>> stats = {}
+    >>> cv, avg_cv = calculate_k_nucleotide_cv(seqs, k=1, kmer2stats_dic=stats, reg2sc_dic={"s1": 2, "s2": 3, "s3": 1, "s4": 0})
+    >>> round(cv["A"], 4), round(cv["T"], 4)
+    (0.4677, 0.0)
+    >>> stats["A"][0], round(stats["A"][1], 4), stats["A"][2], stats["C"][3]
+    (8, 0.6667, 1.0, -1.0)
+    >>> stats = {}
+    >>> _ = calculate_k_nucleotide_cv(seqs, k=1, kmer2stats_dic=stats, reg2sc_dic={"s1": 0, "s2": 0, "s3": 0, "s4": 0})
+    >>> stats["A"][3] is None
+    True
+    >>> _ = calculate_k_nucleotide_cv(seqs, k=1)
+
     """
     # Generate all possible k-mers for specified k.
     kmers = [''.join(p) for p in product(nucleotides, repeat=k)]
@@ -23430,67 +23446,60 @@ def calculate_k_nucleotide_cv(reg2seq_dic, k=1,
     reg_ids_list = []
     for reg_id in sorted(reg2seq_dic):
         seq = reg2seq_dic[reg_id]
-        reg_ids_list.append(reg_id)
         length = len(seq) - k + 1  # Number of k-mers in the sequence.
+        # Count each (valid) k-mer in the sequence.
+        counts = defaultdict(int)
         kmer_c = 0
-        if length > 0:
-            # Count each k-mer in the sequence.
-            counts = defaultdict(int)
-            for i in range(length):
-                kmer = seq[i:i + k]
-                if kmer in kmer_ratios:  # Only valid k-mers.
-                    counts[kmer] += 1
-                    kmer2count_dic[kmer] += 1
-                    observed_kmer_dic[kmer] = 1
-                    kmer_c += 1
-                    total_c += 1
-            
-            # If there are valid k-mers in the sequence.
-            if kmer_c:
-                # Store the ratio of each k-mer.
-                for kmer in kmers:
-                    kmer_ratios[kmer].append(counts[kmer] / kmer_c)
-            else:
-                # Case if sequence has only invalid k-mers (e.g. NNNN.. sequence).
-                for kmer in kmers:
-                    kmer_ratios[kmer].append(0)
-
+        for i in range(max(length, 0)):
+            kmer = seq[i:i + k]
+            if kmer in kmer_ratios:  # Only valid k-mers.
+                counts[kmer] += 1
+                kmer_c += 1
+        # Skip sequences without valid k-mers (shorter than k, only N, ..).
+        if not kmer_c:
+            continue
+        reg_ids_list.append(reg_id)
+        total_c += kmer_c
+        for kmer in counts:
+            kmer2count_dic[kmer] += counts[kmer]
+            observed_kmer_dic[kmer] = 1
             # Count number of sequences containing each k-mer.
-            for kmer in counts:
-                if counts[kmer] > 0:
-                    kmer2sitec_dic[kmer] += 1
-        else:
-            # Store zeros for all k-mers.
-            for kmer in kmers:
-                kmer_ratios[kmer].append(0)
+            kmer2sitec_dic[kmer] += 1
+        # Store the ratio of each k-mer.
+        for kmer in kmers:
+            kmer_ratios[kmer].append(counts[kmer] / kmer_c)
 
     for kmer in kmer_ratios:
         length = len(kmer_ratios[kmer])
         assert length == len(reg_ids_list), "unexpected number of ratios for k-mer %s (# ratios: %i, # region IDs: %i)" %(kmer, length, len(reg_ids_list))
 
+    assert reg_ids_list, "no sequences with valid k-mers (k = %i) in reg2seq_dic" %(k)
+
     if kmer2stats_dic is not None:
         for kmer, count in kmer2count_dic.items():
             kmer_ratio = count / total_c
-            site_ratio = (kmer2sitec_dic[kmer] / len(reg2seq_dic)) if len(reg2seq_dic) else 0
-            kmer2stats_dic[kmer] = [count, kmer_ratio, site_ratio, 0]
+            site_ratio = kmer2sitec_dic[kmer] / len(reg_ids_list)
+            kmer2stats_dic[kmer] = [count, kmer_ratio, site_ratio, None]
 
-    if reg2sc_dic is not None:
+    if reg2sc_dic and kmer2stats_dic is not None:
         scores_list = []
         for reg_id in reg_ids_list:
             assert reg_id in reg2sc_dic, "reg_id not in reg2sc_dic"
             scores_list.append(reg2sc_dic[reg_id])
-        same_val = False
-        if len(set(scores_list)) == 1:
-            same_val = True
-        if not same_val:
+        # Correlations only if scores are informative (not all identical, e.g. all 0).
+        if len(set(scores_list)) > 1:
             # Calculate the correlation between k-mer ratios and scores.
             scores = pd.Series(scores_list, index=reg_ids_list)
             df = pd.DataFrame(kmer_ratios, index=reg_ids_list)
-            corrs = df.corrwith(scores, method='spearman')
-            # Make dictionary with k-mer -> correlation.
+            import warnings
+            with warnings.catch_warnings():  # Constant k-mer ratios (e.g. k-mer absent) -> NaN.
+                warnings.simplefilter("ignore")
+                corrs = df.corrwith(scores, method='spearman')
+            # Make dictionary with k-mer -> correlation (NaN: constant k-mer ratios).
             kmer2corr_dic = corrs.to_dict()
             for kmer in kmer2corr_dic:
-                kmer2stats_dic[kmer][3] = round(kmer2corr_dic[kmer], 5)
+                if not np.isnan(kmer2corr_dic[kmer]):
+                    kmer2stats_dic[kmer][3] = round(kmer2corr_dic[kmer], 5)
 
     # Calculate the coefficient of variation (CV) for each k-mer.
     kmer_cv = {}
@@ -36056,167 +36065,163 @@ def filter_rbp2regidx_dic(rbp2regidx_dic,
 
 ################################################################################
 
-def create_seq_var_violin_plot_plotly(kmer2stats_dic, single_cv_dic, avg_cv, plot_out, 
-                                      kmer_size=3,
-                                      remove_zero_val=True,
-                                      color_mode=1,
-                                      include_plotlyjs="cdn",
-                                      full_html=False):
+def calc_kmer_comp_log2_oe(reg2seq_dic, k,
+                           model_pc=0.1,
+                           oe_pc=0.5):
     """
-    Create sequence k-mer variation violin plot.
+    Calculate k-mer enrichment beyond sequence composition: log2 ratio of
+    observed / expected k-mer counts summed over all sequences, with the
+    expected counts of each sequence based on its own composition:
+    k >= 3: dinucleotide composition (first-order Markov model, i.e.,
+    P(k-mer) = p(x1) * P(x2|x1) * .. * P(xk|xk-1)), k = 2: mono-nucleotide
+    composition (dinucleotide model would reproduce the observed counts).
+    k = 1: not defined (returns None, "").
+
+    model_pc:
+        Pseudo count added to mono- and dinucleotide counts of each sequence
+        (short sequences).
+    oe_pc:
+        Pseudo count added to summed observed and expected counts.
+
+    Returns (kmer2l2oe_dic, model_str), kmer2l2oe_dic: k-mer -> log2 O/E.
+
+    >>> seqs = {"s1": "TGTATGTAACGT", "s2": "ATGTACCTGTAT"}
+    >>> l2oe, model = calc_kmer_comp_log2_oe(seqs, 4)
+    >>> model
+    'dinucleotide'
+    >>> round(l2oe["TGTA"], 2), round(l2oe["AAAA"], 2)  # observed 3x vs. absent
+    (1.17, -0.2)
+    >>> calc_kmer_comp_log2_oe(seqs, 2)[1], calc_kmer_comp_log2_oe(seqs, 1)
+    ('mono-nucleotide', (None, ''))
+
+    """
+    if k < 2:
+        return None, ""
+    nts = "ACGT"
+    nt2i = {nt: i for i, nt in enumerate(nts)}
+    kmers = ["".join(p) for p in product(nts, repeat=k)]
+    kmer2i = {kmer: i for i, kmer in enumerate(kmers)}
+    kidx = np.array([[nt2i[nt] for nt in kmer] for kmer in kmers])
+    use_di = k >= 3
+    model_str = "dinucleotide" if use_di else "mono-nucleotide"
+
+    obs = np.zeros(len(kmers))
+    exp = np.zeros(len(kmers))
+    for reg_id in reg2seq_dic:
+        seq = reg2seq_dic[reg_id].upper()
+        c_kmers = 0
+        for i in range(len(seq) - k + 1):
+            idx = kmer2i.get(seq[i:i + k])
+            if idx is not None:
+                obs[idx] += 1
+                c_kmers += 1
+        if not c_kmers:
+            continue
+        mono = np.full(4, model_pc)
+        di = np.full((4, 4), model_pc)
+        for i, nt in enumerate(seq):
+            if nt in nt2i:
+                mono[nt2i[nt]] += 1
+                if use_di and i + 1 < len(seq) and seq[i + 1] in nt2i:
+                    di[nt2i[nt], nt2i[seq[i + 1]]] += 1
+        p_mono = mono / mono.sum()
+        probs = p_mono[kidx[:, 0]].copy()
+        if use_di:
+            trans = di / di.sum(axis=1, keepdims=True)
+            for j in range(1, k):
+                probs *= trans[kidx[:, j - 1], kidx[:, j]]
+        else:
+            for j in range(1, k):
+                probs *= p_mono[kidx[:, j]]
+        exp += c_kmers * probs
+
+    l2oe = np.log2((obs + oe_pc) / (exp + oe_pc))
+    kmer2l2oe_dic = {kmer: float(l2oe[i]) for i, kmer in enumerate(kmers)}
+    return kmer2l2oe_dic, model_str
+
+
+################################################################################
+
+def create_seq_kmer_var_plot_plotly(kmer2stats_dic, single_cv_dic, plot_out,
+                                    kmer2l2oe_dic=None,
+                                    color_mode=1,
+                                    include_plotlyjs="cdn",
+                                    full_html=False):
+    """
+    Create input sequences k-mer variation scatter plot: x-axis log2 O/E of
+    k-mer counts beyond sequence composition (kmer2l2oe_dic, see
+    calc_kmer_comp_log2_oe(); k-mer CV if not given, i.e., k = 1),
+    y-axis: % of sequences containing the k-mer. Only observed k-mers are
+    shown.
 
     color_mode:
-        If 1, color by score correlation.
-        If 2, color by k-mer percentage.
+        1: color by Spearman correlation of k-mer ratios with site scores
+        (falls back to k-mer % if no correlations available, e.g. all site
+        scores identical).
+        2: color by k-mer percentage.
 
+    Returns the used coloring ("correlation" or "k-mer %").
 
     """
     assert kmer2stats_dic, "kmer2stats_dic empty"
     assert single_cv_dic, "single_cv_dic empty"
 
-    kmer_list = []
-    for kmer in sorted(single_cv_dic):
-        if remove_zero_val and single_cv_dic[kmer] == 0:
-            continue
-        kmer_list.append(kmer)
- 
-    # in_df = pd.DataFrame({
-    #     'k-mer': kmer_list,
-    #     'k-mer CV': [round(single_cv_dic[kmer], 5) for kmer in kmer_list],
-    #     'k-mer count': [kmer2stats_dic[kmer][0] for kmer in kmer_list],
-    #     'k-mer percentage': [round(kmer2stats_dic[kmer][1] * 100, 5) for kmer in kmer_list],
-    #     'Site percentage' : [round(kmer2stats_dic[kmer][2] * 100, 3) for kmer in kmer_list],
-    #     'Score correlation' : [kmer2stats_dic[kmer][3] for kmer in kmer_list]
-    # })
+    # Only observed k-mers.
+    kmer_list = [kmer for kmer in sorted(kmer2stats_dic) if kmer2stats_dic[kmer][0] > 0]
+    assert kmer_list, "no observed k-mers in kmer2stats_dic"
 
-    # fig = px.violin(
-    #     in_df, 
-    #     y='k-mer CV', 
-    #     box=True, 
-    #     points='all', 
-    #     color='Score correlation', 
-    # )
-    # fig.update_traces(
-    #     customdata=in_df[['k-mer', 'k-mer CV', 'k-mer count', 'k-mer percentage', 'Site percentage', 'Score correlation']].values,
-    #     hovertemplate=(
-    #         # '<span style="font-family: \'Courier New\', monospace;">>%{customdata[0]}</span><br>'
-    #         # '<span style="font-family: \'Courier New\', monospace;">%{customdata[1]}</span><br>'
-    #         # '<b>%{customdata[0]}</b><br>'
-    #         '<span style="font-family: \'Courier New\', monospace;">'
-    #         'k-mer:       <b>%{customdata[0]}</b><br>'
-    #         'Variation:    %{customdata[1]}<br>'
-    #         'k-mer #:     %{customdata[2]}<br>'
-    #         'k-mer %:     %{customdata[3]}<br>'
-    #         'Site %:      %{customdata[4]}<br>'
-    #         'Correlation: %{customdata[5]}<br>'
-    #         '</span><extra></extra>'
-    #     ),
-    #     line_color='#2b7bba',  # Set the color of the line
-    #     fillcolor='rgba(43, 123, 186, 0.5)',  # Set the color of the filled area with transparency
-    #     marker=dict(color='#2b7bba')  # Set the color of the points
-    # )
-    # fig.update_layout(xaxis_title='Density', yaxis_title='k-mer variation', violinmode='overlay')
+    corr_list = [kmer2stats_dic[kmer][3] for kmer in kmer_list]
+    has_corr = any(c is not None for c in corr_list)
+    color_by = "correlation" if (color_mode == 1 and has_corr) else "k-mer %"
 
-    color_scale = ['#c6dbef', '#9ecae1', '#6baed6', '#4292c6', '#2171b5', '#08519c', '#08306b']
-    hover_data = ['k-mer', 'k-mer CV', 'k-mer count', 'k-mer %', 'Site %', 'Correlation']
-    color = 'Correlation'
-    if color_mode == 2:
-        color = 'k-mer %'
-
-    # Create DataFrame
+    x_col = "log2 O/E" if kmer2l2oe_dic else "k-mer CV"
     in_df = pd.DataFrame({
-        'k-mer': kmer_list,
-        'k-mer CV': [round(single_cv_dic[kmer], 5) for kmer in kmer_list],
-        'k-mer count': [kmer2stats_dic[kmer][0] for kmer in kmer_list],
-        'k-mer %': [round(kmer2stats_dic[kmer][1] * 100, 5) for kmer in kmer_list],
-        'Site %': [round(kmer2stats_dic[kmer][2] * 100, 3) for kmer in kmer_list],
-        'Correlation': [kmer2stats_dic[kmer][3] for kmer in kmer_list]
+        "k-mer": kmer_list,
+        "log2 O/E": [round(kmer2l2oe_dic[kmer], 3) if kmer2l2oe_dic else "-" for kmer in kmer_list],
+        "k-mer CV": [round(single_cv_dic[kmer], 3) for kmer in kmer_list],
+        "k-mer count": [kmer2stats_dic[kmer][0] for kmer in kmer_list],
+        "k-mer %": [round(kmer2stats_dic[kmer][1] * 100, 3) for kmer in kmer_list],
+        "Site %": [round(kmer2stats_dic[kmer][2] * 100, 2) for kmer in kmer_list],
+        "Correlation": ["n/a" if c is None else round(c, 4) for c in corr_list],
+        "Score correlation": [0.0 if c is None else c for c in corr_list],
     })
 
-    # Create the scatter plot
-    fig = px.scatter(
-        in_df,
-        x='k-mer CV',
-        y='Site %',
-        color=color,
-        color_continuous_scale=color_scale,  # Set a color scale
-        # hover_data=hover_data
-    )
+    if color_by == "correlation":
+        max_abs = max(0.05, max(abs(c) for c in corr_list if c is not None))
+        fig = px.scatter(in_df, x=x_col, y="Site %", color="Score correlation",
+                         color_continuous_scale="RdBu_r",
+                         range_color=[-max_abs, max_abs])
+    else:
+        fig = px.scatter(in_df, x=x_col, y="Site %", color="k-mer %",
+                         color_continuous_scale=["#c6dbef", "#9ecae1", "#6baed6", "#4292c6", "#2171b5", "#08519c", "#08306b"])
 
+    hover_data = ["k-mer", "log2 O/E", "k-mer CV", "k-mer count", "k-mer %", "Site %", "Correlation"]
     fig.update_traces(
         customdata=in_df[hover_data].values,
         hovertemplate=(
-            # '<span style="font-family: \'Courier New\', monospace;">>%{customdata[0]}</span><br>'
-            # '<span style="font-family: \'Courier New\', monospace;">%{customdata[1]}</span><br>'
-            # '<b>%{customdata[0]}</b><br>'
             '<span style="font-family: \'Courier New\', monospace;">'
             'k-mer:       <b>%{customdata[0]}</b><br>'
-            'Variation:   %{customdata[1]}<br>'
-            'k-mer #:     %{customdata[2]}<br>'
-            'k-mer %:     %{customdata[3]}<br>'
-            'Site %:      %{customdata[4]}<br>'
-            'Correlation: %{customdata[5]}<br>'
+            'log2 O/E:    %{customdata[1]}<br>'
+            'CV:          %{customdata[2]}<br>'
+            'k-mer #:     %{customdata[3]}<br>'
+            'k-mer %:     %{customdata[4]}<br>'
+            'Site %:      %{customdata[5]}<br>'
+            'Correlation: %{customdata[6]}<br>'
             '</span><extra></extra>'
         ),
-        # line_color='#2b7bba',  # Set the color of the line
-        # fillcolor='rgba(43, 123, 186, 0.5)',  # Set the color of the filled area with transparency
-        # marker=dict(color='#2b7bba')  # Set the color of the points
+        marker=dict(size=8, line=dict(width=0.5, color="white")),
     )
-
-    # fig.update_traces(
-    #     hovertemplate=(
-    #         '<span style="font-family: \'Courier New\', monospace;">'
-    #         'k-mer:       <b>%{customdata[0]}</b><br>'
-    #         'Variation:    %{customdata[1]}<br>'
-    #         'k-mer #:     %{customdata[2]}<br>'
-    #         'k-mer %:     %{customdata[3]}<br>'
-    #         'Site %:      %{customdata[4]}<br>'
-    #         'Correlation: %{customdata[5]}<br>'
-    #         '</span><extra></extra>'
-    #     )
-    # )
-
-
-    #     fig = px.scatter(
-    #         df,
-    #         x='PC1',
-    #         y='PC2',
-    #         color='Annotation',
-    #         color_discrete_map=annot2color_dic,
-    #         labels={
-    #             'PC1': f'PC1 ({explained_variance[0]:.2f}% variance)',
-    #             'PC2': f'PC2 ({explained_variance[1]:.2f}% variance)'
-    #         },
-    #         # hover_name='Region ID',
-    #         hover_data=hover_data
-    #     )
-
-
-    # fig.update_traces(
-    #     hovertemplate=(
-    #         '<span style="font-family: \'Courier New\', monospace;">'
-    #         'k-mer:       <b>%{customdata[0]}</b><br>'
-    #         'Variation:    %{customdata[1]}<br>'
-    #         'k-mer #:     %{customdata[2]}<br>'
-    #         'k-mer %:     %{customdata[3]}<br>'
-    #         'Site %:      %{customdata[4]}<br>'
-    #         'Correlation: %{customdata[5]}<br>'
-    #         '</span><extra></extra>'
-    #     )
-    # )
-
-    # Adding '<extra></extra>' removes si
-    # Update layout for titles and axis labels
-    fig.update_layout(
-        xaxis_title="k-mer variation",
-        yaxis_title="Site %"
-        # coloraxis_colorbar=dict(title="Score Correlation")  # Add color bar title
-    )
+    x_title = "k-mer enrichment beyond sequence composition (log2 observed / expected)" if kmer2l2oe_dic else "k-mer variation (CV)"
+    fig.update_layout(xaxis_title=x_title, yaxis_title="Site %")
+    if kmer2l2oe_dic:
+        fig.add_vline(x=0, line_width=1, line_dash="dash", line_color="grey")
 
     fig.write_html(plot_out,
                    full_html=full_html,
                    include_plotlyjs=include_plotlyjs)
     plotly_export_images(fig, plot_out)
+
+    return color_by
 
 
 ################################################################################
@@ -43029,8 +43034,6 @@ by default top and bottom are split in half), or change k (--kmer-plot-k).
 
         if len(reg2seq_dic) > 1:
 
-            remove_zero_val = True
-
             kmer2stats_dic = {}
             single_cv_dic, avg_cv = calculate_k_nucleotide_cv(reg2seq_dic,
                                                             k=args.kmer_plot_k,
@@ -43038,17 +43041,18 @@ by default top and bottom are split in half), or change k (--kmer-plot-k).
                                                             kmer2stats_dic=kmer2stats_dic,
                                                             reg2sc_dic=reg2sc_dic,
                                                             only_observed=True)
+            # k-mer enrichment beyond sequence composition (k >= 2).
+            kmer2l2oe_dic, oe_model_str = calc_kmer_comp_log2_oe(reg2seq_dic, args.kmer_plot_k)
 
             seq_var_plot_plotly =  "seq_kmer_var_plot.plotly.html"
             seq_var_plot_plotly_out = os.path.join(plots_out_folder, seq_var_plot_plotly)
 
-            create_seq_var_violin_plot_plotly(kmer2stats_dic, single_cv_dic, avg_cv, 
-                                            seq_var_plot_plotly_out,
-                                            kmer_size=args.kmer_plot_k,
-                                            remove_zero_val=remove_zero_val,
-                                            color_mode=args.kmer_var_color_mode,
-                                            include_plotlyjs=include_plotlyjs,
-                                            full_html=plotly_full_html)
+            kmer_var_color_by = create_seq_kmer_var_plot_plotly(kmer2stats_dic, single_cv_dic,
+                                                                seq_var_plot_plotly_out,
+                                                                kmer2l2oe_dic=kmer2l2oe_dic,
+                                                                color_mode=args.kmer_var_color_mode,
+                                                                include_plotlyjs=include_plotlyjs,
+                                                                full_html=plotly_full_html)
 
             plot_path = os.path.join(plots_folder, seq_var_plot_plotly)
 
@@ -43064,31 +43068,43 @@ by default top and bottom are split in half), or change k (--kmer-plot-k).
                 elif plotly_embed_style == 2:
                     mdtext += '<object data="' + plot_path + '" width="1000" height="1000"> </object>' + "\n"
 
+            if kmer2l2oe_dic:
+                x_axis_info = """x-axis: k-mer enrichment beyond sequence composition, i.e., log2 ratio of observed / expected k-mer counts (summed over all input sequences),
+with expected counts of each sequence based on its own %s composition (%s). 
+Positive values: k-mer occurs more often than expected from the composition of the sequences it occurs in (dashed line: observed = expected)""" %(
+                    oe_model_str,
+                    "first-order Markov model, i.e., k-mer enrichment is not explained by dinucleotide preferences like CpG depletion" if oe_model_str == "dinucleotide" else "for k = 2, a dinucleotide model would reproduce the observed counts")
+            else:
+                x_axis_info = "x-axis: coefficient of variation (CV) of k-mer ratios over all input sequences (for k = 1, k-mer enrichment beyond composition is not defined). Note that the CV mainly reflects k-mer frequency, i.e., frequent k-mers have low CVs"
+
+            if kmer_var_color_by == "correlation":
+                color_info = "Coloring: Spearman correlation between k-mer ratios and input site scores (BED column 5), i.e., red k-mers are more frequent in higher scoring sites (alternatively use --kmer-var-color-mode 2 to color by k-mer %)."
+            elif args.kmer_var_color_mode == 1:
+                color_info = "Coloring: k-mer % (k-mer correlations with site scores not available, as all input site scores are identical, i.e., scores are not informative)."
+            else:
+                color_info = "Coloring: k-mer % (set via --kmer-var-color-mode)."
+
             mdtext += """
 
 **Figure:** k-mer variations in input sequences. Set k-mer size = %i (change via --kmer-plot-k).
-x-axis: k-mer variation, describing the variation of the k-mer over all input sequences (see coefficient of variation (CV) in hover box description).
+%s.
 y-axis: site %%, i.e., percentage of input sequences where k-mer is present.
-By default, the correlation (Spearman correlation coefficient) between k-mer ratios and input region scores is used for coloring 
-(alternatively use --kmer-var-color-mode to change to k-mer %%).
+%s
+%s
 Hover box:
 **k-mer** &rarr; observed k-mer.
-**Variation** &rarr; coefficient of variation (CV) of the k-mer ratios over all input site sequences. 
-CV is defined as the standard deviation of ratios divided by the mean ratio. 
-Thus, the lower the CV of a k-mer, the more even its ratios over the input site sequences.
-A CV of 0.0 for a given k-mer would mean that all sequences have exactly the same ratio of the k-mer.
-In general, we can assume that k-mers with high CVs are less important for the RBP binding, since
-they do not occur evenly over the dataset. In contrast, k-mers with low CVs are more 
-evenly distributed over the dataset sequences, and thus should be more important for RBP binding 
-(assuming a sufficient dataset quality + an affinity of the RBP towards specific k-mer sequences). 
+**log2 O/E** &rarr; k-mer enrichment beyond sequence composition (see x-axis).
+**CV** &rarr; coefficient of variation of the k-mer ratios over all input sequences (standard deviation / mean of the ratios), i.e., the lower, the more evenly
+the k-mer occurs over the input sequences. Note that the CV mainly depends on the k-mer frequency (frequent k-mers have low CVs).
 **k-mer #** &rarr; number of times k-mer appears in all input sequences.
 **k-mer %%** &rarr; percentage of k-mer over all k-mers in the input sequences.
 **Site %%** &rarr; percentage of input sequences where k-mer is present.
-**Correlation** &rarr; correlation coefficient (Spearman) between k-mer ratios and input region scores.
+**Correlation** &rarr; Spearman correlation between k-mer ratios and input site scores (n/a if site scores are all identical).
 
 &nbsp;
 
-""" %(args.kmer_plot_k)
+""" %(args.kmer_plot_k, x_axis_info, color_info,
+      "k-mers in the upper right are thus frequent in the input sequences and enriched beyond their composition." if kmer2l2oe_dic else "")
 
         else:
             mdtext += """

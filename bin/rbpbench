@@ -552,7 +552,7 @@ def setup_argument_parser():
                    type=int,
                    default=1,
                    choices=[1, 2],
-                   help = "Define which attribute to use for coloring sequence k-mer variation plot. 1: correlation (Spearman) between k-mer ratios and site scores. 2: k-mer percentage in dataset (default: 1)")
+                   help = "Define which attribute to use for coloring sequence k-mer variation plot. 1: correlation (Spearman) between k-mer ratios and site scores (k-mer percentage if all site scores are identical). 2: k-mer percentage in dataset (default: 1)")
     p_s.add_argument("--kmer-plot-k",
                    dest="kmer_plot_k",
                    type=int,

@@ -341,17 +341,17 @@ The hover box also gives the log2 ratio of top over bottom k-mer percentages (de
 We can see several k-mers that are enriched in the top scoring regions, such as CAAA, CCAA, CTTT, or AAAG. It is known that SLBP
 binds a conserved stem loop element in histone mRNA 3'UTRs, and the reported k-mers are also highly conserved in and around the 
 stem loop (reported e.g. in [this paper](https://pubmed.ncbi.nlm.nih.gov/11214174/)). The second plot (**Fig. 6b**) 
-looks more closely at the k-mer variation in the input regions, plotting for each k-mer the percentage of input regions it 
-occurs in (y-axis) vs the variation of the k-mer over the dataset (x-axis, using the coefficient of variation (CV) 
-of k-mer ratios over all input regions). 
-In short, the lower the CV of a k-mer, the more even the distribution of its ratios (see HTML report for details).
+looks at the k-mers in the input regions, plotting for each k-mer the percentage of input regions it 
+occurs in (y-axis) vs its enrichment beyond sequence composition (x-axis, log2 ratio of observed / expected k-mer counts, 
+with expected counts based on the dinucleotide composition of each input region, for k >= 3). 
+k-mers to the right of the dashed line thus occur more often than expected from the composition of the regions they occur in, 
+i.e., their enrichment is not explained by e.g. AT richness or CpG depletion.
 Moreover, the k-mers are colored by their correlation (Spearman) with the input region scores (k-mer ratios vs scores). 
-This way we can identify k-mers that appear evenly over the dataset (high site %), that have similar ratios over the dataset (low CV),
+This way we can identify k-mers that occur in many input regions (high site %), that are enriched beyond composition (positive log2 O/E),
 and that are also enriched in the top scoring regions (higher correlation with scores). 
-For example, a k-mer might have high site % but a lower correlation, which can be interpreted as a sequence element that often 
-occurs in the binding site context, but does not contribute that much to the RBP binding preference or does not have high affinty towards the RBP.
-These could be repeat elements (unless the RBP binds to repeats), which also often feature a shift in the k-mer variation to the right, 
-as the number of repeats over the input regions varies more.
+If all input region scores are identical (e.g. all 0), the k-mers are colored by their k-mer % instead.
+Note that the figure above shows an earlier version of this plot (x-axis: coefficient of variation (CV) of k-mer ratios over the input regions). 
+The CV is still given in the hover box, but mainly reflects k-mer frequency (frequent k-mers have low CVs).
 Again, we can see an agreement with reported SLBP binding preferences, showing the known k-mers enriched in top scoring regions 
 (although they are not necessarily the ones with highest site %).
 
