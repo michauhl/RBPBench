@@ -49,6 +49,7 @@ from pathlib import Path
 import csv
 from html import escape
 from bisect import bisect_left, bisect_right
+import bisect
 import random
 
 
@@ -36826,6 +36827,465 @@ def get_seq_gc_perc(seq):
 
 ################################################################################
 
+def get_comp_feature_names():
+    """
+    Get sequence composition feature names (mono-nucleotide frequencies,
+    dinucleotide frequencies, log10 sequence length).
+
+    >>> names = get_comp_feature_names()
+    >>> len(names)
+    21
+    >>> names[0], names[4], names[-1]
+    ('%A', '%AA', 'log10_len')
+
+    """
+    nts = ["A", "C", "G", "T"]
+    names = ["%" + nt for nt in nts]
+    for nt1 in nts:
+        for nt2 in nts:
+            names.append("%" + nt1 + nt2)
+    names.append("log10_len")
+    return names
+
+
+################################################################################
+
+def seq_get_comp_features(seq):
+    """
+    Get sequence composition feature vector for seq (see
+    get_comp_feature_names() for feature names): mono-nucleotide
+    frequencies, dinucleotide frequencies, and log10 sequence length.
+
+    >>> feats = seq_get_comp_features("ACGT")
+    >>> len(feats)
+    21
+    >>> feats[:4]
+    [0.25, 0.25, 0.25, 0.25]
+    >>> feats[4:8]
+    [0.0, 0.3333, 0.0, 0.0]
+    >>> seq_get_comp_features("ACGTACGTAC")[-1]
+    1.0
+
+    """
+    nts = ["A", "C", "G", "T"]
+    seq = seq.upper().replace("U", "T")
+    seq_len = len(seq)
+    assert seq_len, "given sequence has length 0"
+
+    mono_dic = {nt: 0 for nt in nts}
+    di_dic = {nt1 + nt2: 0 for nt1 in nts for nt2 in nts}
+    for i, nt in enumerate(seq):
+        if nt in mono_dic:
+            mono_dic[nt] += 1
+        if i < seq_len - 1:
+            di = seq[i:i+2]
+            if di in di_dic:
+                di_dic[di] += 1
+
+    c_mono = sum(mono_dic.values())
+    c_di = sum(di_dic.values())
+    feats = [round(mono_dic[nt] / c_mono, 4) if c_mono else 0.0 for nt in nts]
+    feats += [round(di_dic[di] / c_di, 4) if c_di else 0.0 for di in sorted(di_dic)]
+    feats.append(round(log10(seq_len), 4))
+    return feats
+
+
+################################################################################
+
+def calc_composition_auc(pos_seqs_list, neg_seqs_list,
+                         cv=5,
+                         random_seed=None,
+                         n_top_feat=5):
+    """
+    Quality check for a background (negative) set: train a logistic
+    regression classifier on sequence composition features only (mono- +
+    dinucleotide frequencies + log10 length, see seq_get_comp_features()),
+    and return its cross-validated ROC AUC for separating input sites from
+    background regions.
+
+    An AUC close to 0.5 means that the two sets cannot be separated by
+    sequence composition alone, i.e., the background set is well matched,
+    and a machine learning model trained on the two sets has to learn
+    actual sequence (binding) preferences. A high AUC means that the sets
+    can be told apart by composition alone, i.e., a model can reach a high
+    performance without learning any binding motif, and motif enrichments
+    can be driven by composition differences.
+
+    Return dictionary with "auc", "c_pos", "c_neg", and "top_features"
+    (list of [feature name, classifier coefficient], highest absolute
+    coefficients first, positive coefficient == higher in input sites).
+    Return None if there are too few sequences.
+
+    >>> res = calc_composition_auc(["GCGCGCGCGC"]*30, ["ATATATATAT"]*30, random_seed=1)
+    >>> res["auc"]
+    1.0
+    >>> res = calc_composition_auc(["ACGTACGTAC"]*30, ["ACGTACGTAC"]*30, random_seed=1)
+    >>> res["auc"]
+    0.5
+    >>> calc_composition_auc(["ACGT"], ["ACGT"]) is None
+    True
+
+    """
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import roc_auc_score
+    from sklearn.model_selection import StratifiedKFold, cross_val_predict
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    c_pos = len(pos_seqs_list)
+    c_neg = len(neg_seqs_list)
+    cv = min(cv, c_pos, c_neg)
+    if cv < 2 or c_pos < 10 or c_neg < 10:
+        return None
+
+    X = np.array([seq_get_comp_features(seq) for seq in pos_seqs_list + neg_seqs_list])
+    y = np.array([1] * c_pos + [0] * c_neg)
+
+    clf = make_pipeline(StandardScaler(),
+                        LogisticRegression(max_iter=1000, random_state=random_seed))
+    skf = StratifiedKFold(n_splits=cv, shuffle=True, random_state=random_seed)
+    y_score = cross_val_predict(clf, X, y, cv=skf, method="decision_function")
+    auc = round(float(roc_auc_score(y, y_score)), 4)
+
+    clf.fit(X, y)
+    coefs = clf[-1].coef_[0]
+    feat_names = get_comp_feature_names()
+    top_feat = sorted(zip(feat_names, coefs), key=lambda x: abs(x[1]), reverse=True)
+    top_feat = [[name, round(float(coef), 4)] for name, coef in top_feat[:n_top_feat]]
+
+    return {"auc": auc, "c_pos": c_pos, "c_neg": c_neg, "top_features": top_feat}
+
+
+################################################################################
+
+def get_auc_interpretation(auc, add_advice=True, gc_matched=False, match_mode=1):
+    """
+    Get interpretation string for composition AUC (see
+    calc_composition_auc()). With gc_matched, the advice takes into
+    account that the GC content distribution was already matched.
+
+    >>> get_auc_interpretation(0.55)[:4]
+    'GOOD'
+    >>> get_auc_interpretation(0.85, add_advice=False)[:4]
+    'POOR'
+    >>> "already matched" in get_auc_interpretation(0.75, gc_matched=True)
+    True
+    >>> "dinucleotide" in get_auc_interpretation(0.75, gc_matched=True, match_mode=2)
+    True
+
+    """
+    if auc < 0.65:
+        return "GOOD: input sites and background regions are hardly separable by sequence composition alone"
+    advice = ""
+    if gc_matched:
+        if add_advice and match_mode == 2:
+            advice = ". Note that the mononucleotide composition is already matched (--bg-gc-match --bg-match-mode 2), so the remaining difference is in dinucleotide (or higher order) composition, which largely reflects genuine binding preferences"
+        elif add_advice:
+            advice = ". Note that the GC content distribution is already matched (--bg-gc-match), so the remaining difference is in the nucleotide composition beyond GC content (e.g. C vs G, A vs T) or in dinucleotide preferences. Try --bg-match-mode 2 to also match the mononucleotide composition"
+    elif auc < 0.8:
+        if add_advice:
+            advice = ". Consider a composition-matched background (--bg-gc-match), or check the GC-adjusted statistics"
+    elif add_advice:
+        advice = ". Consider a composition-matched background (--bg-gc-match), --bg-same-genes, or --bg-mode 3 (shuffled background)"
+    level = "MODERATE" if auc < 0.8 else "POOR"
+    return "%s: sequence composition alone separates input sites from background regions to some extent%s" %(level, advice) if auc < 0.8 \
+        else "%s: sequence composition alone separates input sites from background regions%s" %(level, advice)
+
+
+################################################################################
+
+def select_score_matched_ids(pos_score_list, neg_id2score_dic, bin_edges,
+                             random_seed=None):
+    """
+    Select the largest subset of background (negative) IDs whose score
+    distribution over the given bins matches the score distribution of the
+    input (positive) scores.
+
+    Scores are assigned to bins defined by bin_edges (increasing list of
+    bin boundaries, values below / above fall into the first / last bin).
+    The number of background IDs kept in each bin is proportional to the
+    input set bin percentages, scaled up as far as the scarcest bin allows,
+    i.e., the matched set is as large as possible given exact
+    proportionality. Input scores in bins without any background IDs cannot
+    be matched, and their bins are left out of the target distribution.
+
+    Return tuple of list of selected IDs (neg_id2score_dic order) and
+    statistics dictionary.
+
+    >>> neg_dic = {"n%i" %(i): 1.0 for i in range(1, 21)}
+    >>> neg_dic.update({"m%i" %(i): 9.0 for i in range(1, 6)})
+    >>> sel_ids, stats = select_score_matched_ids([1.0, 1.0, 9.0], neg_dic, [0, 5, 10], random_seed=1)
+    >>> stats["c_selected"], stats["c_pos_unmatchable"], stats["c_bins"]
+    (15, 0, 2)
+    >>> sum(1 for i in sel_ids if i.startswith("m")), sum(1 for i in sel_ids if i.startswith("n"))
+    (5, 10)
+    >>> sel_ids, stats = select_score_matched_ids([1.0, 1.0, 9.0], {"n1": 1.0, "n2": 1.0}, [0, 5, 10], random_seed=1)
+    >>> stats["c_selected"], stats["c_pos_unmatchable"]
+    (2, 1)
+
+    """
+    assert pos_score_list, "pos_score_list empty"
+    assert neg_id2score_dic, "neg_id2score_dic empty"
+    assert len(bin_edges) >= 2, "bin_edges needs >= 2 entries"
+
+    def get_bin(score):
+        return min(max(bisect.bisect_right(bin_edges, score) - 1, 0), len(bin_edges) - 2)
+
+    pos_bin_c_dic = {}
+    for score in pos_score_list:
+        gc_bin = get_bin(score)
+        pos_bin_c_dic[gc_bin] = pos_bin_c_dic.get(gc_bin, 0) + 1
+    neg_bin2ids_dic = {}
+    for seq_id, score in neg_id2score_dic.items():
+        neg_bin2ids_dic.setdefault(get_bin(score), []).append(seq_id)
+
+    c_pos_unmatchable = sum(c for b, c in pos_bin_c_dic.items() if b not in neg_bin2ids_dic)
+    match_bins = {b: c for b, c in pos_bin_c_dic.items() if b in neg_bin2ids_dic}
+    assert match_bins, "no bin with both input and background sequences. Try wider bins"
+    c_pos_match = sum(match_bins.values())
+
+    # Largest scaling factor so that no bin requires more than available.
+    scale = min(len(neg_bin2ids_dic[b]) * c_pos_match / c for b, c in match_bins.items())
+
+    rng = random.Random(random_seed)
+    sel_ids_dic = {}
+    for b, c in match_bins.items():
+        c_sel = min(int(round(scale * c / c_pos_match)), len(neg_bin2ids_dic[b]))
+        for seq_id in rng.sample(sorted(neg_bin2ids_dic[b]), c_sel):
+            sel_ids_dic[seq_id] = 1
+
+    sel_ids = [seq_id for seq_id in neg_id2score_dic if seq_id in sel_ids_dic]
+    assert sel_ids, "no background sequences left after matching"
+
+    stats_dic = {
+        "c_in": len(neg_id2score_dic),
+        "c_selected": len(sel_ids),
+        "c_pos_unmatchable": c_pos_unmatchable,
+        "c_bins": len(match_bins),
+    }
+    return sel_ids, stats_dic
+
+
+################################################################################
+
+def add_gc_match_stats(stats_dic, pos_seqs_dic, neg_seqs_dic, sel_ids):
+    """
+    Add mean GC content of input, background before and background after
+    matching to stats_dic (in-place, also returned).
+
+    >>> stats = add_gc_match_stats({}, {"p": "GGCC"}, {"n1": "ATAT", "n2": "GGCC"}, ["n2"])
+    >>> stats["mean_gc_pos"], stats["mean_gc_before"], stats["mean_gc_after"]
+    (100.0, 50.0, 100.0)
+
+    """
+    def mean_gc(seqs):
+        gcs = [g for g in (get_seq_gc_perc(s) for s in seqs) if g is not None]
+        return round(float(np.mean(gcs)), 2) if gcs else None
+    stats_dic["mean_gc_pos"] = mean_gc(pos_seqs_dic.values())
+    stats_dic["mean_gc_before"] = mean_gc(neg_seqs_dic.values())
+    stats_dic["mean_gc_after"] = mean_gc([neg_seqs_dic[i] for i in sel_ids])
+    return stats_dic
+
+
+################################################################################
+
+def select_gc_matched_seq_ids(pos_seqs_dic, neg_seqs_dic,
+                              bin_width=5.0,
+                              random_seed=None):
+    """
+    Select the largest subset of background (negative) sequences whose GC
+    content distribution matches the GC content distribution of the input
+    (positive) sequences (see select_score_matched_ids()). Sequences are
+    binned by GC content (bin_width in percent).
+
+    Note that GC content treats C and G (and A and T) as one, so matching
+    it leaves the C vs G (and A vs T) composition unmatched. Use
+    select_mono_comp_matched_seq_ids() to match the mononucleotide
+    composition.
+
+    Return tuple of list of selected background sequence IDs (input order)
+    and statistics dictionary.
+
+    >>> pos_dic = {"p1": "ATATAT", "p2": "ATATAT", "p3": "GCGCGC"}
+    >>> neg_dic = {"n%i" %(i): "ATATAT" for i in range(1, 21)}
+    >>> neg_dic.update({"m%i" %(i): "GCGCGC" for i in range(1, 6)})
+    >>> sel_ids, stats = select_gc_matched_seq_ids(pos_dic, neg_dic, bin_width=10.0, random_seed=1)
+    >>> stats["c_selected"], stats["c_pos_unmatchable"]
+    (15, 0)
+    >>> sum(1 for i in sel_ids if i.startswith("m")), sum(1 for i in sel_ids if i.startswith("n"))
+    (5, 10)
+    >>> # Background without GC-rich sequences: GC-rich input bin cannot be matched.
+    >>> sel_ids, stats = select_gc_matched_seq_ids(pos_dic, {"n1": "ATATAT", "n2": "ATATAT"}, bin_width=10.0, random_seed=1)
+    >>> stats["c_selected"], stats["c_pos_unmatchable"]
+    (2, 1)
+
+    """
+    assert pos_seqs_dic, "pos_seqs_dic empty"
+    assert neg_seqs_dic, "neg_seqs_dic empty"
+    assert bin_width > 0, "bin_width must be > 0"
+
+    pos_scores = [g for g in (get_seq_gc_perc(s) for s in pos_seqs_dic.values()) if g is not None]
+    neg_id2score_dic = {}
+    for seq_id, seq in neg_seqs_dic.items():
+        gc = get_seq_gc_perc(seq)
+        if gc is not None:
+            neg_id2score_dic[seq_id] = gc
+    assert pos_scores, "no input sequences with defined GC content"
+    assert neg_id2score_dic, "no background sequences with defined GC content"
+
+    c_bins = int(ceil(100 / bin_width))
+    bin_edges = [i * bin_width for i in range(c_bins + 1)]
+    sel_ids, stats_dic = select_score_matched_ids(pos_scores, neg_id2score_dic, bin_edges,
+                                                  random_seed=random_seed)
+    stats_dic["match_mode"] = 1
+    stats_dic["bin_width"] = bin_width
+    stats_dic["c_in"] = len(neg_seqs_dic)
+    return sel_ids, add_gc_match_stats(stats_dic, pos_seqs_dic, neg_seqs_dic, sel_ids)
+
+
+################################################################################
+
+def get_mono_comp_propensity_scores(pos_seqs_list, neg_seqs_list,
+                                    random_seed=None):
+    """
+    Get propensity scores for matching on mononucleotide composition:
+    a logistic regression classifier is trained to separate input from
+    background sequences using their A, C, G, T frequencies, and its
+    predicted probabilities are returned (input scores, background scores).
+
+    Sequences with similar scores have a similar mononucleotide
+    composition, so matching the score distribution matches the
+    mononucleotide composition (including GC content, which is a linear
+    combination of the features).
+
+    >>> pos_sc, neg_sc = get_mono_comp_propensity_scores(["GGCC"]*10, ["ATAT"]*10, random_seed=1)
+    >>> bool(pos_sc[0] > 0.9), bool(neg_sc[0] < 0.1)
+    (True, True)
+
+    """
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    def mono_feats(seq):
+        seq = seq.upper().replace("U", "T")
+        c_dic = {nt: seq.count(nt) for nt in ["A", "C", "G", "T"]}
+        c_all = sum(c_dic.values())
+        return [c_dic[nt] / c_all if c_all else 0.0 for nt in ["A", "C", "G", "T"]]
+
+    X = np.array([mono_feats(seq) for seq in pos_seqs_list + neg_seqs_list])
+    y = np.array([1] * len(pos_seqs_list) + [0] * len(neg_seqs_list))
+    clf = make_pipeline(StandardScaler(),
+                        LogisticRegression(max_iter=1000, random_state=random_seed))
+    clf.fit(X, y)
+    scores = clf.predict_proba(X)[:, 1]
+    return list(scores[:len(pos_seqs_list)]), list(scores[len(pos_seqs_list):])
+
+
+################################################################################
+
+def select_mono_comp_matched_seq_ids(pos_seqs_dic, neg_seqs_dic,
+                                     c_bins=20,
+                                     random_seed=None):
+    """
+    Select the largest subset of background (negative) sequences whose
+    mononucleotide composition (A, C, G, T frequencies) matches the one of
+    the input (positive) sequences. This is stricter than GC content
+    matching (select_gc_matched_seq_ids()), since GC content leaves the
+    C vs G and A vs T composition unmatched.
+
+    Matching is done on a propensity score (see
+    get_mono_comp_propensity_scores()), binned into c_bins quantile bins of
+    the pooled score distribution, so that multi-dimensional matching does
+    not run into empty bins.
+
+    **NOTE** that for RBPs with strongly mononucleotide-biased motifs
+    (e.g. poly-U or poly-A binders), this can remove part of the binding
+    signal together with the composition bias.
+
+    Return tuple of list of selected background sequence IDs (input order)
+    and statistics dictionary.
+
+    >>> pos_dic = {"p%i" %(i): "ATATATATAT" for i in range(20)}
+    >>> pos_dic.update({"q%i" %(i): "GCGCGCGCGC" for i in range(5)})
+    >>> neg_dic = {"n%i" %(i): "ATATATATAT" for i in range(40)}
+    >>> neg_dic.update({"m%i" %(i): "GCGCGCGCGC" for i in range(10)})
+    >>> sel_ids, stats = select_mono_comp_matched_seq_ids(pos_dic, neg_dic, c_bins=10, random_seed=1)
+    >>> stats["c_selected"], stats["match_mode"]
+    (50, 2)
+    >>> round(stats["mean_gc_pos"]), round(stats["mean_gc_after"])
+    (20, 20)
+
+    """
+    assert pos_seqs_dic, "pos_seqs_dic empty"
+    assert neg_seqs_dic, "neg_seqs_dic empty"
+    assert c_bins >= 2, "c_bins must be >= 2"
+
+    neg_ids = list(neg_seqs_dic)
+    pos_scores, neg_scores = get_mono_comp_propensity_scores(list(pos_seqs_dic.values()),
+                                                             [neg_seqs_dic[i] for i in neg_ids],
+                                                             random_seed=random_seed)
+
+    # Quantile bins over the input scores, so that bins are placed where the
+    # input sequences are (pooled quantiles would be dominated by the usually
+    # much larger background set, leaving the input sequences in few bins).
+    bin_edges = list(np.unique(np.quantile(np.array(pos_scores), np.linspace(0, 1, c_bins + 1))))
+    if len(bin_edges) < 2:
+        eps = 1e-9
+        bin_edges = [float(pos_scores[0]) - eps, float(pos_scores[0]) + eps]
+
+    # Common support: background sequences outside the input score range cannot
+    # be matched and are dropped.
+    neg_id2score_dic = {}
+    c_out_of_support = 0
+    for idx, seq_id in enumerate(neg_ids):
+        if bin_edges[0] <= neg_scores[idx] <= bin_edges[-1]:
+            neg_id2score_dic[seq_id] = neg_scores[idx]
+        else:
+            c_out_of_support += 1
+    assert neg_id2score_dic, "no background sequences within the input mononucleotide composition range. Try --bg-match-mode 1, more background regions, or fewer bins (--bg-match-bins)"
+
+    sel_ids, stats_dic = select_score_matched_ids(pos_scores, neg_id2score_dic, bin_edges,
+                                                  random_seed=random_seed)
+    stats_dic["match_mode"] = 2
+    stats_dic["c_in"] = len(neg_seqs_dic)
+    stats_dic["c_score_bins"] = len(bin_edges) - 1
+    stats_dic["c_out_of_support"] = c_out_of_support
+    return sel_ids, add_gc_match_stats(stats_dic, pos_seqs_dic, neg_seqs_dic, sel_ids)
+
+
+################################################################################
+
+def select_comp_matched_seq_ids(pos_seqs_dic, neg_seqs_dic,
+                                match_mode=1,
+                                bin_width=5.0,
+                                c_bins=20,
+                                random_seed=None):
+    """
+    Select background (negative) sequences matched to the input sequences
+    in composition. match_mode 1: GC content
+    (select_gc_matched_seq_ids()), 2: mononucleotide composition
+    (select_mono_comp_matched_seq_ids()).
+
+    >>> pos_dic = {"p%i" %(i): "ATATATATAT" for i in range(20)}
+    >>> neg_dic = {"n%i" %(i): "ATATATATAT" for i in range(10)}
+    >>> sel_ids, stats = select_comp_matched_seq_ids(pos_dic, neg_dic, match_mode=1, random_seed=1)
+    >>> stats["match_mode"], stats["c_selected"]
+    (1, 10)
+
+    """
+    assert match_mode in [1, 2], "invalid match_mode given (expected 1 or 2)"
+    if match_mode == 1:
+        return select_gc_matched_seq_ids(pos_seqs_dic, neg_seqs_dic,
+                                         bin_width=bin_width,
+                                         random_seed=random_seed)
+    return select_mono_comp_matched_seq_ids(pos_seqs_dic, neg_seqs_dic,
+                                            c_bins=c_bins,
+                                            random_seed=random_seed)
+
+
+################################################################################
+
 def enmo_get_gc_adj_stats(pos_seqs_dic, neg_seqs_dic, pos_hits_dic, neg_hits_dic,
                           motif_ids, alternative="greater",
                           n_strata=5):
@@ -36902,19 +37362,75 @@ GC content differences. **NOTE** that for motifs with strong GC content, the adj
 context GC content (disable via --disable-gc-adj)."""
 
 
+def get_bg_comp_match_info(args, has_gc_adj=False,
+                           gc_adj_str=", see GC-adjusted columns in the motif enrichment table below",
+                           matched_unit="background sites"):
+    """
+    Get report info string on whether the background sequence composition
+    was matched to the input sites (--bg-gc-match, --bg-mode 3).
+
+    >>> class A: pass
+    >>> args = A(); args.bg_mode = 1; args.bg_gc_match = False
+    >>> get_bg_comp_match_info(args)[:28]
+    'Sequence composition (e.g. G'
+    >>> args.bg_gc_match = True; args.bg_gc_bin_width = 5.0; args.bg_match_mode = 1
+    >>> "GC content distribution" in get_bg_comp_match_info(args)
+    True
+    >>> args.bg_match_mode = 2; args.bg_match_bins = 20
+    >>> "mononucleotide composition" in get_bg_comp_match_info(args)
+    True
+    >>> args.bg_mode = 3
+    >>> "shuffled input sequences" in get_bg_comp_match_info(args)
+    True
+
+    """
+    if getattr(args, "bg_mode", 1) == 3:
+        return ("Background sequences are shuffled input sequences, so sequence composition is matched by construction "
+                "(up to the preserved k-mer size, --bg-shuff-k).\n\n")
+    if getattr(args, "bg_gc_match", False):
+        if getattr(args, "bg_match_mode", 1) == 2:
+            return ("The mononucleotide composition (A, C, G, T frequencies) of the background was matched to the input sites "
+                    "(--bg-gc-match --bg-match-mode 2, %i propensity score bins), so composition differences up to the "
+                    "mononucleotide level should be small, and remaining enrichments reflect dinucleotide (or higher order) "
+                    "preferences. **NOTE** that for RBPs with strongly mononucleotide-biased motifs (e.g. poly-U or poly-A binders), "
+                    "this matching can remove part of the binding signal as well.\n\n" %(getattr(args, "bg_match_bins", 20)))
+        return ("The GC content distribution of the background was matched to the input sites (--bg-gc-match, bin width %s%%), "
+                "so GC content differences should be small. Note that GC content treats C and G (and A and T) as one, so the "
+                "mononucleotide composition can still differ (see the A / C / G / T rows below); match it via --bg-match-mode 2.\n\n" %(str(getattr(args, "bg_gc_bin_width", 5.0))))
+    return ("Sequence composition (e.g. GC content) is not matched (enable via --bg-gc-match, which selects the largest "
+            "%s subset keeping the input GC content distribution), so larger GC content differences can make motifs "
+            "with corresponding composition appear enriched (or depleted)%s.\n\n" %(matched_unit, gc_adj_str if has_gc_adj else ""))
+
+
+################################################################################
+
 def enmo_get_bg_check_md(pos_seqs_dic, neg_seqs_dic,
                          pos_reg2annot_dic=None,
                          neg_reg2annot_dic=None,
                          bg_info="",
                          col_labels=("Input sites", "Background sites"),
-                         unit="sites"):
+                         unit="sites",
+                         add_comp_stats=True,
+                         comp_auc_cv=5,
+                         gc_matched=False,
+                         match_mode=1,
+                         random_seed=None):
     """
     Markdown table comparing input and background sites (# sites, median
-    length, mean + median GC content, region annotation percentages if
-    given), to check how well the background matches the input.
+    length, mean + median GC content, mono-nucleotide percentages, mean
+    sequence complexity, region annotation percentages if given), to check
+    how well the background matches the input. With add_comp_stats, the
+    composition AUC (see calc_composition_auc()) is added below the table.
 
     >>> md = enmo_get_bg_check_md({"a": "ACGT"}, {"b": "AAAT", "c": "GGCC"})
     >>> "50.0" in md and "Median length" in md
+    True
+    >>> md = enmo_get_bg_check_md({"a": "ACGT"}, {"b": "AAAT"}, add_comp_stats=False)
+    >>> "Composition AUC" in md
+    False
+    >>> pos_dic = {"p%i" %(i): "GCGCGCGCGC" for i in range(20)}
+    >>> neg_dic = {"n%i" %(i): "ATATATATAT" for i in range(20)}
+    >>> "Composition AUC: 1.0" in enmo_get_bg_check_md(pos_dic, neg_dic, random_seed=1)
     True
 
     """
@@ -36929,6 +37445,24 @@ def enmo_get_bg_check_md(pos_seqs_dic, neg_seqs_dic,
             ("Median length (nt)", slr_fmt(pst[1], "%g"), slr_fmt(nst[1], "%g")),
             ("Mean GC content (%)", slr_fmt(pst[2], "%.1f"), slr_fmt(nst[2], "%.1f")),
             ("Median GC content (%)", slr_fmt(pst[3], "%.1f"), slr_fmt(nst[3], "%.1f"))]
+    if add_comp_stats:
+        def nt_percs(seqs_dic):
+            c_dic = {nt: 0 for nt in ["A", "C", "G", "T"]}
+            for seq in seqs_dic.values():
+                seq = seq.upper().replace("U", "T")
+                for nt in c_dic:
+                    c_dic[nt] += seq.count(nt)
+            c_all = sum(c_dic.values())
+            return {nt: (100 * c_dic[nt] / c_all if c_all else None) for nt in c_dic}
+        pnt = nt_percs(pos_seqs_dic)
+        nnt = nt_percs(neg_seqs_dic)
+        for nt in ["A", "C", "G", "T"]:
+            rows.append(("%s content (%%)" %(nt), slr_fmt(pnt[nt], "%.1f"), slr_fmt(nnt[nt], "%.1f")))
+        def mean_entropy(seqs_dic):
+            ent = [seq_calc_entropy(s, k=1) for s in seqs_dic.values() if s]
+            return float(np.mean(ent)) if ent else None
+        rows.append(("Mean sequence complexity", slr_fmt(mean_entropy(pos_seqs_dic), "%.3f"),
+                     slr_fmt(mean_entropy(neg_seqs_dic), "%.3f")))
     if pos_reg2annot_dic and neg_reg2annot_dic:
         def annot_percs(reg2annot_dic):
             c = {}
@@ -36946,6 +37480,21 @@ def enmo_get_bg_check_md(pos_seqs_dic, neg_seqs_dic,
     for name, v1, v2 in rows:
         md += "<tr>\n<td>%s</td>\n<td>%s</td>\n<td>%s</td>\n</tr>\n" %(name, v1, v2)
     md += "</tbody>\n</table>\n"
+
+    if add_comp_stats:
+        auc_res = calc_composition_auc(list(pos_seqs_dic.values()),
+                                       list(neg_seqs_dic.values()),
+                                       cv=comp_auc_cv,
+                                       random_seed=random_seed)
+        if auc_res is not None:
+            md += "\n**Composition AUC: %s** (%s). " %(str(auc_res["auc"]),
+                                                       get_auc_interpretation(auc_res["auc"], gc_matched=gc_matched, match_mode=match_mode))
+            md += "This is the cross-validated ROC AUC of a logistic regression classifier trained to separate the two sets using sequence composition only "
+            md += "(mono- + dinucleotide frequencies + log10 length, no motif information). "
+            md += "An AUC close to 0.5 means that the sets are well matched in composition, while a high AUC means that composition differences alone can tell them apart "
+            md += "(and can thus drive motif enrichments). "
+            md += "Most informative features (positive coefficient: higher in %s): %s.\n" %(col_labels[0].lower(),
+                                                                                            ", ".join(["%s: %s" %(name, str(coef)) for name, coef in auc_res["top_features"]]))
     return md
 
 
@@ -37321,11 +37870,13 @@ by RBPBench (%s, rbpbench %s):
     if pos_seqs_dic and neg_seqs_dic:
         mdtext += "**Table:** Input vs background sites comparison, to check how well the background sites match the input sites. "
         mdtext += "Background sites have the same length distribution as input sites (and, for --bg-mode 1, the same region annotation profile). "
-        mdtext += "Sequence composition (e.g. GC content) is not matched, so larger GC content differences can make motifs with corresponding composition "
-        mdtext += "appear enriched (or depleted)%s.\n\n" %(", see GC-adjusted columns in the motif enrichment table below" if has_gc_adj else "")
+        mdtext += get_bg_comp_match_info(args, has_gc_adj=has_gc_adj)
         mdtext += enmo_get_bg_check_md(pos_seqs_dic, neg_seqs_dic,
                                        pos_reg2annot_dic=pos_reg2annot_dic if pos_reg2annot_dic else None,
-                                       neg_reg2annot_dic=neg_reg2annot_dic if neg_reg2annot_dic else None)
+                                       neg_reg2annot_dic=neg_reg2annot_dic if neg_reg2annot_dic else None,
+                                       gc_matched=getattr(args, "bg_gc_match", False),
+                                       match_mode=getattr(args, "bg_match_mode", 1),
+                                       random_seed=getattr(args, "random_seed", None))
         mdtext += "\n&nbsp;\n\n"
 
     gc_adj_info = ""
@@ -38233,13 +38784,17 @@ per-position hit counts of up- and downstream context (input context regions onl
     if pos_ctx_seqs_dic and neg_ctx_seqs_dic:
         check_md = "**Table:** Input vs background context regions comparison (input sites excluded, i.e., only the sequence parts where motif hits are counted), "
         check_md += "to check how well the background matches the input. "
-        check_md += "Sequence composition (e.g. GC content) is not matched, so larger GC content differences can make motifs with corresponding composition "
-        check_md += "appear enriched (or depleted)%s.\n\n" %(", see GC-adjusted columns in the table below" if has_gc_adj else "")
+        check_md += get_bg_comp_match_info(args, has_gc_adj=has_gc_adj,
+                                           gc_adj_str=", see GC-adjusted columns in the table below",
+                                           matched_unit="background regions (before removing the input sites)")
         check_md += enmo_get_bg_check_md(pos_ctx_seqs_dic, neg_ctx_seqs_dic,
                                          pos_reg2annot_dic=pos_reg2annot_dic if pos_reg2annot_dic else None,
                                          neg_reg2annot_dic=neg_reg2annot_dic if neg_reg2annot_dic else None,
                                          col_labels=("Input context regions", "Background context regions"),
-                                         unit="regions")
+                                         unit="regions",
+                                         gc_matched=getattr(args, "bg_gc_match", False),
+                                         match_mode=getattr(args, "bg_match_mode", 1),
+                                         random_seed=getattr(args, "random_seed", None))
         check_md += "\n&nbsp;\n\n"
         mdtext = mdtext.replace("## Neighboring motif enrichment statistics ### {#nemo-stats}\n\n",
                                 "## Neighboring motif enrichment statistics ### {#nemo-stats}\n\n" + check_md, 1)

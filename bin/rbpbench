@@ -3623,6 +3623,29 @@ def setup_argument_parser():
     #                default = False,
     #                action = "store_true",
     #                help="If --bg-mode 1 and input sites genomic, instead of random background sampling, sample adjusted to intron ratio of input sites (default: False)")
+    p_em.add_argument("--bg-gc-match",
+                   dest="bg_gc_match",
+                   default = False,
+                   action = "store_true",
+                   help = "Match the GC content distribution of the background set to the one of the --in sites (--bg-mode 1 and 2). Background sites are binned by GC content (--bg-gc-bin-width), and the largest subset keeping the --in GC content distribution is selected. This removes GC content as a confounder of motif enrichment, but reduces the background set size (the scarcer the matching GC content bins, the stronger the reduction, so consider increasing --bg-min-size). Not needed for --bg-mode 3, where shuffling preserves GC content (default: False)")
+    p_em.add_argument("--bg-match-mode",
+                   dest="bg_match_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Define what to match for --bg-gc-match. 1: GC content distribution (bins of --bg-gc-bin-width). 2: mononucleotide composition, i.e., A, C, G and T frequencies (stricter, since GC content leaves the C vs G and A vs T composition unmatched; matched via propensity score over --bg-match-bins bins). NOTE that mode 2 can remove part of the binding signal for RBPs with strongly mononucleotide-biased motifs (e.g. poly-U or poly-A binders) (default: 1)")
+    p_em.add_argument("--bg-match-bins",
+                   dest="bg_match_bins",
+                   type=int,
+                   metavar='int',
+                   default=20,
+                   help="Number of propensity score bins used for --bg-match-mode 2. More bins match more closely but keep fewer background sites (default: 20)")
+    p_em.add_argument("--bg-gc-bin-width",
+                   dest="bg_gc_bin_width",
+                   type=float,
+                   metavar='float',
+                   default=5.0,
+                   help="GC content bin width (in percent) used for --bg-gc-match --bg-match-mode 1. Smaller values match more closely but keep fewer background sites (default: 5.0)")
     p_em.add_argument("--bg-shuff-factor",
                    dest="bg_shuff_factor",
                    type=int,
@@ -4092,6 +4115,29 @@ def setup_argument_parser():
                    default = False,
                    action = "store_true",
                    help = "Restrict annotation matched background sampling (--bg-mode 1) to genes overlapping with --in sites (or transcripts containing --in sites if --in sites are transcript sites). This controls for gene-specific sequence properties (e.g. GC content, repeat density), but reduces sampling space. Therefore the background size is capped at 10x the number of --in sites (overriding a larger --bg-min-size). If the sampling space of an annotation within these genes is exhausted, regions of the same annotation are sampled from all genes (transcripts), before resorting to the fallback annotation (default: False)")
+    p_nm.add_argument("--bg-gc-match",
+                   dest="bg_gc_match",
+                   default = False,
+                   action = "store_true",
+                   help = "Match the GC content distribution of the background set to the one of the --in sites (--bg-mode 1 and 2). Background regions are binned by GC content (--bg-gc-bin-width), and the largest subset keeping the --in GC content distribution is selected. This removes GC content as a confounder of motif enrichment, but reduces the background set size (the scarcer the matching GC content bins, the stronger the reduction, so consider increasing --bg-min-size). Not needed for --bg-mode 3, where shuffling preserves GC content (default: False)")
+    p_nm.add_argument("--bg-match-mode",
+                   dest="bg_match_mode",
+                   type=int,
+                   default=1,
+                   choices=[1, 2],
+                   help="Define what to match for --bg-gc-match. 1: GC content distribution (bins of --bg-gc-bin-width). 2: mononucleotide composition, i.e., A, C, G and T frequencies (stricter, since GC content leaves the C vs G and A vs T composition unmatched; matched via propensity score over --bg-match-bins bins). NOTE that mode 2 can remove part of the binding signal for RBPs with strongly mononucleotide-biased motifs (e.g. poly-U or poly-A binders) (default: 1)")
+    p_nm.add_argument("--bg-match-bins",
+                   dest="bg_match_bins",
+                   type=int,
+                   metavar='int',
+                   default=20,
+                   help="Number of propensity score bins used for --bg-match-mode 2. More bins match more closely but keep fewer background regions (default: 20)")
+    p_nm.add_argument("--bg-gc-bin-width",
+                   dest="bg_gc_bin_width",
+                   type=float,
+                   metavar='float',
+                   default=5.0,
+                   help="GC content bin width (in percent) used for --bg-gc-match --bg-match-mode 1. Smaller values match more closely but keep fewer background regions (default: 5.0)")
     p_nm.add_argument("--bg-shuff-factor",
                    dest="bg_shuff_factor",
                    type=int,
@@ -21481,6 +21527,10 @@ def main_enmo(args):
     assert benchlib.boundary_check(args.bg_shuff_factor, 1, 20), "set --bg-shuff-factor expected to be >= 1 and <= 20"
     assert benchlib.boundary_check(args.bg_shuff_k, 1, 5), "set --bg-shuff-k expected to be >= 1 and <= 5"
     assert benchlib.boundary_check(args.bg_min_size, 1, 200000), "set --bg-min-size expected to be >= 1 and <= 200000"
+    assert benchlib.boundary_check(args.bg_gc_bin_width, 0.5, 50.0), "set --bg-gc-bin-width expected to be >= 0.5 and <= 50"
+    assert benchlib.boundary_check(args.bg_match_bins, 2, 1000), "set --bg-match-bins expected to be >= 2 and <= 1000"
+    if args.bg_gc_match:
+        assert args.bg_mode in [1, 2], "--bg-gc-match only available for --bg-mode 1 or 2 (--bg-mode 3 shuffling already preserves GC content)"
     if args.motif_sim_thr is not None:
         assert benchlib.boundary_check(args.motif_sim_thr, 0.0, 1000), "set --motif-sim-thr expected to be >= 0 and <= 1000"
     assert benchlib.boundary_check(args.motif_sim_cap, 0.5, 500), "set --motif-sim-cap expected to be >= 0.5 and <= 500"
@@ -22746,6 +22796,27 @@ def main_enmo(args):
                 c_n_removed += 1
                 del neg_seqs_dic[seq_id]
         print("# of N-containing background sequences removed: ", c_n_removed)
+
+        # Match GC content distribution of background to input sites.
+        if args.bg_gc_match:
+            if args.bg_match_mode == 1:
+                print("Match background GC content distribution to input sites (bin width %s%%) ... " %(str(args.bg_gc_bin_width)))
+            else:
+                print("Match background mononucleotide composition to input sites (%i propensity score bins) ... " %(args.bg_match_bins))
+            sel_ids, gc_match_stats_dic = benchlib.select_comp_matched_seq_ids(pos_seqs_dic, neg_seqs_dic,
+                                                                               match_mode=args.bg_match_mode,
+                                                                               bin_width=args.bg_gc_bin_width,
+                                                                               c_bins=args.bg_match_bins,
+                                                                               random_seed=args.random_seed)
+            neg_seqs_dic = {seq_id: neg_seqs_dic[seq_id] for seq_id in sel_ids}
+            print("# of background sequences after composition matching: %i (removed: %i)" %(gc_match_stats_dic["c_selected"], gc_match_stats_dic["c_in"] - gc_match_stats_dic["c_selected"]))
+            print("Mean GC content (input / background before / background after): %s / %s / %s" %(str(gc_match_stats_dic["mean_gc_pos"]), str(gc_match_stats_dic["mean_gc_before"]), str(gc_match_stats_dic["mean_gc_after"])))
+            if gc_match_stats_dic["c_pos_unmatchable"]:
+                print("WARNING: %i input sites are in composition bins without any background sequences (bins not matched). Consider wider bins (--bg-gc-bin-width, --bg-match-bins) or a larger --bg-min-size" %(gc_match_stats_dic["c_pos_unmatchable"]))
+            if gc_match_stats_dic["c_selected"] < 0.5 * gc_match_stats_dic["c_in"]:
+                print("WARNING: composition matching removed more than half of the background sequences. Consider increasing --bg-min-size, or wider bins (--bg-gc-bin-width, --bg-match-bins)")
+            # Rewrite background FASTA (used for motif search) with remaining sequences.
+            benchlib.fasta_output_dic(neg_seqs_dic, neg_seqs_fa, split=True)
 
         # Filter BED file to discard regions for which no sequence was extracted.
         benchlib.bed_filter_by_seqs_dic(neg_seqs_dic, neg_seqs_tmp_bed, neg_seqs_bed)
@@ -24043,6 +24114,10 @@ def main_nemo(args):
     assert benchlib.boundary_check(args.bg_shuff_factor, 1, 20), "set --bg-shuff-factor expected to be >= 1 and <= 20"
     assert benchlib.boundary_check(args.bg_shuff_k, 1, 5), "set --bg-shuff-k expected to be >= 1 and <= 5"
     assert benchlib.boundary_check(args.bg_min_size, 1, 200000), "set --bg-min-size expected to be >= 1 and <= 200000"
+    assert benchlib.boundary_check(args.bg_gc_bin_width, 0.5, 50.0), "set --bg-gc-bin-width expected to be >= 0.5 and <= 50"
+    assert benchlib.boundary_check(args.bg_match_bins, 2, 1000), "set --bg-match-bins expected to be >= 2 and <= 1000"
+    if args.bg_gc_match:
+        assert args.bg_mode in [1, 2], "--bg-gc-match only available for --bg-mode 1 or 2 (--bg-mode 3 shuffling already preserves GC content)"
     if args.motif_sim_thr is not None:
         assert benchlib.boundary_check(args.motif_sim_thr, 0.0, 1000), "set --motif-sim-thr expected to be >= 0 and <= 1000"
     assert benchlib.boundary_check(args.motif_sim_cap, 0.5, 500), "set --motif-sim-cap expected to be >= 0.5 and <= 500"
@@ -25368,6 +25443,25 @@ def main_nemo(args):
                 c_n_removed += 1
                 del neg_seqs_dic[seq_id]
         print("# of N-containing background sequences removed: ", c_n_removed)
+
+        # Match GC content distribution of background to input sites.
+        if args.bg_gc_match:
+            if args.bg_match_mode == 1:
+                print("Match background GC content distribution to input sites (bin width %s%%) ... " %(str(args.bg_gc_bin_width)))
+            else:
+                print("Match background mononucleotide composition to input sites (%i propensity score bins) ... " %(args.bg_match_bins))
+            sel_ids, gc_match_stats_dic = benchlib.select_comp_matched_seq_ids(pos_seqs_dic, neg_seqs_dic,
+                                                                               match_mode=args.bg_match_mode,
+                                                                               bin_width=args.bg_gc_bin_width,
+                                                                               c_bins=args.bg_match_bins,
+                                                                               random_seed=args.random_seed)
+            neg_seqs_dic = {seq_id: neg_seqs_dic[seq_id] for seq_id in sel_ids}
+            print("# of background sequences after composition matching: %i (removed: %i)" %(gc_match_stats_dic["c_selected"], gc_match_stats_dic["c_in"] - gc_match_stats_dic["c_selected"]))
+            print("Mean GC content (input / background before / background after): %s / %s / %s" %(str(gc_match_stats_dic["mean_gc_pos"]), str(gc_match_stats_dic["mean_gc_before"]), str(gc_match_stats_dic["mean_gc_after"])))
+            if gc_match_stats_dic["c_pos_unmatchable"]:
+                print("WARNING: %i input sites are in composition bins without any background sequences (bins not matched). Consider wider bins (--bg-gc-bin-width, --bg-match-bins) or a larger --bg-min-size" %(gc_match_stats_dic["c_pos_unmatchable"]))
+            if gc_match_stats_dic["c_selected"] < 0.5 * gc_match_stats_dic["c_in"]:
+                print("WARNING: composition matching removed more than half of the background sequences. Consider increasing --bg-min-size, or wider bins (--bg-gc-bin-width, --bg-match-bins)")
 
         # Filter BED file to discard regions for which no sequence was extracted.
         benchlib.bed_filter_by_seqs_dic(neg_seqs_dic, neg_seqs_tmp_bed, neg_seqs_bed,

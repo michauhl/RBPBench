@@ -122,6 +122,21 @@ grep -q "Motif similarity vs significance PCA plot" enmo_sim_mode2_out/report.rb
 rbpbench nemo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
     --rbps ALL --custom-db "${REGEX_DB}" --ext 30 --random-seed 1 --out nemo_regex_db_out
 check_file nemo_regex_db_out/report.rbpbench_nemo.html
+# GC content-matched background (--bg-gc-match) + background check table.
+rbpbench enmo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps PUM1 PUM2 RBFOX2 --ext 10 --random-seed 1 --bg-gc-match --bg-gc-bin-width 10 --out enmo_gc_match_out
+check_file enmo_gc_match_out/report.rbpbench_enmo.html
+grep -q "Composition AUC" enmo_gc_match_out/report.rbpbench_enmo.html || { echo "ERROR: composition AUC missing in enmo report"; exit 1; }
+grep -q "GC content distribution of the background was matched" enmo_gc_match_out/report.rbpbench_enmo.html || { echo "ERROR: --bg-gc-match info missing in enmo report"; exit 1; }
+rbpbench nemo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps PUM1 PUM2 RBFOX2 --ext 30 --random-seed 1 --bg-gc-match --bg-gc-bin-width 10 --out nemo_gc_match_out
+check_file nemo_gc_match_out/report.rbpbench_nemo.html
+grep -q "Composition AUC" nemo_gc_match_out/report.rbpbench_nemo.html || { echo "ERROR: composition AUC missing in nemo report"; exit 1; }
+# Mononucleotide composition-matched background (--bg-match-mode 2).
+rbpbench enmo --in "${RBFOX2_K562_BED}" --genome "${GENOME}" --gtf "${GTF}" \
+    --rbps PUM1 PUM2 RBFOX2 --ext 10 --random-seed 1 --bg-gc-match --bg-match-mode 2 --bg-match-bins 10 --out enmo_mono_match_out
+check_file enmo_mono_match_out/report.rbpbench_enmo.html
+grep -q "mononucleotide composition (A, C, G, T frequencies) of the background was matched" enmo_mono_match_out/report.rbpbench_enmo.html || { echo "ERROR: --bg-match-mode 2 info missing in enmo report"; exit 1; }
 
 
 run_step "rbpbench search + enmo (motif database 2)"
