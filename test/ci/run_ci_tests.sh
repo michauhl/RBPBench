@@ -60,7 +60,8 @@ run_step "benchlib doctests"
 (cd "${REPO_DIR}/rbpbench" && python -m doctest benchlib.py)
 python -m doctest "${REPO_DIR}/bin/bed_liftover.py" "${REPO_DIR}/bin/biomart_get_gene2go_table.py" \
     "${REPO_DIR}/bin/biomart_get_gene_infos_table.py" "${REPO_DIR}/bin/create_gene_regions_folder.py" \
-    "${REPO_DIR}/bin/get_encode_blacklist_bed.py"
+    "${REPO_DIR}/bin/get_encode_blacklist_bed.py" "${REPO_DIR}/bin/bed_sample_background_regions.py" \
+    "${REPO_DIR}/bin/encode_get_eclip_files.py"
 echo "OK: doctests passed"
 
 
