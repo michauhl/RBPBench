@@ -18298,7 +18298,7 @@ def main_searchrna(args):
             print("WARNING: no scores for some sites, skip site score vs motif presence statistics ... ")
 
         # Motif position within sites.
-        srna_stats_dic["cent_stats"] = benchlib.srna_motif_centrality_stats(rbp_ids, site_hits_dic, site_len_dic)
+        srna_stats_dic["cent_stats"] = benchlib.motif_centrality_stats(rbp_ids, site_hits_dic, site_len_dic)
 
         # Motif hit rates + scores per site region (ncRNA labels grouped).
         site_grp_dic = {sid: benchlib.srna_group_label(site_reg_dic[sid]) for sid in site_ids}
@@ -32428,6 +32428,12 @@ def main_compare(args):
     plots_subfolder = "html_report_plots"
     benchlib_path = os.path.dirname(benchlib.__file__)
 
+    # Motif hit centrality per dataset: how far the hits sit from their region
+    # centers relative to uniform placement. Unlike the hit count statistics,
+    # this is independent of region length and region number, so it stays
+    # comparable between peak callers reporting differently sized regions.
+    centrality_stats_dic = benchlib.compare_get_centrality_stats(motif_stats_dic)
+
     # Combined comparison summary (comparisons of the same method / data IDs over >= 2 combinations).
     method_groups = benchlib.compare_get_combined_groups(compare_methods_dic, rbp_stats_dic, motif_stats_dic)
     data_groups = benchlib.compare_get_combined_groups(compare_datasets_dic, rbp_stats_dic, motif_stats_dic)
@@ -32447,7 +32453,8 @@ def main_compare(args):
                                           html_report_out=html_report_out,
                                           plots_subfolder=plots_subfolder,
                                           method_groups=method_groups,
-                                          data_groups=data_groups)
+                                          data_groups=data_groups,
+                                          centrality_stats_dic=centrality_stats_dic)
 
     """
     Output comparison stats.
@@ -32460,7 +32467,8 @@ def main_compare(args):
 
     OUTCS = open(comp_stats_tsv_out, "w")
     outcs_header = "combined_id\tmethod_id\tdata_id\tmotif_db\trbp_id\tc_regions\tc_uniq_motif_hits\t"
-    outcs_header += "perc_reg_with_hits\tperc_uniq_motif_nts_eff_reg\tuniq_motif_hits_cal_1000nt\n"
+    outcs_header += "perc_reg_with_hits\tperc_uniq_motif_nts_eff_reg\tuniq_motif_hits_cal_1000nt\t"
+    outcs_header += "mean_norm_center_dist\texp_mean_norm_center_dist\to_e\to_e_ci_low\to_e_ci_high\to_e_pval\to_e_qval\n"
     OUTCS.write(outcs_header)
 
     # Method ID comparisons.
@@ -32486,7 +32494,8 @@ def main_compare(args):
             outcs_line += str(c_uniq_motif_hits) + "\t"
             outcs_line += str(perc_reg_with_hits) + "\t"
             outcs_line += str(perc_uniq_motif_nts_eff_reg) + "\t"
-            outcs_line += str(uniq_motif_hits_cal_1000nt) + "\n"
+            outcs_line += str(uniq_motif_hits_cal_1000nt) + "\t"
+            outcs_line += benchlib.compare_get_centrality_tsv_fields(centrality_stats_dic.get(int_id)) + "\n"
             OUTCS.write(outcs_line)
 
     # Data ID comparisons.
@@ -32512,7 +32521,8 @@ def main_compare(args):
             outcs_line += str(c_uniq_motif_hits) + "\t"
             outcs_line += str(perc_reg_with_hits) + "\t"
             outcs_line += str(perc_uniq_motif_nts_eff_reg) + "\t"
-            outcs_line += str(uniq_motif_hits_cal_1000nt) + "\n"
+            outcs_line += str(uniq_motif_hits_cal_1000nt) + "\t"
+            outcs_line += benchlib.compare_get_centrality_tsv_fields(centrality_stats_dic.get(int_id)) + "\n"
             OUTCS.write(outcs_line)
 
     OUTCS.close()

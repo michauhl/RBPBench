@@ -199,6 +199,11 @@ rbpbench batch --bed batch_cmp_in.txt --genome "${GENOME}" --ext 10 --out batch_
 rbpbench compare --in batch_cmp_out --out compare_cmp_out
 check_file compare_cmp_out/combined_comparison_stats.rbpbench_compare.tsv
 grep -q "Combined comparison summary" compare_cmp_out/report.rbpbench_compare.html || { echo "TEST FAILED: combined comparison summary missing in compare report"; exit 1; }
+# Motif centrality columns, plot and a non-empty O/E value for the comparison.
+head -1 compare_cmp_out/comparison_stats.rbpbench_compare.tsv | grep -q "mean_norm_center_dist" || { echo "TEST FAILED: centrality columns missing in comparison stats table"; exit 1; }
+awk -F'\t' 'NR==2 && $11 != "-" && $13 != "-" {found=1} END {exit !found}' compare_cmp_out/comparison_stats.rbpbench_compare.tsv || { echo "TEST FAILED: no motif centrality values in comparison stats table"; exit 1; }
+grep -q "Motif centrality O/E" compare_cmp_out/report.rbpbench_compare.html || { echo "TEST FAILED: motif centrality column missing in compare report"; exit 1; }
+ls compare_cmp_out/html_report_plots/motif_centrality.*.png >/dev/null 2>&1 || { echo "TEST FAILED: motif centrality plot missing in compare report"; exit 1; }
 
 
 run_step "rbpbench enmo"

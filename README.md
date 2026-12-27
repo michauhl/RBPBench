@@ -588,6 +588,8 @@ For each comparison, a comparison statistics table and a Venn diagram is created
 | % regions with motifs | Percentage of input regions with motif hits |
 | % motif nucleotides | Percentage of unique motif nucleotides over effective input region size (overlapping regions merged) |
 | # motif hits per 1000 nt | Number of motif hits over 1000 nt of called input region size (overlapping regions NOT merged) |
+| Motif centrality O/E | Mean normalized distance of the motif hits to their region centers, over its expectation under uniform hit placement inside the same regions (95% CI in brackets) |
+| Centrality p-value | P-value of the O/E ratio deviating from 1 (region-level cluster delta method) |
 
 This information sums up the performance of the peak calling method, using the motif hit statistics
 as performance metrics. More infos on motif hit statistics can be found [here](#handling-genomic-overlaps) (on unique hits) and [here](#hit-statistics-table-files) (on motif hit statistics). For the `PUM1` comparison:, we get the following table:
@@ -602,6 +604,20 @@ e.g., the input region extension (here `--ext 10`), or the motif hit threshold (
 Longer input regions and more relaxed thresholds naturally lead to more motifs hits, and thus can change the comparison results, 
 although the basic trends typically remain similar. 
 In this example, we can see that for the PUM1 dataset, 23.88% of DEWSeq peak regions contain >= 1 PUM1 motif hit (CLIPper IDR 12.33%). We can also see that the number of motif hits over 1,000 nt called peak region size is higher for DEWSeq (2.31 vs. 2.04).
+
+Note that `% regions with motifs` depends on region length: longer regions more often contain a motif hit, 
+so a peak caller reporting wider regions scores higher on it without placing its regions any better. 
+`% motif nucleotides` and `# motif hits per 1000 nt` are length-normalized and therefore the metrics to rank on 
+when the compared methods report differently sized regions.
+
+The `Motif centrality O/E` column adds a complementary, *positional* view that none of the hit count metrics capture: 
+it asks where inside its region each motif hit sits, relative to uniform placement inside that same region 
+(correcting for the edge effect that longer motifs cannot be placed near region ends). 
+An O/E below 1 means the hits sit closer to the region centers than expected, i.e. the peak caller places its regions 
+on the motifs; above 1 means the hits are pushed towards the region ends, i.e. the regions sit next to the motifs rather than on them. 
+Because it is a ratio against each dataset's own regions, it does not depend on region length or region number at all, 
+which makes it the most directly comparable statistic between peak callers. 
+Each comparison additionally gets a motif hit position profile plot (observed vs. uniform expectation, one panel per compared method or dataset).
 
 As for second comparison (RBP ID: `RBFOX2`, peak calling method: `clipper_idr`, comparing conditions / cell types HepG2 + K562), we get this table:
 

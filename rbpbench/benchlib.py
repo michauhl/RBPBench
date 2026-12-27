@@ -35393,7 +35393,7 @@ def search_section_rank(anchor):
 
 ################################################################################
 
-def srna_motif_centrality_stats(rbp_ids, site_hits_dic, site_len_dic,
+def motif_centrality_stats(rbp_ids, site_hits_dic, site_len_dic,
                                 n_bins=20):
     """
     Motif hit position within sites. For each hit (center c, length m) in
@@ -35409,7 +35409,7 @@ def srna_motif_centrality_stats(rbp_ids, site_hits_dic, site_len_dic,
 
     >>> hits = {"R": {"s%i" %(i): [(5, 6, "m")] for i in range(10)}}
     >>> lens = {"s%i" %(i): 10 for i in range(10)}
-    >>> r = srna_motif_centrality_stats(["R"], hits, lens, n_bins=10)
+    >>> r = motif_centrality_stats(["R"], hits, lens, n_bins=10)
     >>> r["R"]["c_hits"], round(r["R"]["oe"], 3), int(r["R"]["obs_prof"].argmax())
     (10, 0.0, 5)
     >>> round(float(r["R"]["exp_prof"].sum()), 6)
@@ -35567,7 +35567,179 @@ def srna_region_score_stats(site_ids, site_reg_dic, reg2sc_dic, site_len_dic, re
 
 ################################################################################
 
-def create_srna_centrality_plot(cent_dic, rbp_ids, plot_out,
+def compare_get_centrality_stats(motif_stats_dic, n_bins=20):
+    """
+    Motif hit centrality for every dataset (internal ID) of a comparison.
+
+    Takes the motif hit stats read in by rbpbench compare and derives, for
+    each dataset, how far the motif hits sit from their region centers
+    relative to uniform placement inside the same regions (see
+    motif_centrality_stats). O/E < 1: hits closer to region centers than
+    expected, i.e. the peak caller places its regions on the motifs. O/E > 1:
+    hits pushed towards the region ends. Since O/E is a ratio against the
+    dataset's own regions, it does not depend on region length or region
+    number, which makes it comparable between peak callers that report
+    differently sized regions.
+
+    q-values are BH-corrected over all datasets of the comparison, not inside
+    a single dataset.
+
+    Return dictionary internal_id -> stats dictionary (None if no usable hits).
+
+    >>> hits = [MotifStats("h%i" %(i), "id1", region_id="r%i" %(i), rbp_id="R",
+    ...                    motif_id="m", region_s=5, region_e=6, region_len=10)
+    ...         for i in range(10)]
+    >>> stats = compare_get_centrality_stats({"id1": hits}, n_bins=10)
+    >>> stats["id1"]["c_hits"], round(stats["id1"]["oe"], 3)
+    (10, 0.0)
+    >>> compare_get_centrality_stats({"id2": []})["id2"] is None
+    True
+
+    """
+    stats_dic = {}
+    for int_id, hits in motif_stats_dic.items():
+        site_hits_dic = {}
+        site_len_dic = {}
+        for hit in hits:
+            if hit.region_len < 1:
+                continue
+            if hit.rbp_id not in site_hits_dic:
+                site_hits_dic[hit.rbp_id] = {}
+            if hit.region_id not in site_hits_dic[hit.rbp_id]:
+                site_hits_dic[hit.rbp_id][hit.region_id] = []
+            site_hits_dic[hit.rbp_id][hit.region_id].append((hit.region_s, hit.region_e, hit.motif_id))
+            site_len_dic[hit.region_id] = hit.region_len
+        if not site_hits_dic:
+            stats_dic[int_id] = None
+            continue
+        # search / batch output stores one RBP ID per internal ID.
+        rbp_ids = sorted(site_hits_dic)
+        cent_dic = motif_centrality_stats(rbp_ids, site_hits_dic, site_len_dic, n_bins=n_bins)
+        stats_dic[int_id] = cent_dic[rbp_ids[0]]
+    srna_add_qvals([d for d in stats_dic.values() if d is not None], "oe_pval", "oe_qval")
+    return stats_dic
+
+
+################################################################################
+
+def compare_get_centrality_tsv_fields(cent_stats, na="-"):
+    """
+    Tab-separated centrality fields for one dataset of a comparison, in
+    comparison_stats.rbpbench_compare.tsv column order (mean_norm_center_dist,
+    exp_mean_norm_center_dist, o_e, o_e_ci_low, o_e_ci_high, o_e_pval,
+    o_e_qval). Datasets without usable motif hits give na in every field.
+
+    Fields are joined on tabs; the examples split them back out, since
+    doctest expands tabs in both expected output and example source.
+
+    >>> print(" ".join(compare_get_centrality_tsv_fields(None).split(chr(9))))
+    - - - - - - -
+    >>> d = {"mean_u": 0.5, "mean_u_exp": 0.5006, "oe": 0.9988, "oe_lo": 0.95,
+    ...      "oe_hi": 1.05, "oe_pval": 0.4321, "oe_qval": 0.6}
+    >>> print(" ".join(compare_get_centrality_tsv_fields(d).split(chr(9))))
+    0.5000 0.5006 0.9988 0.9500 1.0500 0.4321 0.6
+    >>> print(" ".join(compare_get_centrality_tsv_fields({"oe": None}).split(chr(9))))
+    - - - - - - -
+
+    """
+    keys = ("mean_u", "mean_u_exp", "oe", "oe_lo", "oe_hi", "oe_pval", "oe_qval")
+    if cent_stats is None:
+        # A missing field would shift the whole table, so pad every key.
+        return "\t".join([na] * len(keys))
+    fields = []
+    for key in keys:
+        value = cent_stats.get(key)
+        if value is None:
+            fields.append(na)
+        elif key in {"oe_pval", "oe_qval"}:
+            fields.append("%.4g" %(value))
+        else:
+            fields.append("%.4f" %(value))
+    return "\t".join(fields)
+
+
+################################################################################
+
+def compare_add_centrality_plot_section(comp_id, labels, int_ids, centrality_stats_dic,
+                                        plots_out_folder, plots_folder,
+                                        plot_tag, label_kind,
+                                        plot_pdf=False):
+    """
+    Motif hit position profile plot + caption for one comparison section of
+    the rbpbench compare report. One panel per compared dataset, observed
+    against the uniform-placement expectation of that dataset own regions.
+    Returns an empty string if no compared dataset has usable hits, so that
+    comparisons without motif hits simply do not get the plot.
+
+    >>> compare_add_centrality_plot_section("c1", ["m1"], ["i1"], {"i1": None},
+    ...                                     "/tmp", "plots", "method_comp", "method")
+    ''
+
+    """
+    plot_labels = []
+    cent_dic = {}
+    for label, int_id in zip(labels, int_ids):
+        stats = centrality_stats_dic.get(int_id)
+        if stats is None or not stats.get("c_hits"):
+            continue
+        plot_labels.append(label)
+        cent_dic[label] = stats
+    if not plot_labels:
+        return ""
+
+    cent_plot = "motif_centrality.%s.%s.png" %(plot_tag, comp_id)
+    cent_plot_out = os.path.join(plots_out_folder, cent_plot)
+    create_motif_centrality_plot(cent_dic, plot_labels, cent_plot_out,
+                                 plot_pdf=plot_pdf)
+    plot_path = os.path.join(plots_folder, cent_plot)
+
+    width = min(1200, 320 * len(plot_labels) + 80)
+    mdtext = '<img src="' + plot_path + '" alt="motif centrality plot %s" ' %(comp_id)
+    mdtext += 'title="motif centrality plot %s" width="%i" />' %(comp_id, width) + "\n"
+    mdtext += """
+
+**Figure:** Distribution of motif hit center positions inside the input regions, for each compared %s of combined ID "%s"
+(0 = region 5' end, 1 = region 3' end). The dashed line is the expectation under uniform hit placement inside the same
+regions, which accounts for the edge effect that longer motifs can not be placed near the region ends. A peak caller that
+centers its regions on the motifs gives an observed curve peaking in the middle (motif centrality O/E < 1 in the table
+above), while regions placed next to the motifs give a dip in the middle (O/E > 1). Since each panel is compared with its
+own expectation, panels stay comparable between callers reporting differently sized regions.
+
+&nbsp;
+
+""" %(label_kind, comp_id)
+    return mdtext
+
+
+################################################################################
+
+def compare_get_centrality_html_cells(cent_stats, na="-"):
+    """
+    The two motif centrality table cells (O/E with CI, p-value) of one
+    dataset, for the rbpbench compare HTML report.
+
+    >>> print(compare_get_centrality_html_cells(None).rstrip())
+    <td>-</td>
+    <td>-</td>
+    >>> d = {"oe": 0.9032, "oe_lo": 0.88, "oe_hi": 0.93, "oe_pval": 0.00012}
+    >>> print(compare_get_centrality_html_cells(d).rstrip())
+    <td>0.903 [0.880-0.930]</td>
+    <td>0.00012</td>
+
+    """
+    if cent_stats is None or cent_stats.get("oe") is None:
+        return "<td>%s</td>\n<td>%s</td>\n" %(na, na)
+    oe_str = "%.3f" %(cent_stats["oe"])
+    if cent_stats.get("oe_lo") is not None and cent_stats.get("oe_hi") is not None:
+        oe_str += " [%.3f-%.3f]" %(cent_stats["oe_lo"], cent_stats["oe_hi"])
+    pval = cent_stats.get("oe_pval")
+    pval_str = na if pval is None else "%.3g" %(pval)
+    return "<td>%s</td>\n<td>%s</td>\n" %(oe_str, pval_str)
+
+
+################################################################################
+
+def create_motif_centrality_plot(cent_dic, rbp_ids, plot_out,
                                 max_panels=12,
                                 plot_pdf=False):
     """
@@ -35993,7 +36165,7 @@ Hits as long as the site are not informative and therefore skipped.
         plot_rbps = [r for r in rbp_sorted if cent[r]["c_hits"] > 0]
         if plot_rbps:
             cent_fn = "site_motif_centrality_plot.png"
-            create_srna_centrality_plot(cent, plot_rbps, os.path.join(plots_out_folder, cent_fn),
+            create_motif_centrality_plot(cent, plot_rbps, os.path.join(plots_out_folder, cent_fn),
                                         plot_pdf=plot_pdf)
             mdtext += '<img src="' + os.path.join(plots_folder, cent_fn) + '" alt="Motif position within sites plot" title="Motif position within sites plot" />\n'
             more = ""
@@ -50269,11 +50441,18 @@ def compare_generate_html_report(args,
                                  float_toc=True,
                                  method_groups=None,
                                  data_groups=None,
-                                 comb_tsv="combined_comparison_stats.rbpbench_compare.tsv"):
+                                 comb_tsv="combined_comparison_stats.rbpbench_compare.tsv",
+                                 centrality_stats_dic=None):
     """
     Create comparison statistics and HTML report.
 
+    centrality_stats_dic:
+    internal_id -> motif centrality stats (compare_get_centrality_stats), or
+    None to leave the centrality columns and plots out of the report.
+
     """
+    if centrality_stats_dic is None:
+        centrality_stats_dic = {}
     out_folder = args.out_folder
     plot_abs_paths = args.plot_abs_paths
     sort_js_mode = args.sort_js_mode
@@ -50470,6 +50649,8 @@ by RBPBench (%s, rbpbench compare):
         mdtext += "<th>% regions with motifs</th>\n"
         mdtext += "<th>% motif nucleotides</th>\n"
         mdtext += "<th># motif hits per 1000 nt</th>\n"
+        mdtext += "<th>Motif centrality O/E</th>\n"
+        mdtext += "<th>Centrality p-value</th>\n"
         mdtext += "</tr>\n"
         mdtext += "</thead>\n"
         mdtext += "<tbody>\n"
@@ -50489,6 +50670,7 @@ by RBPBench (%s, rbpbench compare):
             mdtext += "<td>%.2f</td>\n" %(perc_reg_with_hits)
             mdtext += "<td>%.2f</td>\n" %(perc_uniq_motif_nts_eff_reg)
             mdtext += "<td>%.2f</td>\n" %(uniq_motif_hits_cal_1000nt)
+            mdtext += compare_get_centrality_html_cells(centrality_stats_dic.get(int_id))
             mdtext += "</tr>\n"
         
         mdtext += "</tbody>\n"
@@ -50501,7 +50683,11 @@ by RBPBench (%s, rbpbench compare):
         mdtext += '**# motif hits** &rarr; number of unique motif hits in peak regions (removed double counts), '
         mdtext += '**% regions with motifs** &rarr; percentage of peak regions with motif hits, '
         mdtext += '**% motif nucleotides** &rarr; percentage of unique motif nucleotides over effective peak region size (overlapping regions merged), '
-        mdtext += '**# motif hits per 1000 nt** &rarr; number of motif hits over 1000 nt of called peak region size (overlapping regions NOT merged).' + "\n"
+        mdtext += '**# motif hits per 1000 nt** &rarr; number of motif hits over 1000 nt of called peak region size (overlapping regions NOT merged), '
+        mdtext += '**Motif centrality O/E** &rarr; mean normalized distance of the motif hits to their region centers, divided by its expectation under uniform hit placement inside the same regions (95% CI in brackets). '
+        mdtext += 'O/E < 1: hits sit closer to the region centers than expected, i.e. the regions are placed on the motifs; O/E > 1: hits are pushed towards the region ends. '
+        mdtext += 'Being a ratio against the dataset own regions, this is independent of region length and region number, which makes it comparable between peak callers reporting differently sized regions, '
+        mdtext += '**Centrality p-value** &rarr; p-value of the O/E ratio deviating from 1 (region-level cluster delta method; q-values over all datasets of the report in the comparison statistics table file).' + "\n"
         mdtext += "\n&nbsp;\n"
 
         """
@@ -50556,6 +50742,11 @@ Any given motif hit can either be found only by one method, or be identified by 
 
 """ %(c_methods, method_ids_str, comp_id)
 
+        mdtext += compare_add_centrality_plot_section(
+            comp_id, method_ids, int_ids, centrality_stats_dic,
+            plots_out_folder, plots_folder, "method_comp", "method",
+            plot_pdf=args.plot_pdf)
+
 
     """
     Data comparisons.
@@ -50584,6 +50775,8 @@ Any given motif hit can either be found only by one method, or be identified by 
         mdtext += "<th>% regions with motifs</th>\n"
         mdtext += "<th>% motif nucleotides</th>\n"
         mdtext += "<th># motif hits per 1000 nt</th>\n"
+        mdtext += "<th>Motif centrality O/E</th>\n"
+        mdtext += "<th>Centrality p-value</th>\n"
         mdtext += "</tr>\n"
         mdtext += "</thead>\n"
         mdtext += "<tbody>\n"
@@ -50603,6 +50796,7 @@ Any given motif hit can either be found only by one method, or be identified by 
             mdtext += "<td>%.2f</td>\n" %(perc_reg_with_hits)
             mdtext += "<td>%.2f</td>\n" %(perc_uniq_motif_nts_eff_reg)
             mdtext += "<td>%.2f</td>\n" %(uniq_motif_hits_cal_1000nt)
+            mdtext += compare_get_centrality_html_cells(centrality_stats_dic.get(int_id))
             mdtext += "</tr>\n"
         
         mdtext += "</tbody>\n"
@@ -50615,7 +50809,11 @@ Any given motif hit can either be found only by one method, or be identified by 
         mdtext += '**# motif hits** &rarr; number of unique motif hits in peak regions (removed double counts), '
         mdtext += '**% regions with motifs** &rarr; percentage of peak regions with motif hits, '
         mdtext += '**% motif nucleotides** &rarr; percentage of unique motif nucleotides over effective peak region size (overlapping regions merged), '
-        mdtext += '**# motif hits per 1000 nt** &rarr; number of motif hits over 1000 nt of called peak region size (overlapping regions NOT merged).' + "\n"
+        mdtext += '**# motif hits per 1000 nt** &rarr; number of motif hits over 1000 nt of called peak region size (overlapping regions NOT merged), '
+        mdtext += '**Motif centrality O/E** &rarr; mean normalized distance of the motif hits to their region centers, divided by its expectation under uniform hit placement inside the same regions (95% CI in brackets). '
+        mdtext += 'O/E < 1: hits sit closer to the region centers than expected, i.e. the regions are placed on the motifs; O/E > 1: hits are pushed towards the region ends. '
+        mdtext += 'Being a ratio against the dataset own regions, this is independent of region length and region number, which makes it comparable between peak callers reporting differently sized regions, '
+        mdtext += '**Centrality p-value** &rarr; p-value of the O/E ratio deviating from 1 (region-level cluster delta method; q-values over all datasets of the report in the comparison statistics table file).' + "\n"
         mdtext += "\n&nbsp;\n"
 
         """
@@ -50671,6 +50869,11 @@ Any given motif hit can either be found only in one dataset, or be common to any
 &nbsp;
 
 """ %(c_data_ids, data_ids_str, comp_id)
+
+        mdtext += compare_add_centrality_plot_section(
+            comp_id, data_ids, int_ids, centrality_stats_dic,
+            plots_out_folder, plots_folder, "data_comp", "dataset",
+            plot_pdf=args.plot_pdf)
 
 
     """
