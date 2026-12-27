@@ -947,6 +947,15 @@ def main():
         if gc_match_stats_dic["c_selected"] < 0.5 * gc_match_stats_dic["c_in"]:
             print("WARNING: composition matching removed more than half of the background regions. Consider increasing --bg-min-size or --bg-factor, or wider bins (--bg-gc-bin-width, --bg-match-bins)")
 
+        # Restore the requested mixture fraction (matching only shrinks the
+        # sampled part, shuffled regions are composition-matched by construction).
+        if args.bg_mode == 4 and shuff_seqs_dic and neg_seqs_dic and args.bg_mix_frac < 1.0:
+            c_shuff_target = int(round(args.bg_mix_frac / (1 - args.bg_mix_frac) * len(neg_seqs_dic)))
+            if c_shuff_target < len(shuff_seqs_dic):
+                shuff_seqs_dic = subsample_seqs_dic(shuff_seqs_dic, c_shuff_target,
+                                                    random.Random(args.random_seed))
+                print("Reduced shuffled background regions to %i to keep --bg-mix-frac %s ... " %(len(shuff_seqs_dic), str(args.bg_mix_frac)))
+
     # Random subset (--bg-out-n).
     c_avail = len(neg_seqs_dic) + len(shuff_seqs_dic)
     if args.bg_out_n is not None:
