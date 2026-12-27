@@ -50963,9 +50963,15 @@ def create_venn2_diagram(int_id1, int_id2,
     # only_set2 = set2.difference(set1)
 
     total = len(set1.union(set2))
+    # An RBP can have no motif hits at all in either dataset (e.g. a rare motif
+    # in small input sets), which leaves nothing to take percentages of.
+    if total:
+        subset_label_formatter = lambda x: str(x) + "\n(" + f"{(x/total):1.0%}" + ")"
+    else:
+        subset_label_formatter = lambda x: str(x)
     venn2([set1, set2], #set_colors=('skyblue', 'salmon'), 
           alpha=alpha, set_labels = (set1_label, set2_label),
-          subset_label_formatter=lambda x: str(x) + "\n(" + f"{(x/total):1.0%}" + ")")
+          subset_label_formatter=subset_label_formatter)
 
     plt.savefig(out_plot, dpi=150, bbox_inches='tight')
 
