@@ -19634,6 +19634,175 @@ def bed_filter_by_min_column_value(in_bed, out_bed, min_value, col=5):
 
 ################################################################################
 
+def flanking_intervals(start, end, flank_dist, ref_len):
+    """
+    Same-width flanks on both sides of one region, as (start, end) pairs.
+
+    The flanks have the same width as the region itself, so a flank background
+    keeps the input length distribution without any resampling. flank_dist is
+    the gap left between the region edge and the flank, in nt.
+
+    A 100 nt region with a 50 nt gap, on a long enough sequence, gives one flank
+    each side:
+
+    >>> flanking_intervals(1000, 1100, 50, 5000)
+    [(850, 950), (1150, 1250)]
+
+    flank_dist 0 abuts the region exactly, which is the hardest background and
+    the one most likely to catch sub-threshold signal:
+
+    >>> flanking_intervals(1000, 1100, 0, 5000)
+    [(900, 1000), (1100, 1200)]
+
+    Flanks running off the sequence are dropped rather than truncated, since
+    truncating would change the width and break the length match:
+
+    >>> flanking_intervals(20, 120, 50, 5000)
+    [(170, 270)]
+    >>> flanking_intervals(4900, 4990, 50, 5000)
+    [(4760, 4850)]
+    >>> flanking_intervals(20, 120, 50, 130)
+    []
+
+    """
+    width = end - start
+    out = []
+    for flank_start in (start - flank_dist - width, end + flank_dist):
+        flank_end = flank_start + width
+        if flank_start >= 0 and flank_end <= ref_len:
+            out.append((flank_start, flank_end))
+    return out
+
+
+################################################################################
+
+def bed_generate_flanking_negatives(in_bed, out_bed, chr_len_dic,
+                                    flank_dist=50,
+                                    excl_bed=False,
+                                    max_regions=None,
+                                    seed=None,
+                                    tmp_folder=None):
+    r"""
+    Generate background regions from the flanks of the input sites.
+
+    The hardest background class in the ladder, and the one a sliding-window
+    scanner actually meets: in a scan over a transcript most windows near a true
+    peak are its flanks, and no other background mode ever labels them negative.
+    Flanks also match the input on everything location can carry - gene,
+    transcript, expression level, annotation class, local composition - so what
+    is left to separate them is the binding site itself.
+
+    Two consequences follow, both of which the caller has to handle:
+
+    * flank_dist 0 abuts the peak, so a mis-centred or broad peak puts real
+      signal in the background. Pass the relaxed / unthresholded peak set via
+      excl_bed to drop those, and prefer a nonzero gap when the caller's peak
+      widths are not trustworthy.
+    * the pool holds at most two flanks per site, so a large background cannot
+      be built from flanks alone. max_regions caps it and the shortfall is
+      reported rather than silently met from somewhere else.
+
+    Exclusion is strand-specific, matching sample_annotation_matched_regions:
+    a peak on the opposite strand does not block a flank.
+
+    Returns a dict describing what was produced.
+
+    >>> import tempfile, os
+    >>> chr_len_dic = {"chr1": 5000}
+    >>> in_bed = tempfile.NamedTemporaryFile("w", suffix=".bed", delete=False)
+    >>> _ = in_bed.write("chr1\t1000\t1100\tp1\t0\t+\n")
+    >>> _ = in_bed.write("chr1\t3000\t3100\tp2\t0\t-\n")
+    >>> in_bed.close()
+    >>> out_bed = in_bed.name + ".out.bed"
+    >>> stats = bed_generate_flanking_negatives(in_bed.name, out_bed, chr_len_dic,
+    ...                                         flank_dist=50, seed=42)
+    >>> stats["c_candidates"], stats["c_out"]
+    (4, 4)
+    >>> sorted(line.split("\t")[1] for line in open(out_bed))
+    ['1150', '2850', '3150', '850']
+
+    Flanks inherit the strand of the site they came from:
+
+    >>> sorted(set(line.rstrip().split("\t")[5] for line in open(out_bed)))
+    ['+', '-']
+
+    The cap is applied after shuffling, so a smaller request is a random subset
+    rather than the first few:
+
+    >>> stats = bed_generate_flanking_negatives(in_bed.name, out_bed, chr_len_dic,
+    ...                                         flank_dist=50, max_regions=2, seed=42)
+    >>> stats["c_out"], stats["shortfall"]
+    (2, 0)
+
+    Asking for more than two flanks per site reports the shortfall instead of
+    quietly returning fewer:
+
+    >>> stats = bed_generate_flanking_negatives(in_bed.name, out_bed, chr_len_dic,
+    ...                                         flank_dist=50, max_regions=10, seed=42)
+    >>> stats["c_out"], stats["shortfall"]
+    (4, 6)
+    >>> os.unlink(in_bed.name); os.unlink(out_bed)
+
+    """
+    assert os.path.exists(in_bed), "in_bed does not exist"
+    assert flank_dist >= 0, "flank_dist must be >= 0"
+
+    rows = read_bed(in_bed, chr_len_dic)
+    candidates = []
+    c_dropped_bounds = 0
+    for chrom, start, end, label, strand in rows:
+        flanks = flanking_intervals(start, end, flank_dist, chr_len_dic[chrom])
+        c_dropped_bounds += 2 - len(flanks)
+        for n, (flank_start, flank_end) in enumerate(flanks, 1):
+            candidates.append((chrom, flank_start, flank_end,
+                               "%s_flank%i" % (label, n), strand))
+
+    c_candidates = len(candidates)
+
+    # Drop flanks overlapping the exclusion set (input sites, mask BEDs,
+    # blacklist) whole, rather than trimming them: a trimmed flank no longer
+    # matches the input length distribution.
+    c_excluded = 0
+    if excl_bed and c_candidates:
+        work_dir = tmp_folder if tmp_folder else os.path.dirname(os.path.abspath(out_bed))
+        cand_bed = os.path.join(work_dir, "flank_candidates.bed")
+        kept_bed = os.path.join(work_dir, "flank_candidates.kept.bed")
+        with open(cand_bed, "w") as out:
+            for chrom, start, end, label, strand in candidates:
+                out.write("%s\t%i\t%i\t%s\t0\t%s\n" % (chrom, start, end, label, strand))
+        bed_intersect_files(cand_bed, excl_bed, kept_bed, params="-s -v")
+        kept = []
+        with open(kept_bed) as f:
+            for line in f:
+                cols = line.rstrip("\n").split("\t")
+                kept.append((cols[0], int(cols[1]), int(cols[2]), cols[3], cols[5]))
+        c_excluded = c_candidates - len(kept)
+        candidates = kept
+
+    rng = random.Random(seed)
+    rng.shuffle(candidates)
+    shortfall = 0
+    if max_regions is not None:
+        shortfall = max(max_regions - len(candidates), 0)
+        candidates = candidates[:max_regions]
+
+    with open(out_bed, "w") as out:
+        for chrom, start, end, label, strand in candidates:
+            out.write("%s\t%i\t%i\t%s\t0\t%s\n" % (chrom, start, end, label, strand))
+
+    return {
+        "c_in": len(rows),
+        "c_candidates": c_candidates,
+        "c_dropped_out_of_bounds": c_dropped_bounds,
+        "c_excluded_by_mask": c_excluded,
+        "c_out": len(candidates),
+        "shortfall": shortfall,
+        "flank_dist": flank_dist,
+    }
+
+
+################################################################################
+
 def bed_generate_random_negatives(in_bed, chr_sizes_file, out_bed,
                                   incl_bed=False,
                                   excl_bed=False,

@@ -21,7 +21,8 @@ Additional options (not part of rbpbench modes): input site definition
 (--mode, --max-len, overlap merging), filtering background regions by read
 coverage in BAM files (--ctrl-bam, needs samtools), and by sequence
 complexity (--bg-comp-thr). --bg-mode 4 outputs a mixture of
-annotation-matched and shuffled background regions (--bg-mix-frac), and the
+annotation-matched and shuffled background regions (--bg-mix-frac), --bg-mode 5
+outputs the flanks of the input sites, and the
 background set quality check (composition AUC) reports how well the two sets
 can be separated by sequence composition alone.
 
@@ -153,8 +154,8 @@ def setup_argument_parser():
                    dest="bg_mode",
                    type=int,
                    default=1,
-                   choices=[1, 2, 3, 4],
-                   help="Define how to generate background regions with same length distribution as input sites. 1: sample annotation-matched background regions based on --gtf annotations assigned to input sites (same genomic / transcript region annotation profile, as in rbpbench enmo / nemo / reps). 2: sample random regions from transcript regions (based on --gtf, or --bg-incl-bed). 3: shuffle input site sequences (k-nt shuffling, see --bg-shuff-k), output as FASTA only. 4: mixture of 1 and 3 (set fraction via --bg-mix-frac), recommended for machine learning, as neither annotation-matched nor shuffled background regions alone can be separated from the input sites by a single shortcut (nucleotide composition for 1, real vs. shuffled sequence properties for 3) (default: 1)")
+                   choices=[1, 2, 3, 4, 5],
+                   help="Define how to generate background regions with same length distribution as input sites. 1: sample annotation-matched background regions based on --gtf annotations assigned to input sites (same genomic / transcript region annotation profile, as in rbpbench enmo / nemo / reps). 2: sample random regions from transcript regions (based on --gtf, or --bg-incl-bed). 3: shuffle input site sequences (k-nt shuffling, see --bg-shuff-k), output as FASTA only. 4: mixture of 1 and 3 (set fraction via --bg-mix-frac), recommended for machine learning, as neither annotation-matched nor shuffled background regions alone can be separated from the input sites by a single shortcut (nucleotide composition for 1, real vs. shuffled sequence properties for 3). 5: flanks of the input sites (see --bg-flank-dist), the hardest background class, matched on gene, transcript, expression level, annotation and local composition by construction, and the class a sliding-window scanner actually meets; the pool holds at most 2 flanks per input site, so the background size is capped accordingly (default: 1)")
     p.add_argument("--bg-min-size",
                    dest="bg_min_size",
                    type=int,
@@ -201,6 +202,12 @@ def setup_argument_parser():
                    default=False,
                    action="store_true",
                    help="Restrict annotation-matched background sampling (--bg-mode 1) to genes overlapping with --in sites (or transcripts containing --in sites for transcript sites). Background size is capped at 10x the number of input sites (overriding a larger --bg-min-size). If the sampling space of an annotation within these genes is exhausted, regions of the same annotation are sampled from all genes, before resorting to the fallback annotation (default: False)")
+    p.add_argument("--bg-flank-dist",
+                   dest="bg_flank_dist",
+                   type=int,
+                   metavar='int',
+                   default=50,
+                   help="Gap in nt between an input site and its flanking background regions (--bg-mode 5). Flanks have the same width as the site they flank, so the length distribution is matched without resampling. 0 abuts the site exactly, which is the hardest setting but puts sub-threshold signal into the background if peaks are broad or mis-centred: pass the relaxed / unthresholded peak set via --bg-mask-bed to drop those flanks (default: 50)")
     p.add_argument("--bg-shuff-k",
                    dest="bg_shuff_k",
                    type=int,
@@ -525,7 +532,7 @@ def main():
     if args.bg_same_genes:
         assert args.bg_mode in [1, 4], "--bg-same-genes only effective with --bg-mode 1 or 4"
     if args.list_ctrl_bam:
-        assert args.bg_mode in [1, 2, 4], "--ctrl-bam only supported for --bg-mode 1, 2 or 4"
+        assert args.bg_mode in [1, 2, 4, 5], "--ctrl-bam only supported for --bg-mode 1, 2, 4 or 5"
         assert benchlib.is_tool("samtools"), "--ctrl-bam set, but samtools not in PATH"
         for bam_file in args.list_ctrl_bam:
             assert os.path.exists(bam_file), "--ctrl-bam file \"%s\" not found" %(bam_file)
@@ -766,6 +773,12 @@ def main():
     if args.bg_same_genes and bg_min_size > 10 * c_pos:
         bg_min_size = 10 * c_pos
         print("--bg-same-genes set: cap background size at 10x # input sites (%i instead of --bg-min-size %i) ... " %(bg_min_size, args.bg_min_size))
+    if args.bg_mode == 5 and bg_min_size > 2 * c_pos:
+        # Two flanks per site is the whole pool; asking for more cannot be met
+        # from flanks, and quietly topping it up from another mode would make
+        # the rung no longer a flank rung.
+        bg_min_size = 2 * c_pos
+        print("--bg-mode 5: cap background size at 2x # input sites (%i instead of --bg-min-size %i), two flanks per site being the entire pool ... " %(bg_min_size, args.bg_min_size))
     size_factor = max(args.bg_factor, ceil(bg_min_size / c_pos))
     if args.bg_mode == 3:
         size_factor = args.bg_factor
@@ -821,6 +834,22 @@ def main():
                     no_sampled_overlap=not args.allow_sampled_overlap)
             sampling_summary = sampling_res["summary"]
             shutil.copy(os.path.join(tmp_folder, "sampling_report.json"), sampling_report_json)
+
+        elif args.bg_mode == 5:
+            print("Sample flanking background regions (--bg-flank-dist %i) ... " %(args.bg_flank_dist))
+            flank_stats = benchlib.bed_generate_flanking_negatives(
+                    pos_bed, neg1_bed, ref_len_dic,
+                    flank_dist=args.bg_flank_dist,
+                    excl_bed=bg_excl_bed,
+                    max_regions=n_sampled,
+                    seed=args.random_seed,
+                    tmp_folder=tmp_folder)
+            print("# flank candidates:", flank_stats["c_candidates"])
+            print("# flanks dropped (off sequence end):", flank_stats["c_dropped_out_of_bounds"])
+            print("# flanks dropped (overlapping excluded regions):", flank_stats["c_excluded_by_mask"])
+            if flank_stats["shortfall"]:
+                print("WARNING: %i fewer flanking background regions than requested (%i); the pool is at most 2 per input site, and overlapping flanks were excluded" %(flank_stats["shortfall"], n_sampled))
+            sampling_summary = flank_stats
 
         else:
             print("Sample random background regions ... ")
@@ -1091,9 +1120,12 @@ def main():
     if qc_info is not None:
         settings["summary"]["qc"] = qc_info
     if sampling_summary is not None:
-        settings["summary"]["sampling"] = {key: sampling_summary[key] for key in
-                                           ["requested", "sampled", "fallback_sampled", "alt_pool_sampled",
-                                            "requested_by_annotation", "sampled_by_annotation"]}
+        if args.bg_mode == 5:
+            settings["summary"]["sampling"] = dict(sampling_summary)
+        else:
+            settings["summary"]["sampling"] = {key: sampling_summary[key] for key in
+                                               ["requested", "sampled", "fallback_sampled", "alt_pool_sampled",
+                                                "requested_by_annotation", "sampled_by_annotation"]}
     with open(settings_json, "w") as out:
         json.dump(settings, out, indent=2, sort_keys=True)
         out.write("\n")
